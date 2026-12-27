@@ -91,30 +91,20 @@ public class PaperConfigurations extends Configurations<GlobalConfiguration, Wor
             As you can see, there's a lot to configure. Some options may impact gameplay, so use
             with caution, and make sure you know what each option does before configuring.
 
-            If you need help with the configuration or have any questions related to Paper,
-            join us in our Discord or check the docs page.
-
             The world configuration options have been moved inside
             their respective world folder. The files are named %s
 
-            Docs: https://docs.papermc.io/
-            Discord: https://discord.gg/papermc
-            Website: https://papermc.io/""", WORLD_CONFIG_FILE_NAME);
+            Docs: https://docs.papermc.io/""", WORLD_CONFIG_FILE_NAME);
 
     private static final String WORLD_DEFAULTS_HEADER = """
             This is the world defaults configuration file for Paper.
             As you can see, there's a lot to configure. Some options may impact gameplay, so use
             with caution, and make sure you know what each option does before configuring.
 
-            If you need help with the configuration or have any questions related to Paper,
-            join us in our Discord or check the docs page.
-
             Configuration options here apply to all worlds, unless you specify overrides inside
             the world-specific config file inside each world folder.
 
-            Docs: https://docs.papermc.io/
-            Discord: https://discord.gg/papermc
-            Website: https://papermc.io/""";
+            Docs: https://docs.papermc.io/""";
 
     private static final Function<ContextMap, String> WORLD_HEADER = map -> String.format("""
         This is a world configuration file for Paper.

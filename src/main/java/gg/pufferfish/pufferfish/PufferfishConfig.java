@@ -57,11 +57,7 @@ public class PufferfishConfig {
 		}
 		
 		getString("info.version", "1.0");
-		setComment("info",
-				"Pufferfish Configuration",
-				"Check out Pufferfish Host for maximum performance server hosting: https://pufferfish.host",
-				"Join our Discord for support: https://discord.gg/reZw4vQV9H",
-				"Download new builds at https://ci.pufferfish.host/job/Pufferfish");
+		setComment("info", "Pufferfish Configuration");
 		
 		for (Method method : PufferfishConfig.class.getDeclaredMethods()) {
 			if (Modifier.isStatic(method.getModifiers()) && Modifier.isPrivate(method.getModifiers()) && method.getParameterCount() == 0 &&
@@ -160,7 +156,7 @@ public class PufferfishConfig {
 	public static String sentryDsn;
 	private static void sentry() {
 		String sentryEnvironment = System.getenv("SENTRY_DSN");
-		String sentryConfig = getString("sentry-dsn", "", "Sentry DSN for improved error logging, leave blank to disable", "Obtain from https://sentry.io/");
+		String sentryConfig = getString("sentry-dsn", "", "Leave blank to disable Sentry. The SENTRY_DSN environment variable takes precedence.");
 		
 		sentryDsn = sentryEnvironment == null ? sentryConfig : sentryEnvironment;
 		if (sentryDsn != null && !sentryDsn.isBlank()) {

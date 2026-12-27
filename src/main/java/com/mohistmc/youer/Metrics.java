@@ -281,10 +281,9 @@ public class Metrics {
 
                 config.options().header(
                         """
-                                bStats collects some data for plugin authors like how many servers are using their plugins.
-                                To honor their work, you should not disable it.
-                                This has nearly no effect on the server performance!
-                                Check out https://bStats.org/ to learn more :)"""
+                                Youer sends server statistics to bStats, including a persistent server ID,
+                                system details, player count, mod IDs and enabled plugin names.
+                                Set enabled to false to disable reporting from Youer."""
                 ).copyDefaults(true);
                 try {
                     config.save(configFile);

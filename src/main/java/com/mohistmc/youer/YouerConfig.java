@@ -58,14 +58,6 @@ public class YouerConfig {
             For a reference for any variable inside this file, check out the Youer wiki at
             - [English Documentation](https://mohistmc.com/youer/docs)
             - [中文文档](https://www.mohistmc.cn/docs/youer)
-            
-            If you need help with the configuration or have any questions related to Spigot,
-            join us at the Discord or drop by our forums and leave a post.
-            
-            Discord: https://discord.gg/mohistmc
-            Forums: https://mohistmc.com/
-            Forums (中文): https://www.mohistmc.cn/
-            
             """.split("\\n"));
     /*========================================================================*/
     public static YamlConfiguration config;

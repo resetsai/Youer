@@ -68,12 +68,6 @@ public class Main {
                 System.getProperty("java.version"),
                 ManagementFactory.getRuntimeMXBean().getName().split("@")[0]
             );
-            System.out.println("+------------------------------------------------------+");
-            System.out.println("|                                                      |");
-            System.out.println("| Patreon: https://www.patreon.com/c/mohistmc          |");
-            System.out.println("| 爱发电: https://ifdian.net/a/MohistMC                |");
-            System.out.println("|                                                      |");
-            System.out.println("+------------------------------------------------------+");
         }
 
 
