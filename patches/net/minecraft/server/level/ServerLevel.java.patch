@@ -418,12 +418,14 @@
      }
  
      @Override
-@@ -326,26 +_,41 @@
+@@ -326,26 +_,43 @@
          return this.structureManager;
      }
  
 +    // Youer start - per-chunk tick cost for /shows chunk
 +    public final ChunkProfiler youerChunkProfiler = new ChunkProfiler();
++    // Keep the synthetic tick lambda's descriptor stable for the Moonrise redirect.
++    private final java.util.function.Consumer<Entity> youer$tickNonPassenger = this::tickNonPassenger;
 +    // Youer end
 +
      public void tick(BooleanSupplier p_8794_) {
@@ -494,12 +496,11 @@
          if (flag1) {
              this.resetEmptyTime();
          }
-@@ -393,7 +_,12 @@
+@@ -393,7 +_,11 @@
                  profilerfiller.pop();
              }
  
 +            org.spigotmc.ActivationRange.activateEntities(this); // Spigot
-+            final java.util.function.Consumer<Entity> tickNonPassenger = this::tickNonPassenger;
              this.entityTickList.forEach(p_308566_ -> {
 +                if (youerNoEntityTick && !youerIsPlayerRide(p_308566_)) {
 +                    return;
@@ -513,7 +514,7 @@
                              profilerfiller.push("tick");
 -                            this.guardEntityTick(this::tickNonPassenger, p_308566_);
 +                            if (!p_308566_.isRemoved() && !(p_308566_ instanceof net.neoforged.neoforge.entity.PartEntity)) {
-+                                this.guardEntityTick(tickNonPassenger, p_308566_);
++                                this.guardEntityTick(this.youer$tickNonPassenger, p_308566_);
 +                            }
                              profilerfiller.pop();
                          }
