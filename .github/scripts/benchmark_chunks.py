@@ -289,11 +289,62 @@ def summarize(rows):
             "collision_ns": median("collision", "ns_per_op"), "collision_bytes": median("collision", "bytes_per_op")}
 
 
+def compare_reads(args, results):
+    """Prepare a world once and copy the same region files into every fresh JVM."""
+    phases = ["read"] + (["direct"] if args.direct else []) + (["resident"] if args.resident else [])
+    metrics = ("chunks_s", "cpu_ms_chunk", "main_ms_chunk", "main_bytes_chunk", "loads_at_callbacks",
+               "loads_before_release", "median_callbacks_ms", "median_batch_p95_ms", "median_gap95_ms")
+    options = ("-Dbench.support=true",)
+    results["environment"]["pairs"] = args.pairs
+    results["environment"]["control"] = os.environ.get("CONTROL_SHA")
+    with tempfile.TemporaryDirectory(prefix="youer-reads-") as directory:
+        base = Path(directory)
+        seed = base / "prepare"
+        launch, digest = install(seed, "youer", "bukkit", args)
+        rows = run(seed, launch, "youer", "write", args, options)
+        if rows[-1]["errors"]:
+            raise AssertionError("Invalid source world")
+        results["source"] = dict(sha256=digest, raw=rows,
+                                 verified_chunks=check_terrain(seed / "workload", args.rounds, args.side))
+        for pair in range(args.pairs):
+            reverse = bool(pair % 2) != args.reverse
+            for phase in (phases[::-1] if reverse else phases):
+                for variant in (("current", "control") if reverse else ("control", "current")):
+                    label = f"{phase}/{pair}/{variant}"
+                    params = argparse.Namespace(**vars(args))
+                    if variant == "control":
+                        params.youer = args.control
+                    with tempfile.TemporaryDirectory(dir=base) as scratch:
+                        root = Path(scratch) / "server"
+                        launch, digest = install(root, "youer", "bukkit", params)
+                        shutil.copytree(seed / "workload", root / "workload")
+                        rows = run(root, launch, "youer", phase, params, options)
+                        threads = worker_settings((root / (phase + ".log")).read_text(errors="replace"), options)
+                        if threads != {"workers": 2, "io": 1, "population": 1} or rows[-1]["errors"]:
+                            raise AssertionError(f"Unmatched configuration or invalid workload {label} {threads}")
+                        result = dict(sha256=digest, threads=threads, summary=summarize(rows), raw=rows)
+                        results["results"][label] = result
+                        print("READ RESULT", label, result["summary"], flush=True)
+                        Path("benchmark-results.json").write_text(json.dumps(results, indent=2) + "\n")
+        for phase in phases:
+            for metric in metrics:
+                ratios = []
+                for i in range(args.pairs):
+                    a, b = [results["results"][f"{phase}/{i}/{variant}"]["summary"][metric]
+                            for variant in ("current", "control")]
+                    if b:
+                        ratios.append(round(a / b, 4))
+                if ratios:
+                    print("READ PAIRED", phase, metric, "current/control", ratios, "median", round(statistics.median(ratios), 4))
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--accept-eula", required=True, action="store_true",
                         help="You must have agreed to https://aka.ms/MinecraftEULA")
     parser.add_argument("--youer", type=Path, required=True)
+    parser.add_argument("--control", type=Path, help="Compare two Youer builds reading the same pre-generated Bukkit world")
+    parser.add_argument("--pairs", type=int, default=4, choices=(2, 4, 6, 8))
     parser.add_argument("--original", type=Path)
     parser.add_argument("--fixed", type=Path)
     parser.add_argument("--fixtures", type=Path, required=True)
@@ -321,7 +372,14 @@ def main():
     if Path("/proc/cpuinfo").exists():
         metadata["cpu"] = next(line for line in Path("/proc/cpuinfo").read_text().splitlines() if line.startswith("model name"))
     print("BENCH ENV", metadata, flush=True)
+    if args.control:
+        if (not args.support or args.matched or args.tune or args.profile
+                or list(args.drivers) != ["bukkit"] or list(args.servers) != ["youer"]):
+            parser.error("--control requires --drivers bukkit --servers youer --support and ordinary JVM settings")
     results = {"environment": metadata, "results": {}}
+    if args.control:
+        compare_reads(args, results)
+        return
     failures = []
     for driver in args.drivers:
         candidates = [(flavor, "", ()) for flavor in args.servers]
