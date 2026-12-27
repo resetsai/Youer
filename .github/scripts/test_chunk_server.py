@@ -12,7 +12,7 @@ import tempfile
 import time
 import zipfile
 
-from check_regions import check_transfer, check_world_transfer
+from check_regions import check_transfer, check_world_transfer, check_stale_edge
 from chunk_client import walk, warp
 from server_artifacts import install_releases
 
@@ -90,8 +90,9 @@ def boot(root, phase, port, releases, migrate=False):
         required |= {"MODERNFIX", "LITHIUM", "DENY_TRAVEL", "DENY_JOIN", "DISCARD_JOIN"}
     if phase == "write":
         required |= {"WATCH", "UNLIT", "REPAIR", "CANCEL", "EDITED", "PLAYER_DENY", "PLAYER_ALLOW", "PLAYER_CHANGED"}
+        required.add("EDGE_SEEDED")
     if phase == "read":
-        required |= {"READ", "DARK", "RELIT"}
+        required |= {"READ", "DARK", "RELIT", "EDGE_RESTART"}
     print(f"NeoForge {phase}: {events} missing={sorted(required.difference(events))}")
     # Only the two deliberately injected I/O errors on these exact coordinates are expected.
     errors = [line for line in output.splitlines() if "Failed to write chunk" in line or "Failed to read chunk" in line]
@@ -307,6 +308,7 @@ spawn-animals=false
         with (regions / "r.31.31.mca").open("xb") as stream:
             stream.write(broken)
         stored_uuid = boot(root, "write", port, args.releases, bool(args.legacy))
+        check_stale_edge(regions)
         if (regions / "r.31.31.mca").read_bytes() != broken:
             raise SystemExit("Corrupt chunk was overwritten")
         for region in ("r.1.2.mca", "r.2.2.mca"):

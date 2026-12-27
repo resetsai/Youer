@@ -977,16 +977,10 @@ public abstract class StarLightEngine {
                             final int neighbourX2 = neighbourX + dx2;
                             final int neighbourZ2 = neighbourZ + dz2;
                             final long key = CoordinateUtils.getChunkKey(neighbourX2, neighbourZ2);
-                            final ChunkAccess neighbour2 = (ChunkAccess)lightAccess.getChunkForLighting(neighbourX2, neighbourZ2);
-                            if (neighbour2 == null) {
-                                continue;
-                            }
-
                             final SWMRNibbleArray[] nibbles = nibblesByChunk.get(key);
-                            if (nibbles == null) {
-                                // we haven't lit this chunk
-                                continue;
-                            }
+                            if (nibbles == null) continue;
+                            final ChunkAccess neighbour2 = (ChunkAccess)lightAccess.getChunkForLighting(neighbourX2, neighbourZ2);
+                            if (neighbour2 == null) continue;
 
                             this.setChunkInCache(neighbourX2, neighbourZ2, neighbour2);
                             this.setBlocksForChunkInCache(neighbourX2, neighbourZ2, neighbour2.getSections());

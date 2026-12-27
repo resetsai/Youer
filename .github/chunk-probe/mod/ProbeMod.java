@@ -52,6 +52,8 @@ public final class ProbeMod {
     private static final BlockPos ISOLATED = new BlockPos(639, 148, 488);
     private static final ChunkPos ISOLATED_CHUNK = new ChunkPos(ISOLATED);
     private static final BlockPos CORNER = new BlockPos(639, 180, 495);
+    private static final BlockPos INSET = new BlockPos(626, 180, 483);
+    private static final BlockPos OLD_CORNER = new BlockPos(623, 180, 479);
     private int detachStage;
     private int saveStage;
     private CompoundTag retainedTag;
@@ -255,6 +257,7 @@ public final class ProbeMod {
         if (detachStage == 1 && !shuttingDown && event.getLevel() == probedLevel
                 && event.getChunk() instanceof LevelChunk chunk && chunk.getPos().equals(ISOLATED_CHUNK)) {
             chunk.getAuxLightManager(ISOLATED_CHUNK).removeLightAt(ISOLATED);
+            if (WRITE) chunk.getAuxLightManager(ISOLATED_CHUNK).removeLightAt(INSET);
             chunk.getAuxLightManager(ISOLATED_CHUNK).setLightAt(CORNER, 11);
             if (chunk.isLightCorrect()) mark("FAIL detached light remained trusted");
             detachStage = 2;
@@ -922,6 +925,26 @@ public final class ProbeMod {
 
     private void checkLightSave(ServerLevel level) {
         int x = ISOLATED_CHUNK.x, z = ISOLATED_CHUNK.z;
+        // The source was repaired and saved separately on the write boot.
+        // Ask for the diagonal before either of the two intervening chunks.
+        if (!WRITE) {
+            var diagonal = level.getChunk(x - 1, z - 1);
+            int after = level.getBrightness(LightLayer.BLOCK, OLD_CORNER);
+            var seen = diagonal.youer$seenLight;
+            if (after != 0 || seen == null || seen.length != 8 || seen[7] == 0L) {
+                throw new AssertionError("Trusted stale diagonal " + after + " " + java.util.Arrays.toString(seen));
+            }
+            level.getChunkSource().getLightEngine().waitForPendingTasks(x - 1, z - 1)
+                    .orTimeout(10, java.util.concurrent.TimeUnit.SECONDS).join();
+            var output = ChunkSerializer.write(level, diagonal);
+            if (output.getLongArray("youer.light_neighbours").length != 8) {
+                throw new AssertionError("Repaired diagonal has no observations");
+            }
+            long last = seen[7];
+            output.getLongArray("youer.light_neighbours")[7] = 0L;
+            if (seen[7] != last) throw new AssertionError("Shared light observations with a save callback");
+            mark("EDGE_RESTART");
+        }
         var center = level.getChunk(x, z);
         var neighbor = level.getChunk(x + 1, z);
         var engine = level.getChunkSource().getLightEngine();
@@ -934,11 +957,23 @@ public final class ProbeMod {
             throw new AssertionError("Wrong server light section");
         }
         level.getChunk(x + 1, z + 1);
+        if (WRITE) {
+            level.getChunk(x - 1, z);
+            level.getChunk(x, z - 1);
+            level.getChunk(x - 1, z - 1);
+            level.setBlockAndUpdate(INSET, LAMP.get().defaultBlockState());
+            center.getAuxLightManager(ISOLATED_CHUNK).setLightAt(INSET, 11);
+        }
         level.setBlockAndUpdate(ISOLATED, LAMP.get().defaultBlockState());
         level.setBlockAndUpdate(CORNER, LAMP.get().defaultBlockState());
         center.getAuxLightManager(ISOLATED_CHUNK).removeLightAt(CORNER);
         var timeout = java.util.concurrent.TimeUnit.SECONDS;
         engine.waitForPendingTasks(x, z).orTimeout(10, timeout).join();
+        if (WRITE) {
+            int before = level.getBrightness(LightLayer.BLOCK, OLD_CORNER);
+            if (before != 4) throw new AssertionError("Missing diagonal fixture " + before);
+            mark("EDGE_SEEDED");
+        }
         var running = new java.util.concurrent.CountDownLatch(1);
         var release = new java.util.concurrent.CountDownLatch(1);
         var blockedTask = lighting.getServerLightQueue().queueChunkLightTask(ISOLATED_CHUNK, () -> {

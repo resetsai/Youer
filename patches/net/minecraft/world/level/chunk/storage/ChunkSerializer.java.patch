@@ -213,11 +213,12 @@
      public static CompoundTag write(ServerLevel p_63455_, ChunkAccess p_63456_) {
          ChunkPos chunkpos = p_63456_.getPos();
          CompoundTag compoundtag = NbtUtils.addCurrentDataVersion(new CompoundTag());
-@@ -314,39 +_,57 @@
+@@ -314,39 +_,59 @@
          Registry<Biome> registry = p_63455_.registryAccess().registryOrThrow(Registries.BIOME);
 -        Codec<PalettedContainerRO<Holder<Biome>>> codec = makeBiomeCodec(registry);
 +        Codec<PalettedContainerRO<Holder<Biome>>> codec = null;
 -        boolean flag = p_63456_.isLightCorrect();
++        long lightRevision = p_63456_.youer$lightRevision;
 +        if (p_63456_ instanceof LevelChunk levelChunk) {
 +            Tag lightTag = levelChunk.getAuxLightManager(chunkpos).serializeNBT(p_63455_.registryAccess());
 +            if (lightTag != null) compoundtag.put(net.neoforged.neoforge.common.world.LevelChunkAuxiliaryLightManager.LIGHT_NBT_KEY, lightTag);
@@ -285,7 +286,8 @@
 -        if (flag) {
 -            compoundtag.putBoolean("isLightOn", true);
 -        }
-+        if (lit) ca.spottedleaf.moonrise.patches.starlight.util.SaveUtil.markLightSaved(compoundtag);
++        ca.spottedleaf.moonrise.patches.starlight.util.SaveUtil.saveLightMetadata(
++                compoundtag, p_63456_, lightRevision, lit && lightRevision == p_63456_.youer$lightRevision);
  
          ListTag listtag1 = new ListTag();
  

@@ -140,19 +140,45 @@ public final class ChunkLightTask extends ChunkProgressionTask {
             this.task = task;
         }
 
-        // A detached emitter can change after the adjacent chunk has already
-        // saved. Its block data is available at LIGHT's prerequisite radius,
-        // but an untrusted neighbour has no valid edge nibbles to compare.
-        private boolean needsEdgeRebuild(final int x, final int z) {
+        private static ChunkAccess owner(final ChunkAccess chunk) {
+            return chunk instanceof net.minecraft.world.level.chunk.ImposterProtoChunk imposter ? imposter.getWrapped() : chunk;
+        }
+
+        // A repaired source may have saved and unloaded again by the time the
+        // diagonal is read. A local face check cannot detect every stale corner.
+        private boolean rebuildEdges(final ChunkAccess center, final int x, final int z) {
+            final long[] seen = center.youer$seenLight;
+            long[] next = seen;
+            boolean rebuild = !center.isLightCorrect() && center.youer$lightRevision != 0L;
+            boolean any = false;
+            int index = 0;
             for (int dz = -1; dz <= 1; ++dz) {
                 for (int dx = -1; dx <= 1; ++dx) {
                     if ((dx | dz) == 0) continue;
-                    final ChunkAccess neighbour = this.lightEngine.getAnyChunkNow(x + dx, z + dz);
+                    final ChunkAccess neighbour = owner(this.lightEngine.getAnyChunkNow(x + dx, z + dz));
+                    final long stamp = neighbour == null ? 0L : neighbour.youer$lightRevision;
+                    any |= stamp != 0L;
+                    if ((seen == null ? 0L : seen[index]) != stamp) {
+                        if (next == seen) next = seen == null ? new long[8] : seen.clone();
+                        next[index] = stamp;
+                        rebuild = true;
+                    }
                     if (neighbour != null && !neighbour.isLightCorrect()
-                            && neighbour.getPersistedStatus().isOrAfter(ChunkStatus.LIGHT)) return true;
+                            && neighbour.getPersistedStatus().isOrAfter(ChunkStatus.LIGHT)) rebuild = true;
+                    ++index;
                 }
             }
-            return false;
+            if (!rebuild) return false;
+
+            // Recompute the halo from block states into private arrays. A change
+            // racing the calculation retains a different neighbour version, so
+            // the next load must validate it again. Never sign from the save path.
+            center.setLightCorrect(false);
+            this.lightEngine.relightChunks(java.util.Collections.singleton(center.getPos()), null, null);
+            center.youer$seenLight = any ? next : null;
+            center.setLightCorrect(true);
+            center.setUnsaved(true);
+            return true;
         }
 
         @Override
@@ -165,27 +191,17 @@ public final class ChunkLightTask extends ChunkProgressionTask {
             }
 
             try {
-                final Boolean[] emptySections = StarLightEngine.getEmptySectionsForChunk(task.fromChunk);
-
                 final boolean persisted = task.fromChunk.getPersistedStatus().isOrAfter(ChunkStatus.LIGHT);
-                if (persisted && this.needsEdgeRebuild(task.chunkX, task.chunkZ)) {
-                    // Reconstruct from blocks, including the halo. Do not copy
-                    // stale light from a third chunk around a shared corner.
-                    task.fromChunk.setLightCorrect(false);
-                    this.lightEngine.relightChunks(java.util.Collections.singleton(task.fromChunk.getPos()), null, null);
-                    task.fromChunk.setLightCorrect(true);
-                    if (task.fromChunk instanceof net.minecraft.world.level.chunk.ImposterProtoChunk imposter) {
-                        imposter.getWrapped().setUnsaved(true);
+                if (!persisted || !this.rebuildEdges(owner(task.fromChunk), task.chunkX, task.chunkZ)) {
+                    final Boolean[] emptySections = StarLightEngine.getEmptySectionsForChunk(task.fromChunk);
+                    if (persisted && task.fromChunk.isLightCorrect()) {
+                        this.lightEngine.forceLoadInChunk(task.fromChunk, emptySections);
+                        this.lightEngine.checkChunkEdges(task.chunkX, task.chunkZ);
                     } else {
-                        task.fromChunk.setUnsaved(true);
+                        task.fromChunk.setLightCorrect(false);
+                        this.lightEngine.lightChunk(task.fromChunk, emptySections);
+                        task.fromChunk.setLightCorrect(true);
                     }
-                } else if (persisted && task.fromChunk.isLightCorrect()) {
-                    this.lightEngine.forceLoadInChunk(task.fromChunk, emptySections);
-                    this.lightEngine.checkChunkEdges(task.chunkX, task.chunkZ);
-                } else {
-                    task.fromChunk.setLightCorrect(false);
-                    this.lightEngine.lightChunk(task.fromChunk, emptySections);
-                    task.fromChunk.setLightCorrect(true);
                 }
                 // we need to advance status
                 if (task.fromChunk instanceof ProtoChunk chunk && chunk.getPersistedStatus() == ChunkStatus.LIGHT.getParent()) {

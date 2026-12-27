@@ -1,4 +1,4 @@
-// From Tuinity/Moonrise @ 2eae1b1f (GPL-3.0). See LICENCE/Moonrise.md.
+// Adapted for Youer on 2026-12-27 from Tuinity/Moonrise @ 2eae1b1f (GPL-3.0). See LICENCE/Moonrise.md.
 package ca.spottedleaf.moonrise.mixin.starlight.chunk;
 
 import ca.spottedleaf.moonrise.patches.starlight.chunk.StarlightChunk;
@@ -25,6 +25,9 @@ abstract class LevelChunkMixin implements StarlightChunk {
             at = @At("TAIL")
     )
     public void onTransitionToFull(ServerLevel serverLevel, ProtoChunk protoChunk, LevelChunk.PostLoadProcessor postLoadProcessor, CallbackInfo ci) {
+        final LevelChunk owner = (LevelChunk)(Object)this;
+        owner.youer$lightRevision = protoChunk.youer$lightRevision;
+        owner.youer$seenLight = protoChunk.youer$seenLight;
         this.starlight$setBlockNibbles(((StarlightChunk)protoChunk).starlight$getBlockNibbles());
         this.starlight$setSkyNibbles(((StarlightChunk)protoChunk).starlight$getSkyNibbles());
         this.starlight$setSkyEmptinessMap(((StarlightChunk)protoChunk).starlight$getSkyEmptinessMap());

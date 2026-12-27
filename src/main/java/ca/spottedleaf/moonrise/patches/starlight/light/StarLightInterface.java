@@ -360,10 +360,14 @@ public final class StarLightInterface {
             for (int x = cx - 1; x <= cx + 1; ++x) {
                 ChunkAccess chunk = this.getAnyChunkNow(x, z);
                 if (chunk instanceof net.minecraft.world.level.chunk.ImposterProtoChunk imposter) chunk = imposter.getWrapped();
-                if (chunk != null && chunk.isLightCorrect()) {
-                    chunk.setLightCorrect(false);
-                    chunk.setUnsaved(true);
+                if (chunk == null) continue;
+                if (x == cx && z == cz) {
+                    chunk.youer$changeLightRevision();
+                } else if (!chunk.isLightCorrect()) {
+                    continue;
                 }
+                chunk.setLightCorrect(false);
+                chunk.setUnsaved(true);
             }
         }
     }

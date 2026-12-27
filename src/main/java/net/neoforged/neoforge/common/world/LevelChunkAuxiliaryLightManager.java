@@ -51,6 +51,9 @@ public final class LevelChunkAuxiliaryLightManager implements AuxiliaryLightMana
             var level = owner.getLevel();
             var engine = level.getChunkSource().getLightEngine();
             if (level instanceof net.minecraft.server.level.ServerLevel) {
+                // A saved diagonal may outlive both this owner and the two
+                // intervening neighbours. Keep the stamp even for the last removal.
+                owner.youer$changeLightRevision();
                 var lighting = ((ca.spottedleaf.moonrise.patches.starlight.light.StarLightLightingProvider) (Object) engine)
                         .starlight$getLightEngine();
                 var current = lighting.getAnyChunkNow(owner.getPos().x, owner.getPos().z);

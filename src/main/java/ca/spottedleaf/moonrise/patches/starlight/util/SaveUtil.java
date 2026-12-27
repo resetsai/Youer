@@ -43,8 +43,19 @@ public final class SaveUtil {
         }
     }
 
-    /** Other readers must recalculate sky light. Only Starlight trusts the version marker. */
-    public static void markLightSaved(final CompoundTag tag) {
+    private static final String REVISION = "youer.light_revision";
+    private static final String OBSERVED = "youer.light_neighbours";
+
+    /** Persist the source version even when the light itself has been discarded. */
+    public static void saveLightMetadata(final CompoundTag tag, final ChunkAccess chunk,
+                                         final long revision, final boolean trusted) {
+        if (revision != 0L) tag.putLong(REVISION, revision);
+        if (!trusted) return;
+
+        // Only record what the last completed light computation observed.
+        // Looking up the live neighbours here would sign stale corner data.
+        final long[] seen = chunk.youer$seenLight;
+        if (seen != null) tag.putLongArray(OBSERVED, seen.clone());
         tag.putBoolean("isLightOn", false);
         tag.putInt(STARLIGHT_VERSION_TAG, STARLIGHT_LIGHT_VERSION);
     }
@@ -67,6 +78,8 @@ public final class SaveUtil {
         final int maxSection = WorldUtil.getMaxLightSection(world);
 
         into.setLightCorrect(false); // mark as unlit in case we fail parsing
+        into.youer$lightRevision = tag.getLong(REVISION);
+        into.youer$seenLight = null;
 
         SWMRNibbleArray[] blockNibbles = StarLightEngine.getFilledEmptyLight(world);
         SWMRNibbleArray[] skyNibbles = StarLightEngine.getFilledEmptyLight(world);
@@ -76,7 +89,17 @@ public final class SaveUtil {
         boolean lit = tag.get("isLightOn") != null && tag.getInt(STARLIGHT_VERSION_TAG) == STARLIGHT_LIGHT_VERSION;
         boolean canReadSky = world.dimensionType().hasSkyLight();
         ChunkStatus status = ChunkStatus.byName(tag.getString("Status"));
-        if (lit && status.isOrAfter(ChunkStatus.LIGHT)) { // diff - we add the status check here
+        lit &= status != null && status.isOrAfter(ChunkStatus.LIGHT);
+        if (tag.contains(REVISION) && !tag.contains(REVISION, 4)) {
+            into.youer$changeLightRevision();
+            lit = false;
+        }
+        if (lit && tag.contains(OBSERVED)) {
+            final long[] seen = tag.getLongArray(OBSERVED);
+            if (seen.length != 8) lit = false;
+            else into.youer$seenLight = seen.clone();
+        }
+        if (lit) {
             ListTag sections = tag.getList("sections", 10);
 
             for (int i = 0; i < sections.size(); ++i) {

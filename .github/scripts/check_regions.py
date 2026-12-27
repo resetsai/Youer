@@ -174,3 +174,20 @@ def check_terrain(world, rounds, side):
                 total += 1
     print("BENCH DISK verified FULL positions", total, flush=True)
     return total
+
+
+def check_stale_edge(regions):
+    # The inset lamp has been removed. The saved source has already been
+    # relit, but its north-west diagonal still contains the original light.
+    source = chunk(regions, 39, 30)
+    diagonal = chunk(regions, 38, 29)
+    stamp = source.get("youer.light_revision", 0)
+    if not stamp or source.get("starlight.light_version") != 9 or diagonal.get("starlight.light_version") != 9:
+        raise AssertionError("Both cold chunks must have independently trusted light")
+    seen = struct.unpack(">8q", diagonal.get("youer.light_neighbours", bytes(64)))
+    section = next(entry for entry in diagonal["sections"] if entry["Y"] == 180 >> 4)
+    index = ((180 & 15) << 8) | ((479 & 15) << 4) | (623 & 15)
+    value = (section.get("BlockLight", bytes(2048))[index >> 1] >> ((index & 1) * 4)) & 15
+    if seen[7] == stamp or value != 4:
+        raise AssertionError(f"Stale diagonal not reproduced before restart, brightness={value}")
+    print("CHUNK_PROBE STALE_EDGE (38,29) brightness=4 source=(39,30) relit")
