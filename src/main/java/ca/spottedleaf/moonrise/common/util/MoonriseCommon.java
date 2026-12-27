@@ -48,7 +48,7 @@ public final class MoonriseCommon {
         int workerThreads = configWorkerThreads;
 
         if (workerThreads <= 0) {
-            workerThreads = defaultWorkerThreads;
+            workerThreads = Math.max(1, defaultWorkerThreads);
         }
 
         final int ioThreads = Math.max(1, configIoThreads);
@@ -56,7 +56,7 @@ public final class MoonriseCommon {
         WORKER_POOL.adjustThreadCount(workerThreads);
         IO_POOL.adjustThreadCount(ioThreads);
 
-        LOGGER.info("Paper is using " + workerThreads + " worker threads, " + ioThreads + " I/O threads");
+        LOGGER.info("Youer is using " + workerThreads + " worker threads, " + ioThreads + " I/O threads");
     }
 
     public static final PrioritisedThreadPool IO_POOL = new PrioritisedThreadPool(

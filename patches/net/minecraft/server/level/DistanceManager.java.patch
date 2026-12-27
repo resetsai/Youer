@@ -162,10 +162,23 @@
              this.playersPerChunk.remove(i);
              this.naturalSpawnChunkCounter.update(i, Integer.MAX_VALUE, false);
              this.playerTicketManager.update(i, Integer.MAX_VALUE, false);
-@@ -269,6 +_,11 @@
+@@ -269,6 +_,24 @@
          return this.ticketThrottler.getDebugStatus();
      }
  
++    // Called with this section's ticket lock after expiry or bulk removal.
++    public void youer$pruneForced(long key, @javax.annotation.Nullable SortedArraySet<Ticket<?>> live,
++                                  ca.spottedleaf.moonrise.patches.chunk_tick_iteration.ChunkTickServerLevel world) {
++        var forced = this.forcedTickets.get(key);
++        if (forced == null) return;
++        int before = forced.size();
++        forced.removeIf(ticket -> live == null || !live.contains(ticket));
++        if (forced.isEmpty()) this.forcedTickets.remove(key);
++        for (int i = forced.size(); i < before; ++i) {
++            world.moonrise$removePlayerTickingRequest(ChunkPos.getX(key), ChunkPos.getZ(key));
++        }
++    }
++
 +    public boolean shouldForceTicks(long chunkPos) {
 +         SortedArraySet<Ticket<?>> tickets = forcedTickets.get(chunkPos);
 +         return tickets != null && !tickets.isEmpty();

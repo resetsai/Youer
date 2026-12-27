@@ -438,6 +438,10 @@ public final class ChunkHolderManager {
     }
 
     public Long2ObjectOpenHashMap<SortedArraySet<Ticket<?>>> getTicketsCopy() {
+        return this.getTicketsCopy(false);
+    }
+
+    public Long2ObjectOpenHashMap<SortedArraySet<Ticket<?>>> getTicketsCopy(final boolean pluginsOnly) {
         final Long2ObjectOpenHashMap<SortedArraySet<Ticket<?>>> ret = new Long2ObjectOpenHashMap<>();
         final Long2ObjectOpenHashMap<LongArrayList> sections = new Long2ObjectOpenHashMap<>();
         final int sectionShift = this.taskScheduler.getChunkSystemLockShift();
@@ -471,6 +475,16 @@ public final class ChunkHolderManager {
                     if (tickets == null) {
                         // removed before we acquired lock
                         continue;
+                    }
+                    if (pluginsOnly) {
+                        boolean found = false;
+                        for (final Ticket<?> ticket : tickets) {
+                            if (ticket.getType() == TicketType.PLUGIN_TICKET) {
+                                found = true;
+                                break;
+                            }
+                        }
+                        if (!found) continue;
                     }
                     ret.put(coord, ((ChunkSystemSortedArraySet<Ticket<?>>)tickets).moonrise$copy());
                 }
@@ -713,7 +727,12 @@ public final class ChunkHolderManager {
             try {
                 for (final LongIterator iterator2 = coordinates.iterator(); iterator2.hasNext();) {
                     final long coord = iterator2.nextLong();
-                    this.removeTicketAtLevel(ticketType, coord, ticketLevel, ticketIdentifier, false);
+                    if (this.removeTicketAtLevel(ticketType, coord, ticketLevel, ticketIdentifier, false)) {
+                        this.world.getChunkSource().chunkMap.distanceManager.youer$pruneForced(
+                            coord, this.tickets.get(coord),
+                            (ca.spottedleaf.moonrise.patches.chunk_tick_iteration.ChunkTickServerLevel)this.world
+                        );
+                    }
                 }
             } finally {
                 this.ticketLockArea.unlock(ticketLock);
@@ -793,6 +812,9 @@ public final class ChunkHolderManager {
                         continue;
                     }
 
+                    this.world.getChunkSource().chunkMap.distanceManager.youer$pruneForced(
+                        chunkKey, tickets, (ca.spottedleaf.moonrise.patches.chunk_tick_iteration.ChunkTickServerLevel)this.world
+                    );
                     if (newExpireCount != 0) {
                         entry.setValue(newExpireCount);
                     } else {

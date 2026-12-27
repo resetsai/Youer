@@ -45,6 +45,8 @@ public final class ProbeMod {
                 }
             });
     private int stage;
+    private int forceTick;
+    private long inhabited;
     private boolean ticketSeen;
 
     public ProbeMod(IEventBus modBus) {
@@ -112,10 +114,29 @@ public final class ProbeMod {
     }
 
     private void tick(LevelTickEvent.Post event) {
-        if (stage == 3 || !Boolean.getBoolean("youer.probe.regionReady")
+        if ((stage == 3 && forceTick > 12) || !Boolean.getBoolean("youer.probe.regionReady")
                 || !(event.getLevel() instanceof ServerLevel level)
                 || !level.dimension().equals(Level.OVERWORLD)) return;
         LevelChunk chunk = level.getChunk(TARGET.x, TARGET.z);
+        var source = level.getChunkSource();
+        var forced = net.minecraft.server.level.TicketType.POST_TELEPORT;
+        switch (forceTick++) {
+            case 0 -> {
+                inhabited = chunk.getInhabitedTime();
+                source.addRegionTicket(forced, TARGET, 2, -1337, true);
+                source.addRegionTicket(forced, TARGET, 2, -1337, true);
+            }
+            case 2 -> {
+                if (!source.chunkMap.distanceManager.shouldForceTicks(TARGET.toLong())) mark("FAIL missing forced ticket");
+            }
+            case 8 -> {
+                if (chunk.getInhabitedTime() <= inhabited) mark("FAIL forced chunk did not tick");
+                if (source.chunkMap.distanceManager.shouldForceTicks(TARGET.toLong())) mark("FAIL expired ticket still forced");
+                inhabited = chunk.getInhabitedTime();
+            }
+            case 12 -> mark(chunk.getInhabitedTime() == inhabited ? "EXPIRE" : "FAIL still ticking after expiry");
+        }
+        if (stage == 3) return;
         var manager = chunk.getAuxLightManager(TARGET);
         if (stage == 0) {
             var generation = new net.neoforged.neoforge.server.command.generation.GenerationTask(level, 128, 128, 3);

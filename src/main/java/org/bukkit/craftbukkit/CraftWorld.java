@@ -536,7 +536,12 @@ public class CraftWorld extends CraftRegionAccessor implements World {
         DistanceManager chunkDistanceManager = this.world.getChunkSource().chunkMap.distanceManager;
 
         if (chunkDistanceManager.addRegionTicketAtDistance(TicketType.PLUGIN_TICKET, new ChunkPos(x, z), 2, plugin)) { // keep in-line with force loading, add at level 31
-            this.getChunkAt(x, z); // ensure loaded
+            try {
+                this.getChunkAt(x, z);
+            } catch (RuntimeException | Error failure) {
+                this.removePluginChunkTicket(x, z, plugin);
+                throw failure;
+            }
             return true;
         }
 
@@ -586,7 +591,7 @@ public class CraftWorld extends CraftRegionAccessor implements World {
         DistanceManager chunkDistanceManager = this.world.getChunkSource().chunkMap.distanceManager;
 
         var ticketsByChunk = (Object)chunkDistanceManager instanceof ChunkSystemDistanceManager manager
-                ? manager.moonrise$getChunkHolderManager().getTicketsCopy() : chunkDistanceManager.tickets;
+                ? manager.moonrise$getChunkHolderManager().getTicketsCopy(true) : chunkDistanceManager.tickets;
         for (Long2ObjectMap.Entry<SortedArraySet<Ticket<?>>> chunkTickets : ticketsByChunk.long2ObjectEntrySet()) {
             long chunkKey = chunkTickets.getLongKey();
             SortedArraySet<Ticket<?>> tickets = chunkTickets.getValue();

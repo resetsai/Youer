@@ -228,16 +228,17 @@
 +                // Paper end - PlayerNaturallySpawnCreaturesEvent
                  int k = this.level.getGameRules().getInt(GameRules.RULE_RANDOMTICKING);
 -                boolean flag = this.level.getLevelData().getGameTime() % 400L == 0L;
-+                long magic_ = 400L;
 +                boolean flag = this.level.ticksPerSpawnCategory.getLong(org.bukkit.entity.SpawnCategory.ANIMAL) != 0L && this.level.getLevelData().getGameTime() % this.level.ticksPerSpawnCategory.getLong(org.bukkit.entity.SpawnCategory.ANIMAL) == 0L; // CraftBukkit
  
                  for (ServerChunkCache.ChunkAndHolder serverchunkcache$chunkandholder : list) {
                      LevelChunk levelchunk1 = serverchunkcache$chunkandholder.chunk;
                      ChunkPos chunkpos = levelchunk1.getPos();
 -                    if (this.level.isNaturalSpawningAllowed(chunkpos) && this.chunkMap.anyPlayerCloseEnoughForSpawning(chunkpos)) {
-+                    if ((this.level.isNaturalSpawningAllowed(chunkpos) && this.chunkMap.anyPlayerCloseEnoughForSpawning(chunkpos, true)) || this.distanceManager.shouldForceTicks(chunkpos.toLong())) {
++                    if ((this.level.isNaturalSpawningAllowed(chunkpos) && this.chunkMap.anyPlayerCloseEnoughForSpawning(chunkpos)) || this.distanceManager.shouldForceTicks(chunkpos.toLong())) {
                          levelchunk1.incrementInhabitedTime(j);
-                         if (flag1 && (this.spawnEnemies || this.spawnFriendlies) && this.level.getWorldBorder().isWithinBounds(chunkpos)) {
+-                        if (flag1 && (this.spawnEnemies || this.spawnFriendlies) && this.level.getWorldBorder().isWithinBounds(chunkpos)) {
++                        if (flag1 && (this.spawnEnemies || this.spawnFriendlies) && this.level.getWorldBorder().isWithinBounds(chunkpos)
++                                && this.chunkMap.anyPlayerCloseEnoughForSpawning(chunkpos, true)) {
                              NaturalSpawner.spawnForChunk(this.level, levelchunk1, naturalspawner$spawnstate, this.spawnFriendlies, this.spawnEnemies, flag);
 @@ -376,6 +_,8 @@
  
@@ -249,12 +250,15 @@
              profilerfiller.pop();
              profilerfiller.pop();
          }
-@@ -415,6 +_,17 @@
+@@ -415,6 +_,20 @@
          return this.chunkMap.size();
      }
  
 +    /** 统计实体运转级别（ENTITY_TICKING）的活跃区块数 */
 +    public int getActiveChunksCount() {
++        if ((Object)this.level instanceof ca.spottedleaf.moonrise.patches.chunk_system.level.ChunkSystemServerLevel world) {
++            return world.moonrise$getEntityTickingChunks().size();
++        }
 +        int count = 0;
 +        for (ChunkHolder chunkholder : this.chunkMap.getChunks()) {
 +            if (ChunkLevel.fullStatus(chunkholder.getTicketLevel()).isOrAfter(FullChunkStatus.ENTITY_TICKING)) {

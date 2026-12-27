@@ -387,7 +387,12 @@ public final class ChunkTaskScheduler {
 
         if (addTicket) {
             this.chunkHolderManager.addTicketAtLevel(CHUNK_LOAD, chunkKey, minLevel, chunkReference);
-            this.chunkHolderManager.processTicketUpdates();
+            try {
+                this.chunkHolderManager.processTicketUpdates();
+            } catch (final RuntimeException | Error failure) {
+                this.chunkHolderManager.removeTicketAtLevel(CHUNK_LOAD, chunkKey, minLevel, chunkReference);
+                throw failure;
+            }
         }
 
         final Consumer<LevelChunk> loadCallback = onComplete == null && !addTicket ? null : (final LevelChunk chunk) -> {
@@ -592,7 +597,12 @@ public final class ChunkTaskScheduler {
 
         if (addTicket) {
             this.chunkHolderManager.addTicketAtLevel(CHUNK_LOAD, chunkKey, minLevel, chunkReference);
-            this.chunkHolderManager.processTicketUpdates();
+            try {
+                this.chunkHolderManager.processTicketUpdates();
+            } catch (final RuntimeException | Error failure) {
+                this.chunkHolderManager.removeTicketAtLevel(CHUNK_LOAD, chunkKey, minLevel, chunkReference);
+                throw failure;
+            }
         }
 
         final Consumer<ChunkAccess> loadCallback = (final ChunkAccess chunk) -> {
