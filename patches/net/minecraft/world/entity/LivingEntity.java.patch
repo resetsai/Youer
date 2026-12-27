@@ -1689,6 +1689,19 @@
      public void detectEquipmentUpdates() {
          Map<EquipmentSlot, ItemStack> map = this.collectEquipmentChanges();
          if (map != null) {
+@@ -2456,9 +_,11 @@
+ 
++    private static final EquipmentSlot[] YOUER_EQUIPMENT_SLOTS = EquipmentSlot.values();
++
+     @Nullable
+     private Map<EquipmentSlot, ItemStack> collectEquipmentChanges() {
+         Map<EquipmentSlot, ItemStack> map = null;
+ 
+-        for (EquipmentSlot equipmentslot : EquipmentSlot.values()) {
++        for (EquipmentSlot equipmentslot : YOUER_EQUIPMENT_SLOTS) {
+             ItemStack itemstack = switch (equipmentslot.getType()) {
+                 case HAND -> this.getLastHandItem(equipmentslot);
+                 case HUMANOID_ARMOR -> this.getLastArmorItem(equipmentslot);
 @@ -2466,6 +_,14 @@
              };
              ItemStack itemstack1 = this.getItemBySlot(equipmentslot);

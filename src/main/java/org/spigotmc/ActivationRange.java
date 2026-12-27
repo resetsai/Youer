@@ -91,6 +91,8 @@ public class ActivationRange
     }
     // Paper end
 
+    private static final net.minecraft.world.level.entity.EntityTypeTest<Entity, Entity> ALL_ENTITIES =
+            net.minecraft.world.level.entity.EntityTypeTest.forClass(Entity.class);
     static AABB maxBB = new AABB( 0, 0, 0, 0, 0, 0 );
 
     /**
@@ -192,6 +194,8 @@ public class ActivationRange
         // Paper end
         maxRange = Math.min( ( world.spigotConfig.simulationDistance << 4 ) - 8, maxRange );
 
+        // One scratch list per activation pass keeps nested world ticks independent.
+        java.util.ArrayList<Entity> entities = new java.util.ArrayList<>();
         for ( Player player : world.players() )
         {
             player.activatedTick = MinecraftServer.currentTick;
@@ -215,7 +219,8 @@ public class ActivationRange
             // Paper end
 
             // Paper start
-            java.util.List<Entity> entities = world.getEntities((Entity)null, ActivationRange.maxBB, e -> true);
+            entities.clear();
+            world.getEntities(ALL_ENTITIES, ActivationRange.maxBB, e -> true, entities);
             boolean tickMarkers = world.paperConfig().entities.markers.tick; // Paper - Configurable marker ticking
             for (Entity entity : entities) {
                 // Paper start - Configurable marker ticking

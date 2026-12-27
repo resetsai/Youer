@@ -477,9 +477,19 @@
              this.entity = p_140478_;
              this.range = p_140479_;
              this.lastSectionPos = SectionPos.of(p_140478_);
-@@ -1278,12 +_,35 @@
+@@ -1273,17 +_,43 @@
+ 
+         public void updatePlayer(ServerPlayer p_140498_) {
+             if (p_140498_ != this.entity) {
+-                Vec3 vec3 = p_140498_.position().subtract(this.entity.position());
++                Vec3 viewer = p_140498_.position();
++                Vec3 target = this.entity.position();
++                double dx = viewer.x - target.x;
++                double dz = viewer.z - target.z;
+                 int i = ChunkMap.this.getPlayerViewDistance(p_140498_);
                  double d0 = (double)Math.min(this.getEffectiveRange(), i * 16);
-                 double d1 = vec3.x * vec3.x + vec3.z * vec3.z;
+-                double d1 = vec3.x * vec3.x + vec3.z * vec3.z;
++                double d1 = dx * dx + dz * dz;
                  double d2 = d0 * d0;
 -                boolean flag = d1 <= d2
 -                    && this.entity.broadcastToPlayer(p_140498_)
