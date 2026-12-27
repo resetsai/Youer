@@ -11,46 +11,20 @@ import socket
 import statistics
 import subprocess
 import tempfile
-import time
 import urllib.parse
-import urllib.request
 import zipfile
 
 from test_chunk_server import write
+from server_artifacts import download
 
 MC = "1.21.1"
 NEO = "21.1.269"
-AGENT = "Youer-Integration/1.0 (https://github.com/resetsai/Youer)"
 PAPER_SHA = "39bd8c00b9e18de91dcabd3cc3dcfa5328685a53b7187a2f63280c22e2d287b9"
 PAPER = f"https://fill-data.papermc.io/v1/objects/{PAPER_SHA}/paper-{MC}-133.jar"
 PURPUR = "https://api.purpurmc.org/v2/purpur/1.21.1/2329"
 NEO_URL = f"https://maven.neoforged.net/releases/net/neoforged/neoforge/{NEO}/neoforge-{NEO}-installer.jar"
 ENABLED = "Moonrise chunk scheduler, region I/O and Starlight enabled"
 SOURCES = ("original", "fixed", "paper", "purpur", "neoforge", "youer")
-
-
-def fetch(url):
-    if urllib.parse.urlsplit(url).scheme != "https":
-        raise ValueError(url)
-    for attempt in range(3):
-        try:
-            request = urllib.request.Request(url, headers={"User-Agent": AGENT})
-            with urllib.request.urlopen(request, timeout=90) as response:
-                return response.read()
-        except OSError:
-            if attempt == 2:
-                raise
-            time.sleep(2 ** attempt)
-
-
-def download(url, path, digest):
-    data = fetch(url)
-    algorithm = "sha256"
-    if hashlib.new(algorithm, data).hexdigest() != digest.lower():
-        raise ValueError(f"{algorithm} mismatch for {url}")
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(data)
-    print(f"Verified {url} sha256={hashlib.sha256(data).hexdigest()}", flush=True)
 
 
 def paperclip(root, flavor):

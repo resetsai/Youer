@@ -10,6 +10,7 @@ import tempfile
 import time
 
 from chunk_client import walk
+from server_artifacts import install_releases
 
 
 def write(root, name, contents):
@@ -18,7 +19,7 @@ def write(root, name, contents):
     target.write_text(contents, encoding="utf-8")
 
 
-def boot(root, phase, port):
+def boot(root, phase, port, releases):
     client_error = None
     log = root / (phase + ".log")
     with log.open("wb") as stream:
@@ -27,6 +28,7 @@ def boot(root, phase, port):
             "-Djava.awt.headless=true", "-Dterminal.jline=false", "-Dterminal.ansi=false",
             "-Dyouer.moonrise=true", "-Duser.language=en", "-Duser.country=US", "-Dyouer.verifyChunkTicks=true",
             "-Djdk.net.hosts.file=" + str(root / "hosts"),
+            "-Dyouer.probe.releases=" + str(releases).lower(),
             "-Dyouer.probe.phase=" + phase, "-jar", "server.jar", "nogui",
         ], cwd=root, stdin=subprocess.PIPE, stdout=stream, stderr=subprocess.STDOUT,
            start_new_session=True)
@@ -58,8 +60,13 @@ def boot(root, phase, port):
     output = log.read_text(encoding="utf-8", errors="replace")
     markers = [line for line in output.splitlines() if "CHUNK_PROBE" in line]
     print(*markers, sep="\n", flush=True)
+    for line in output.splitlines():
+        if "Multiverse-Core" in line or "Loaded configuration file for ModernFix" in line:
+            print(line[:300])
     events = [line.split("CHUNK_PROBE MOD ")[1].strip() for line in markers if "CHUNK_PROBE MOD " in line]
     required = {"INIT", "LOAD", "LIGHT", "TICKET", "SAVE", "UNLOAD", "PREGEN", "EXPIRE", "EARLY", "IO"}
+    if releases:
+        required.add("MODERNFIX")
     if phase == "read":
         required |= {"READ", "DARK"}
     print(f"NeoForge {phase}: {events} missing={sorted(required.difference(events))}")
@@ -87,6 +94,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--accept-eula", required=True, action="store_true",
                         help="You must have agreed to https://aka.ms/MinecraftEULA")
+    parser.add_argument("--releases", action="store_true", help="Include pinned Multiverse-Core and ModernFix distributions")
     parser.add_argument("server", type=Path)
     parser.add_argument("plugin", type=Path)
     args = parser.parse_args()
@@ -97,6 +105,9 @@ def main():
         shutil.copyfile(args.plugin.with_name("ChunkProbeMod.jar"), root / "mods/ChunkProbeMod.jar")
         (root / "plugins").mkdir()
         shutil.copyfile(args.plugin, root / "plugins/ChunkProbe.jar")
+        if args.releases:
+            install_releases(root)
+            write(root, "plugins/bStats/config.yml", "enabled: false\n")
         write(root, "eula.txt", "eula=true\n")
         write(root, "hosts", f"127.0.0.1 localhost {socket.gethostname()}\n::1 localhost\n")
         with socket.socket() as sock:
@@ -125,12 +136,12 @@ spawn-animals=false
         write(root, "youer-config/youer.yml",
               "youer:\n  lang: en_US\n  show_logo: false\n  check_update: false\n")
         write(root, "bukkit.yml", "settings:\n  allow-end: false\n")
-        boot(root, "write", port)
+        boot(root, "write", port, args.releases)
         for region in ("r.1.2.mca", "r.2.2.mca"):
             file = root / "async-ci/region" / region
             if not file.exists() or file.stat().st_size <= 8192:
                 raise SystemExit(f"Missing generated region {region}")
-        boot(root, "read", port)
+        boot(root, "read", port, args.releases)
 
 
 if __name__ == "__main__":

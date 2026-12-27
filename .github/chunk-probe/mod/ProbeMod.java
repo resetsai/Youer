@@ -179,6 +179,9 @@ public final class ProbeMod {
         if (stage == 3) return;
         var manager = chunk.getAuxLightManager(TARGET);
         if (stage == 0) {
+            if (Boolean.getBoolean("youer.probe.releases")) {
+                mark(net.neoforged.fml.ModList.get().isLoaded("modernfix") ? "MODERNFIX" : "FAIL ModernFix missing");
+            }
             storage(level);
             var generation = new net.neoforged.neoforge.server.command.generation.GenerationTask(level, 128, 128, 3);
             generation.run(new net.neoforged.neoforge.server.command.generation.GenerationTask.Listener() {

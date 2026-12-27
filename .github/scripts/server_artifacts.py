@@ -1,0 +1,40 @@
+"""Download explicitly versioned server test artifacts and require their pinned SHA-256."""
+import hashlib
+import time
+import urllib.parse
+import urllib.request
+
+AGENT = "Youer-Integration/1.0 (https://github.com/resetsai/Youer)"
+
+
+def fetch(url):
+    if urllib.parse.urlsplit(url).scheme != "https":
+        raise ValueError(url)
+    for attempt in range(3):
+        try:
+            request = urllib.request.Request(url, headers={"User-Agent": AGENT})
+            with urllib.request.urlopen(request, timeout=90) as response:
+                return response.read()
+        except OSError:
+            if attempt == 2:
+                raise
+            time.sleep(2 ** attempt)
+
+
+def download(url, path, digest):
+    data = fetch(url)
+    if hashlib.sha256(data).hexdigest() != digest.lower():
+        raise ValueError(f"SHA-256 mismatch for {url}")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data)
+    print(f"Verified {url} sha256={digest}", flush=True)
+
+
+def install_releases(root):
+    download("https://github.com/Multiverse/Multiverse-Core/releases/download/5.9.0/multiverse-core-5.9.0.jar",
+             root / "plugins/Multiverse-Core.jar",
+             "5eef63454113aa9a0fe1b2e7a624c24b6020b0cbd16f9b2575b102a8f719de1c")
+    download("https://github.com/embeddedt/ModernFix/releases/download/5.26.1%2B1.21.1/"
+             "modernfix-neoforge-5.26.1%2Bmc1.21.1.jar",
+             root / "mods/modernfix.jar",
+             "4b0b0f36813255592d5b0d1eebd8fd2219e27038cc8966dd53b2209dd69bb058")

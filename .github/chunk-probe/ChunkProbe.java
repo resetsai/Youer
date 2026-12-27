@@ -114,8 +114,32 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
         later(2400, () -> { throw new AssertionError("Timed out waiting for chunk callbacks"); });
     }
 
+    private void extraWorld() {
+        require(Bukkit.getPluginManager().isPluginEnabled("Multiverse-Core"), "Multiverse-Core missing");
+        var creator = new org.bukkit.WorldCreator("probe-extra").type(org.bukkit.WorldType.FLAT)
+                .generateStructures(false).seed(42L)
+                .generatorSettings("{\"biome\":\"minecraft:plains\",\"layers\":[{\"block\":\"minecraft:bedrock\",\"height\":1}]}");
+        World extra = Bukkit.createWorld(creator);
+        require(extra != null && !extra.equals(world), "Failed to open secondary world");
+        Block marker = extra.getBlockAt(7, 80, 7);
+        if (write) {
+            marker.setType(Material.GOLD_BLOCK, false);
+            require(Bukkit.unloadWorld(extra, true), "Cannot save and unload a plugin world");
+        } else {
+            require(marker.getType() == Material.GOLD_BLOCK, "Lost secondary world marker on restart");
+            marker.setType(Material.AIR, false);
+            require(Bukkit.unloadWorld(extra, false), "Cannot discard a plugin world");
+            World reopened = Bukkit.createWorld(creator);
+            require(reopened != null && reopened.getBlockAt(7, 80, 7).getType() == Material.GOLD_BLOCK,
+                    "Unloading without saving persisted the discarded edit");
+            require(Bukkit.unloadWorld(reopened, false), "Cannot release reopened world");
+        }
+        getLogger().info("CHUNK_PROBE MULTIVERSE " + phase);
+    }
+
     private void startProbe() {
         world = Bukkit.getWorlds().get(0);
+        if (Boolean.getBoolean("youer.probe.releases")) extraWorld();
         start = System.nanoTime();
         List<CompletableFuture<Chunk>> reads = new ArrayList<>();
         reads.add(world.getChunkAtAsync(8192, 8192, false, false));
