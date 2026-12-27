@@ -72,6 +72,7 @@ max-tick-time=90000
         home, away = (center, -60.0, lane), (center, -60.0, lane + 160)
         active, paired, loaded, centers = {}, set(), set(), set()
         location, next_move, steps, direction = None, 0, 0, 1
+        approach, approach_time, before_walk = 0, 0, None
         phase, early, batches, corrections, removed = "spawn", 0, 0, 0, 0
         name = f"PerfClient{index}"
         pause, finish = (self.token + "-pause").encode(), (self.token + "-finish").encode()
@@ -87,6 +88,25 @@ max-tick-time=90000
         with session(self.port, name, uuid.uuid5(uuid.NAMESPACE_DNS, name), 4, connected) as (client, send, receive):
             while not self.stop.is_set():
                 now = time.monotonic()
+                # Vanilla can wait for an actual player section change before updating
+                # an existing stationary entity. Walk the same short round trip in every
+                # engine, before the correctness barrier and outside all sample windows.
+                if phase in ("home", "away", "returned") and approach < 21 and now >= approach_time:
+                    x, y, z = location
+                    step = 0 if approach == 0 else (1 if approach <= 10 else -1)
+                    if approach == 0 or (int(x + step) >> 4, int(z) >> 4) in loaded:
+                        if phase == "home" and approach == 1:
+                            before_walk = len(active)
+                        location = x + step, y, z
+                        send(0x1A, struct.pack(">ddd?", *location, True))
+                        approach += 1
+                        approach_time = now + 0.1
+                if approach == 21 and now >= approach_time:
+                    if phase in ("home", "returned") and len(active) == len(expected) and footprint <= loaded:
+                        confirm("ready" if phase == "home" else "returned")
+                    if (phase == "away" and not active and not footprint.intersection(loaded)
+                            and (int(center) >> 4, int(away[2]) >> 4) in loaded):
+                        confirm("away")
                 moving = phase == "home" and self.move.is_set()
                 if moving and now >= next_move:
                     x, y, z = location
@@ -110,6 +130,7 @@ max-tick-time=90000
                     # An extra immediate move here races the server's firstGood position
                     # when the NeoForge driver teleports at the end of a server tick.
                     send(0, data[33:])
+                    approach, approach_time = 0, time.monotonic() + 0.5
                     if phase == "spawn":
                         if location == home:
                             phase = "home"
@@ -173,13 +194,9 @@ max-tick-time=90000
                     confirm("done")
                     self.stop.wait(15)
                     return dict(client=index, stands=len(active), early=early, moves=steps, batches=batches,
-                                centers=len(centers), corrections=corrections, removed=removed, paired_again=len(paired))
-                if phase in ("home", "returned") and len(active) == len(expected) and footprint <= loaded:
-                    confirm("ready" if phase == "home" else "returned")
-                if (phase == "away" and not active and not footprint.intersection(loaded)
-                        and (int(center) >> 4, int(away[2]) >> 4) in loaded):
-                    confirm("away")
-                self.progress[index] = (phase, len(active), removed, len(loaded), len(footprint - loaded), steps)
+                                centers=len(centers), corrections=corrections, removed=removed,
+                                paired_again=len(paired), before_walk=before_walk)
+                self.progress[index] = (phase, len(active), removed, len(loaded), len(footprint - loaded), steps, approach)
         raise AssertionError(f"{name} stopped before final marker")
 
     def supervise(self, process, log):
@@ -303,6 +320,7 @@ def main():
                         entry.update(summarize(output, clients.results))
                         early = sum(row["early"] for row in clients.results)
                         print("PLAYERS CHECK", label, "moves", [row["moves"] for row in clients.results],
+                              "before_walk", [row["before_walk"] for row in clients.results],
                               "paired", sum(row["stands"] for row in clients.results),
                               "removed", sum(row["removed"] for row in clients.results),
                               "paired_again", sum(row["paired_again"] for row in clients.results),
