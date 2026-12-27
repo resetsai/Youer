@@ -822,9 +822,13 @@ public final class StarLightInterface {
         public java.util.concurrent.CompletableFuture<Void> youer$await(final int x, final int z) {
             final var bridge = ((ServerLevel)this.lightInterface.world).getChunkSource().youerRequests;
             final ServerChunkTasks task = this.chunkTasks.get(CoordinateUtils.getChunkKey(x, z));
-            if (task == null && !bridge.isClosed()) return java.util.concurrent.CompletableFuture.completedFuture(null);
+            if (bridge.isClosed()) return bridge.track();
+            final var repair = bridge.waitForRepair(x, z);
+            if (task == null) {
+                return repair != null ? repair : java.util.concurrent.CompletableFuture.completedFuture(null);
+            }
             final var result = bridge.<Void>track();
-            if (task == null || result.isDone()) return result;
+            if (result.isDone()) return result;
             task.queueOrRunTask(() -> {
                 // A dependent stage can synchronously wait for another light task in
                 // this radius. Never execute it while the worker still owns the radius.
@@ -834,7 +838,7 @@ public final class StarLightInterface {
                     else result.completeExceptionally(failure);
                 });
             });
-            return result;
+            return repair == null ? result : result.thenCombine(repair, (normal, relit) -> null);
         }
 
         // Block and sky updates can span an edge. On a concurrent save, write
@@ -886,7 +890,9 @@ public final class StarLightInterface {
 
         @Override
         public boolean isEmpty() {
-            return this.chunkTasks.isEmpty();
+            if (!this.chunkTasks.isEmpty()) return false;
+            final var source = ((ServerLevel)this.lightInterface.world).getChunkSource();
+            return source == null || source.youerRequests == null || !source.youerRequests.hasRepairs();
         }
 
         @Override

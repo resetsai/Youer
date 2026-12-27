@@ -22,11 +22,52 @@ import net.minecraft.world.level.chunk.status.ChunkStatus;
 public final class MoonriseBridge {
     private final Set<CompletableFuture<?>> pending = ConcurrentHashMap.newKeySet();
     private volatile boolean closed;
-    ChunkRelighter relighting; // server thread only
+    private volatile ChunkRelighter relighting;
+    private ChunkRelighter lastRepair;
+
+    // Admission may originate from a mod worker. Never call out under the
+    // monitor. All tickets and publication are owned by the server thread.
+    synchronized boolean enqueueRepair(ChunkRelighter job) {
+        if (closed) throw closedError();
+        boolean start = lastRepair == null;
+        if (start) relighting = job;
+        else lastRepair.nextJob = job;
+        lastRepair = job;
+        return start;
+    }
+
+    synchronized ChunkRelighter removeRepair(ChunkRelighter job) {
+        if (relighting != job) throw new IllegalStateException("Out-of-order light repair");
+        relighting = job.nextJob;
+        job.nextJob = null;
+        if (relighting == null) lastRepair = null;
+        return closed ? null : relighting;
+    }
+
+    public boolean hasRepairs() {
+        return relighting != null;
+    }
+
+    public CompletableFuture<Void> waitForRepair(int x, int z) {
+        if (relighting == null) return null;
+        long key = ChunkPos.asLong(x, z);
+        synchronized (this) {
+            ChunkRelighter last = null;
+            for (var job = relighting; job != null; job = job.nextJob) {
+                if (job.includes(key)) last = job;
+            }
+            return last == null ? null : last.waitForCompletion();
+        }
+    }
 
     /** Workers have stopped touching the current lighting group. Its tickets can now leave. */
     public void finishLightingShutdown() {
-        if (relighting != null) relighting.close();
+        for (;;) {
+            ChunkRelighter job;
+            synchronized (this) { job = relighting; }
+            if (job == null) return;
+            job.close();
+        }
     }
 
     public static <T> CompletableFuture<T> future() {

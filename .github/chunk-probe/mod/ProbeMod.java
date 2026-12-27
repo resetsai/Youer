@@ -382,6 +382,46 @@ public final class ProbeMod {
     private boolean cancelledLight;
     private java.util.concurrent.CompletableFuture<Void> closingRequest;
 
+    private void verifyNativeRepair(ServerLevel level) {
+        var engine = level.getChunkSource().getLightEngine();
+        var api = (ca.spottedleaf.moonrise.patches.starlight.light.StarLightLightingProvider)(Object)engine;
+        var beside = new ChunkPos(LATE.east());
+        var first = level.getChunk(LATE_CHUNK.x, LATE_CHUNK.z);
+        var second = level.getChunk(beside.x, beside.z);
+        first.setLightCorrect(false);
+        var callbacks = new java.util.ArrayList<ChunkPos>();
+        int[] totals = { -1, -1 };
+        int accepted = api.starlight$serverRelightChunks(
+                java.util.List.of(LATE_CHUNK, LATE_CHUNK, beside, new ChunkPos(18970, 19030)), pos -> {
+                    if (!level.getServer().isSameThread() || first.youer$deferLightSave || second.youer$deferLightSave
+                            || !first.isLightCorrect() || !second.isLightCorrect()) {
+                        throw new AssertionError("Premature light publication");
+                    }
+                    callbacks.add(pos);
+                    if (pos.equals(LATE_CHUNK)) throw new IllegalStateException("injected fixture relight callback failure");
+                }, count -> totals[0] = count);
+        if (accepted != 2 || !engine.hasLightWork() || !first.youer$deferLightSave
+                || ChunkSerializer.write(level, first).contains("starlight.light_version")) {
+            throw new AssertionError("Missing or unguarded native repair " + accepted);
+        }
+        var firstGate = engine.waitForPendingTasks(LATE_CHUNK.x, LATE_CHUNK.z);
+        if (firstGate.isDone()) throw new AssertionError("Wait skipped first relight");
+        var queued = java.util.concurrent.CompletableFuture.supplyAsync(() ->
+                api.starlight$serverRelightChunks(java.util.List.of(beside), null, count -> {
+                    if (level.getServer().isSameThread()) totals[1] = count;
+                })).orTimeout(5, java.util.concurrent.TimeUnit.SECONDS).join();
+        var secondGate = engine.waitForPendingTasks(beside.x, beside.z);
+        if (queued != 1 || secondGate.isDone()) throw new AssertionError("Repair queue lost an overlapping request");
+        secondGate.orTimeout(10, java.util.concurrent.TimeUnit.SECONDS).join();
+        firstGate.orTimeout(5, java.util.concurrent.TimeUnit.SECONDS).join();
+        if (!callbacks.equals(java.util.List.of(LATE_CHUNK, beside)) || totals[0] != 2 || totals[1] != 1
+                || level.getBrightness(LightLayer.BLOCK, LATE.east()) != 10
+                || ChunkSerializer.write(level, first).getInt("starlight.light_version") != 9) {
+            throw new AssertionError("Bad relight completion " + callbacks + java.util.Arrays.toString(totals));
+        }
+        mark("NATIVE_LIGHT");
+    }
+
     private void verifyRepair(ServerLevel level, net.minecraft.server.level.ServerPlayer player) {
         player.sendSystemMessage(net.minecraft.network.chat.Component.literal("CHUNK_PROBE_BEGIN_DARK"));
         var beside = new ChunkPos(LATE.east());
@@ -1057,6 +1097,12 @@ public final class ProbeMod {
                 boolean leaked = tickets != null && tickets.stream().anyMatch(t ->
                         t.getType() == ca.spottedleaf.moonrise.patches.chunk_system.scheduling.ChunkTaskScheduler.CHUNK_RELIGHT);
                 mark(error == null && !leaked && result.chunks() == 1 ? "CANCEL" : "FAIL light cleanup " + error);
+                try {
+                    verifyNativeRepair(probedLevel);
+                } catch (Throwable problem) {
+                    problem.printStackTrace();
+                    mark("FAIL native relight " + problem);
+                }
             });
         }
         if ((stage == 3 && forceTick > 12) || !Boolean.getBoolean("youer.probe.regionReady")

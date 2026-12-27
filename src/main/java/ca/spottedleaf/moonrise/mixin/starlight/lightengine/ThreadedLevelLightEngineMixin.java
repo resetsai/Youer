@@ -1,21 +1,13 @@
 // Adapted for Youer on 2026-12-27 from Tuinity/Moonrise @ 2eae1b1f (GPL-3.0). See LICENCE/Moonrise.md.
 package ca.spottedleaf.moonrise.mixin.starlight.lightengine;
 
-import ca.spottedleaf.moonrise.patches.chunk_system.level.ChunkSystemServerLevel;
-import ca.spottedleaf.moonrise.patches.chunk_system.level.chunk.ChunkSystemChunkHolder;
-import ca.spottedleaf.moonrise.patches.chunk_system.scheduling.ChunkTaskScheduler;
-import ca.spottedleaf.moonrise.patches.chunk_system.scheduling.NewChunkHolder;
 import ca.spottedleaf.moonrise.patches.starlight.light.StarLightInterface;
 import ca.spottedleaf.moonrise.patches.starlight.light.StarLightLightingProvider;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.SectionPos;
-import net.minecraft.network.protocol.Packet;
-import net.minecraft.network.protocol.game.ClientboundLightUpdatePacket;
 import net.minecraft.server.level.ChunkTaskPriorityQueueSorter;
 import net.minecraft.server.level.ServerLevel;
-import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.level.ThreadedLevelLightEngine;
-import net.minecraft.server.network.ServerGamePacketListenerImpl;
 import net.minecraft.util.thread.ProcessorHandle;
 import net.minecraft.util.thread.ProcessorMailbox;
 import net.minecraft.world.level.ChunkPos;
@@ -34,12 +26,6 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import java.util.Collection;
-import java.util.HashMap;
-import java.util.Iterator;
-import java.util.LinkedHashSet;
-import java.util.List;
-import java.util.Map;
-import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
@@ -99,83 +85,8 @@ abstract class ThreadedLevelLightEngineMixin extends LevelLightEngine implements
     public final int starlight$serverRelightChunks(final Collection<ChunkPos> chunks0,
                                                    final Consumer<ChunkPos> chunkLightCallback,
                                                    final IntConsumer onComplete) {
-        final Set<ChunkPos> chunks = new LinkedHashSet<>(chunks0);
-        final Map<ChunkPos, Long> ticketIds = new HashMap<>();
         final ServerLevel world = (ServerLevel)this.starlight$getLightEngine().getWorld();
-
-        final Runnable release = () -> {
-            for (final Map.Entry<ChunkPos, Long> entry : ticketIds.entrySet()) {
-                world.getChunkSource().removeRegionTicket(ChunkTaskScheduler.CHUNK_RELIGHT,
-                        entry.getKey(), StarLightInterface.REGION_LIGHT_TICKET_LEVEL, entry.getValue());
-            }
-        };
-        try {
-            for (final Iterator<ChunkPos> iterator = chunks.iterator(); iterator.hasNext();) {
-                final ChunkPos pos = iterator.next();
-
-                final Long id = ChunkTaskScheduler.getNextChunkRelightId();
-                world.getChunkSource().addRegionTicket(ChunkTaskScheduler.CHUNK_RELIGHT, pos, StarLightInterface.REGION_LIGHT_TICKET_LEVEL, id);
-                ticketIds.put(pos, id);
-
-                final ChunkAccess chunk = (ChunkAccess)world.getChunkSource().getChunkForLighting(pos.x, pos.z);
-                if (chunk == null || !chunk.isLightCorrect() || !chunk.getPersistedStatus().isOrAfter(ChunkStatus.LIGHT)) {
-                    // cannot relight this chunk
-                    iterator.remove();
-                    ticketIds.remove(pos);
-                    world.getChunkSource().removeRegionTicket(ChunkTaskScheduler.CHUNK_RELIGHT, pos, StarLightInterface.REGION_LIGHT_TICKET_LEVEL, id);
-                    continue;
-                }
-            }
-
-            ((ChunkSystemServerLevel)world).moonrise$getChunkTaskScheduler().radiusAwareScheduler.queueInfiniteRadiusTask(() -> {
-                try {
-                    ThreadedLevelLightEngineMixin.this.starlight$getLightEngine().relightChunks(
-                            chunks,
-                            (final ChunkPos pos) -> {
-                                if (chunkLightCallback != null) {
-                                    chunkLightCallback.accept(pos);
-                                }
-
-                                ((ChunkSystemServerLevel)world).moonrise$getChunkTaskScheduler().scheduleChunkTask(pos.x, pos.z, () -> {
-                                    final NewChunkHolder chunkHolder = ((ChunkSystemServerLevel)world).moonrise$getChunkTaskScheduler().chunkHolderManager.getChunkHolder(
-                                            pos.x, pos.z
-                                    );
-
-                                    if (chunkHolder == null) {
-                                        return;
-                                    }
-
-                                    final List<ServerPlayer> players = ((ChunkSystemChunkHolder)chunkHolder.vanillaChunkHolder).moonrise$getPlayers(false);
-
-                                    if (players.isEmpty()) {
-                                        return;
-                                    }
-
-                                    final Packet<?> relightPacket = new ClientboundLightUpdatePacket(
-                                            pos, (ThreadedLevelLightEngine)(Object)ThreadedLevelLightEngineMixin.this,
-                                            null, null
-                                    );
-
-                                    for (final ServerPlayer player : players) {
-                                        final ServerGamePacketListenerImpl conn = player.connection;
-                                        if (conn != null) {
-                                            conn.send(relightPacket);
-                                        }
-                                    }
-                                });
-                            },
-                            onComplete
-                    );
-                } finally {
-                    release.run();
-                }
-            });
-        } catch (final RuntimeException | Error failure) {
-            release.run();
-            throw failure;
-        }
-
-        return chunks.size();
+        return com.mohistmc.youer.chunk.ChunkRelighter.request(world, chunks0, chunkLightCallback, onComplete);
     }
 
     /**

@@ -6,99 +6,188 @@ import ca.spottedleaf.moonrise.patches.chunk_system.scheduling.ChunkTaskSchedule
 import ca.spottedleaf.moonrise.patches.starlight.chunk.StarlightChunk;
 import ca.spottedleaf.moonrise.patches.starlight.light.StarLightLightingProvider;
 import it.unimi.dsi.fastutil.longs.Long2ObjectLinkedOpenHashMap;
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Iterator;
 import java.util.LinkedHashSet;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.function.Consumer;
+import java.util.function.IntConsumer;
 import net.minecraft.network.protocol.game.ClientboundLightUpdatePacket;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.ChunkPos;
-import net.minecraft.world.level.chunk.LevelChunk;
+import net.minecraft.world.level.chunk.ChunkAccess;
+import net.minecraft.world.level.chunk.ImposterProtoChunk;
+import net.minecraft.world.level.chunk.status.ChunkStatus;
 
-/** Bounded, main-thread-owned light repair for already loaded Bukkit chunks. */
+/** One bounded region at a time for both the command and Starlight API. */
 public final class ChunkRelighter {
     public record Result(int chunks, int packets) {}
+    private record Held(ChunkPos pos, ChunkAccess chunk, int ticketLevel) {}
 
+    private static final org.slf4j.Logger LOGGER = com.mojang.logging.LogUtils.getLogger();
     private final ServerLevel level;
     private final ChunkTaskScheduler scheduler;
+    private final MoonriseBridge bridge;
     private final boolean diagnostic;
+    private final boolean allowProto;
     private final Long ticket = ChunkTaskScheduler.getNextChunkRelightId();
-    private final CompletableFuture<Result> completion;
+    private final CompletableFuture<Result> completion = MoonriseBridge.future();
     private final Iterator<LinkedHashSet<ChunkPos>> groups;
-    private final ArrayList<LevelChunk> held = new ArrayList<>(64);
+    private final LongOpenHashSet targets;
+    private final ArrayList<Held> held = new ArrayList<>(64);
+    private final Consumer<ChunkPos> callback;
+    private final IntConsumer onComplete;
+    private final ArrayList<ChunkPos> published;
+    private final ChunkPos anchor;
+    ChunkRelighter nextJob;
     private int repaired;
     private int packets;
+    private volatile boolean finished;
 
-    private ChunkRelighter(ServerLevel level, Collection<ChunkPos> positions, boolean diagnostic) {
+    private ChunkRelighter(ServerLevel level, Collection<ChunkPos> positions, boolean diagnostic, boolean allowProto,
+                           Consumer<ChunkPos> callback, IntConsumer onComplete) {
         this.level = level;
         this.scheduler = ((ChunkSystemServerLevel)(Object)level).moonrise$getChunkTaskScheduler();
+        this.bridge = level.getChunkSource().youerRequests;
         this.diagnostic = diagnostic;
+        this.allowProto = allowProto;
+        this.callback = callback;
+        this.onComplete = onComplete;
+        this.published = callback == null ? null : new ArrayList<>();
+        this.targets = new LongOpenHashSet(positions.size());
         var areas = new Long2ObjectLinkedOpenHashMap<LinkedHashSet<ChunkPos>>();
+        ChunkPos first = null;
         for (ChunkPos pos : positions) {
+            if (allowProto && ready(pos) == null) continue;
+            if (!targets.add(pos.toLong())) continue;
+            if (first == null) first = pos;
             long key = ChunkPos.asLong(pos.x >> 3, pos.z >> 3);
             var group = areas.get(key);
             if (group == null) areas.put(key, group = new LinkedHashSet<>());
             group.add(pos);
         }
+        anchor = first == null ? new ChunkPos(0, 0) : first;
         groups = areas.values().iterator();
-        completion = new CompletableFuture<>();
     }
 
-    /** At most one group of 8x8 chunks is pinned per world. Complete after the last packet. */
+    private ChunkAccess ready(ChunkPos pos) {
+        if (!allowProto) return level.getChunkSource().getChunkAtIfLoadedImmediately(pos.x, pos.z);
+        var holder = scheduler.chunkHolderManager.getChunkHolder(pos.x, pos.z);
+        if (holder == null) return null;
+        // Never promote the disk-only halo or a newly created EMPTY chunk.
+        ChunkAccess chunk = holder.getChunkIfPresentUnchecked(ChunkStatus.LIGHT);
+        return chunk instanceof ImposterProtoChunk imposter ? imposter.getWrapped() : chunk;
+    }
+
     public static CompletableFuture<Result> run(ServerLevel level, Collection<ChunkPos> positions, boolean diagnostic) {
         if (!level.getServer().isSameThread()) throw new IllegalStateException("Start light repair on the server thread");
-        MoonriseBridge bridge = level.getChunkSource().youerRequests;
-        if (bridge.isClosed()) return CompletableFuture.failedFuture(new RejectedExecutionException("World closing"));
-        if (bridge.relighting != null) return CompletableFuture.failedFuture(new IllegalStateException("Light repair already active"));
-        ChunkRelighter job = new ChunkRelighter(level, positions, diagnostic);
-        bridge.relighting = job;
-        CompletableFuture<Result> result = job.completion.whenComplete((ignored, failure) -> {
-            try {
-                job.release();
-            } finally {
-                bridge.relighting = null;
-            }
-        });
-        job.next();
+        ChunkRelighter job = new ChunkRelighter(level, positions, diagnostic, false, null, null);
+        try {
+            if (job.bridge.enqueueRepair(job)) job.next();
+        } catch (RejectedExecutionException closed) {
+            return CompletableFuture.failedFuture(closed);
+        }
         // A caller can cancel or time out its view, never the internal cleanup.
-        return result.copy();
+        return job.completion.copy();
+    }
+
+    /** Return the distinct ready positions accepted at submission. Chunks that
+     * unload before their group starts are excluded from the final count. */
+    public static int request(ServerLevel level, Collection<ChunkPos> positions, Consumer<ChunkPos> callback, IntConsumer done) {
+        ChunkRelighter job = new ChunkRelighter(level, positions, false, true, callback, done);
+        if (job.bridge.enqueueRepair(job)) {
+            if (level.getServer().isSameThread()) job.next();
+            else job.scheduleStart();
+        }
+        return job.targets.size();
+    }
+
+    boolean includes(long key) {
+        return targets.contains(key);
+    }
+
+    CompletableFuture<Void> waitForCompletion() {
+        return completion.thenApply(ignored -> null);
+    }
+
+    private void scheduleStart() {
+        scheduler.scheduleChunkTask(anchor.x, anchor.z, this::next);
     }
 
     void close() {
-        completion.completeExceptionally(new RejectedExecutionException("World closing"));
+        finish(new RejectedExecutionException("World closing"));
+    }
+
+    private void finish(Throwable failure) {
+        if (finished) return;
+        finished = true;
+        try {
+            release();
+        } catch (Throwable problem) {
+            if (failure == null) failure = problem;
+            else failure.addSuppressed(problem);
+        }
+
+        // Detach and queue the successor before any user callback can wait
+        // synchronously on another repair. Never run callbacks under a radius.
+        var successor = bridge.removeRepair(this);
+        if (successor != null) successor.scheduleStart();
+        if (callback != null) {
+            for (ChunkPos pos : published) {
+                try {
+                    callback.accept(pos);
+                } catch (Throwable problem) {
+                    LOGGER.error("Relight callback failed at {}", pos, problem);
+                }
+            }
+        }
+        if (onComplete != null) {
+            try {
+                onComplete.accept(repaired);
+            } catch (Throwable problem) {
+                LOGGER.error("Relight completion callback failed", problem);
+            }
+        }
+        if (failure == null) completion.complete(new Result(repaired, packets));
+        else {
+            if (allowProto && !bridge.isClosed()) LOGGER.error("Starlight repair failed", failure);
+            completion.completeExceptionally(failure);
+        }
     }
 
     private void next() {
-        if (completion.isDone()) return;
+        if (finished) return;
         try {
-            if (scheduler.hasShutdown() || level.getServer().hasStopped()
+            if (bridge.isClosed() || scheduler.hasShutdown() || level.getServer().hasStopped()
                     || ((ChunkSystemServerLevel)(Object)level).moonrise$isMarkedClosing()) {
                 throw new RejectedExecutionException("World closing");
             }
             while (groups.hasNext()) {
                 var group = groups.next();
-                var source = level.getChunkSource();
                 for (var it = group.iterator(); it.hasNext();) {
                     ChunkPos pos = it.next();
-                    LevelChunk chunk = source.getChunkAtIfLoadedImmediately(pos.x, pos.z);
-                    if (chunk == null || !chunk.isLightCorrect()) {
+                    ChunkAccess chunk = ready(pos);
+                    if (chunk == null || (diagnostic && !chunk.isLightCorrect())) {
                         it.remove();
                         continue;
                     }
+                    boolean full = !allowProto || level.getChunkSource().getChunkAtIfLoadedImmediately(pos.x, pos.z) != null;
+                    int ticketLevel = ChunkTaskScheduler.getTicketLevel(full ? ChunkStatus.FULL : ChunkStatus.LIGHT);
                     if (!scheduler.chunkHolderManager.addTicketAtLevel(ChunkTaskScheduler.CHUNK_RELIGHT,
-                            pos, ChunkTaskScheduler.getTicketLevel(net.minecraft.world.level.chunk.status.ChunkStatus.FULL), ticket)) {
+                            pos, ticketLevel, ticket)) {
                         throw new IllegalStateException("Duplicate light repair ticket " + pos);
                     }
-                    held.add(chunk);
+                    held.add(new Held(pos, chunk, ticketLevel));
                     // Never save a partial sky/block pair, even on failure or during shutdown.
                     chunk.youer$deferLightSave = true;
                     chunk.setUnsaved(true);
                 }
                 if (group.isEmpty()) continue;
                 scheduler.chunkHolderManager.processTicketUpdates();
-                if (completion.isDone()) return;
+                if (finished) return;
                 ChunkPos first = group.iterator().next();
                 // Starlight reads neighbours of neighbours. The 8x8 square plus this halo
                 // fits a radius of six, leaving unrelated areas available to other workers.
@@ -106,14 +195,14 @@ public final class ChunkRelighter {
                         () -> relight(group));
                 return;
             }
-            completion.complete(new Result(repaired, packets));
+            finish(null);
         } catch (Throwable failure) {
-            completion.completeExceptionally(failure);
+            finish(failure);
         }
     }
 
     private void relight(LinkedHashSet<ChunkPos> group) {
-        if (completion.isDone()) return;
+        if (finished) return;
         try {
             if (diagnostic) {
                 for (var pos : group) {
@@ -132,20 +221,25 @@ public final class ChunkRelighter {
                 var provider = (StarLightLightingProvider)(Object)level.getChunkSource().getLightEngine();
                 provider.starlight$getLightEngine().relightChunks(group, null, null);
             }
-            level.getServer().scheduleOnMain(this::publish);
+            scheduler.scheduleChunkTask(anchor.x, anchor.z, this::publish);
         } catch (Throwable failure) {
-            level.getServer().scheduleOnMain(() -> completion.completeExceptionally(failure));
+            scheduler.scheduleChunkTask(anchor.x, anchor.z, () -> finish(failure));
         }
     }
 
     private void publish() {
-        if (completion.isDone() || level.getChunkSource().youerRequests.isClosed()) return;
+        if (finished || level.getChunkSource().youerRequests.isClosed()) return;
         try {
             var engine = level.getChunkSource().getLightEngine();
-            for (LevelChunk chunk : held) {
-                ChunkPos pos = chunk.getPos();
+            for (Held entry : held) {
+                ChunkPos pos = entry.pos();
+                ChunkAccess chunk = ready(pos);
+                if (chunk == null) throw new IllegalStateException("Lost pinned light target " + pos);
+                entry.chunk().youer$deferLightSave = diagnostic;
                 chunk.youer$deferLightSave = diagnostic;
+                if (!diagnostic) chunk.setLightCorrect(true);
                 chunk.setUnsaved(true);
+                if (published != null) published.add(pos);
                 ++repaired;
                 var holder = scheduler.chunkHolderManager.getChunkHolder(pos.x, pos.z);
                 if (holder == null) throw new IllegalStateException("Missing pinned holder " + pos);
@@ -161,15 +255,22 @@ public final class ChunkRelighter {
             release();
             next();
         } catch (Throwable failure) {
-            completion.completeExceptionally(failure);
+            finish(failure);
         }
     }
 
     private void release() {
-        for (LevelChunk chunk : held) {
-            scheduler.chunkHolderManager.removeTicketAtLevel(ChunkTaskScheduler.CHUNK_RELIGHT, chunk.getPos(),
-                    ChunkTaskScheduler.getTicketLevel(net.minecraft.world.level.chunk.status.ChunkStatus.FULL), ticket);
+        RuntimeException failure = null;
+        while (!held.isEmpty()) {
+            Held entry = held.removeLast();
+            try {
+                scheduler.chunkHolderManager.removeTicketAtLevel(ChunkTaskScheduler.CHUNK_RELIGHT, entry.pos(),
+                        entry.ticketLevel(), ticket);
+            } catch (RuntimeException error) {
+                if (failure == null) failure = error;
+                else failure.addSuppressed(error);
+            }
         }
-        held.clear();
+        if (failure != null) throw failure;
     }
 }

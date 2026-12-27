@@ -89,7 +89,7 @@ def boot(root, phase, port, releases, migrate=False):
     if releases:
         required |= {"MODERNFIX", "LITHIUM", "DENY_TRAVEL", "DENY_JOIN", "DISCARD_JOIN"}
     if phase == "write":
-        required |= {"WATCH", "UNLIT", "REPAIR", "CANCEL", "EDITED", "PLAYER_DENY", "PLAYER_ALLOW", "PLAYER_CHANGED"}
+        required |= {"WATCH", "UNLIT", "REPAIR", "CANCEL", "NATIVE_LIGHT", "EDITED", "PLAYER_DENY", "PLAYER_ALLOW", "PLAYER_CHANGED"}
         required.add("EDGE_SEEDED")
     if phase == "read":
         required |= {"READ", "DARK", "RELIT", "EDGE_RESTART"}
@@ -108,6 +108,9 @@ def boot(root, phase, port, releases, migrate=False):
         if "CHUNK_PROBE WARP_PASS" not in output or any(
                 events.count(label) != 1 for label in ("PLAYER_DENY", "PLAYER_ALLOW", "PLAYER_CHANGED")):
             errors.append("Unexpected player transfer callbacks")
+        relights = [line for line in output.splitlines() if "Relight callback failed at " in line]
+        if len(relights) != 1 or "[23, 10]" not in relights[0] or "injected fixture relight callback failure" not in output:
+            errors.append("Unexpected relight callbacks " + str(relights))
     if phase != "legacy":
         callbacks = [line for line in output.splitlines() if "Light completion failed at " in line]
         if len(callbacks) != 1 or "[39, 30]" not in callbacks[0] or "injected fixture light callback failure" not in output:
