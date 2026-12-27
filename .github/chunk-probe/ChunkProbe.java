@@ -361,8 +361,10 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
     @EventHandler public void move(org.bukkit.event.player.PlayerMoveEvent event) {
         if (event.getPlayer().getName().equals("RespawnCI") && event.getTo() != null) movedAlive(event.getPlayer(), event.getTo());
         if (event.getPlayer().getName().equals("WarpCI") && event.getTo() != null) moveWarp(event.getPlayer(), event.getTo());
-        if (event.getPlayer().getName().equals("ChunkCI") && event.getTo() != null
-                && event.getTo().getBlockX() >= 624) reached = true;
+        if (event.getPlayer().getName().equals("ChunkCI") && event.getTo() != null) {
+            if (event.getTo().getBlockX() >= 512 && burst == null) startBurst();
+            if (event.getTo().getBlockX() >= 624) reached = true;
+        }
     }
 
     @EventHandler public void send(io.papermc.paper.event.packet.PlayerChunkLoadEvent event) {
@@ -419,7 +421,7 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
             hidden.remove();
             world.removePluginChunkTicket(31, 5, this);
             getLogger().info("CHUNK_PROBE PLAYER");
-            prepareWarp();
+            afterBurst(this::prepareWarp);
         });
     }
 
@@ -435,6 +437,10 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
     @EventHandler public void loaded(ChunkLoadEvent event) {
         var chunk = event.getChunk();
         if (target(chunk)) ++loads;
+        if (cancelInLoad != null && !cancelInLoad.isDone() && chunk.getWorld() == world
+                && chunk.getX() == 144 && chunk.getZ() == 144) {
+            require(cancelInLoad.cancel(false), "Cannot cancel an admitted burst duplicate");
+        }
         if (insideLoad != null && chunk.getWorld().equals(world) && chunk.getX() == -96 && chunk.getZ() == -96) {
             try {
                 resolvedInEvent = insideLoad.thenApply(chunk::equals).get(5, java.util.concurrent.TimeUnit.SECONDS);
@@ -821,8 +827,48 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
                     require(Boolean.TRUE.equals(ok), "Worker chunk callback did not run on the server thread");
                     world.unloadChunkRequest(-97, -96);
                     getLogger().info("CHUNK_PROBE QUEUE");
-                    runBatch();
+                    if (write) runBatch();
+                    else {
+                        startBurst();
+                        afterBurst(this::runBatch);
+                    }
                 }));
+    }
+
+    private CompletableFuture<Void> burst;
+    private CompletableFuture<Chunk> cancelInLoad;
+
+    private CompletableFuture<Void> requestInBurst(int x, int z, boolean urgent) {
+        return world.getChunkAtAsync(x, z, write, urgent).thenAccept(chunk -> {
+            require(Bukkit.isPrimaryThread() && chunk != null && chunk.getWorld() == world
+                    && chunk.getX() == x && chunk.getZ() == z, "Wrong burst callback at " + x + "," + z);
+        });
+    }
+
+    private void startBurst() {
+        List<CompletableFuture<Void>> requests = new ArrayList<>();
+        // Cross the 64-request batch and 128-promotion boundaries twice.
+        // On write, the client is walking across chunk borders at the same time.
+        cancelInLoad = world.getChunkAtAsync(144, 144, write, false);
+        for (int x = 144; x <= 160; ++x) {
+            for (int z = 144; z < 160; ++z) requests.add(requestInBurst(x, z, false));
+            requests.add(requestInBurst(x, 149, false));
+            requests.add(requestInBurst(x, 150, true));
+            var cancelled = world.getChunkAtAsync(x, 151, write, false);
+            require(cancelled.cancel(false) && cancelled.isCancelled(), "Cannot cancel queued burst duplicate");
+        }
+        burst = CompletableFuture.allOf(requests.toArray(CompletableFuture[]::new)).thenRun(() -> {
+            require(cancelInLoad.isCancelled(), "Missed cancellation in load event");
+            getLogger().info("CHUNK_PROBE BURST unique=272 duplicates=34 cancelled=18");
+        });
+    }
+
+    private void afterBurst(Runnable next) {
+        require(burst != null, "Burst was not started");
+        burst.whenComplete((unused, failure) -> later(1, () -> {
+            if (failure != null) throw new AssertionError("Burst callbacks", failure);
+            next.run();
+        }));
     }
 
     private void runBatch() {

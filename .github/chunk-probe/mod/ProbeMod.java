@@ -537,7 +537,21 @@ public final class ProbeMod {
 
     private void stopping(net.neoforged.neoforge.event.server.ServerStoppingEvent event) {
         shuttingDown = true;
-        if (probedLevel != null) closingRequest = probedLevel.getChunkSource().youerRequests.track();
+        if (probedLevel != null) {
+            var manager = ((ca.spottedleaf.moonrise.patches.chunk_system.level.ChunkSystemServerLevel)(Object)probedLevel)
+                    .moonrise$getChunkTaskScheduler().chunkHolderManager;
+            for (int x = 144; x <= 160; ++x) {
+                for (int z = 144; z < 160; ++z) {
+                    var tickets = manager.youer$getTicketsCopy(ChunkPos.asLong(x, z));
+                    if (tickets != null && tickets.stream().anyMatch(t -> t.getType() ==
+                            ca.spottedleaf.moonrise.patches.chunk_system.scheduling.ChunkTaskScheduler.CHUNK_LOAD)) {
+                        mark("FAIL burst ticket leak " + x + "," + z);
+                    }
+                }
+            }
+            mark("BURST_RELEASED");
+            closingRequest = probedLevel.getChunkSource().youerRequests.track();
+        }
         if (!WRITE) return;
         var engine = probedLevel.getChunkSource().getLightEngine();
         var api = (ca.spottedleaf.moonrise.patches.starlight.light.StarLightLightingProvider)(Object)engine;

@@ -103,7 +103,7 @@ def boot(root, phase, port, releases, migrate=False):
                 "lithium" in line.lower() and any(word in line for word in ("Loaded", "WARN", "ERROR", "disabled"))):
             print(line[:300])
     events = [line.split("CHUNK_PROBE MOD ")[1].strip() for line in markers if "CHUNK_PROBE MOD " in line]
-    required = {"INIT", "LOAD", "LIGHT", "TICKET", "SAVE", "UNLOAD", "PREGEN", "EXPIRE", "EARLY", "IO", "PALETTE", "SEEDS", "CLOSED", "RECOVERY", "LIST", "FORCE", "OWNERS", "SNAPSHOT", "PENDING_LIGHT", "DETACHED", "REENTRANT_SAVE", "TICKET_RECOVER", "FLUID", "DYNAMIC_SHAPE", "DETECTOR", "TICK_DRAWS", "ENTITY_LISTENERS"}
+    required = {"INIT", "LOAD", "LIGHT", "TICKET", "SAVE", "UNLOAD", "PREGEN", "EXPIRE", "EARLY", "IO", "PALETTE", "SEEDS", "CLOSED", "RECOVERY", "LIST", "FORCE", "OWNERS", "SNAPSHOT", "PENDING_LIGHT", "DETACHED", "REENTRANT_SAVE", "TICKET_RECOVER", "FLUID", "DYNAMIC_SHAPE", "DETECTOR", "TICK_DRAWS", "ENTITY_LISTENERS", "BURST_RELEASED"}
     if phase == "legacy":
         required.clear()
     elif migrate:
@@ -180,7 +180,7 @@ def boot(root, phase, port, releases, migrate=False):
             or (releases and "CHUNK_PROBE ENTITY_TASKS" not in output)
             or (releases and "CHUNK_PROBE STALE_TRANSFER" not in output)
             or (phase == "read" and "CHUNK_PROBE COLD_ENTITIES" not in output)
-            or (phase != "legacy" and "CHUNK_PROBE QUEUE" not in output)
+            or (phase != "legacy" and ("CHUNK_PROBE QUEUE" not in output or "CHUNK_PROBE BURST" not in output))
             or (phase == "write" and "CHUNK_PROBE TRACKING" not in output)
             or required.difference(events) or any(event.startswith("FAIL") for event in events)
             or (phase != "legacy" and "Moonrise chunk scheduler, region I/O and Starlight enabled" not in output)
