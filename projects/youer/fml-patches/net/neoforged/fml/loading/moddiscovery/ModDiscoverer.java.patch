@@ -1,0 +1,11 @@
+--- a/net/neoforged/fml/loading/moddiscovery/ModDiscoverer.java
++++ b/net/neoforged/fml/loading/moddiscovery/ModDiscoverer.java
+@@ -136,7 +_,7 @@
+             LOGGER.error(LogMarkers.SCAN, "Mod Discovery failed. Skipping dependency discovery.");
+         }
+ 
+-        LOGGER.info("\n     Mod List:\n\t\tName Version (Mod Id)\n\n{}", logReport(modFilesMap.values()));
++        LOGGER.debug("\n     Mod List:\n\t\tName Version (Mod Id)\n\n{}", logReport(modFilesMap.values()));
+ 
+         //Validate the loading. With a deduplicated list, we can now successfully process the artifacts and load
+         //transformer plugins.

@@ -1,0 +1,15 @@
+--- a/net/neoforged/fml/loading/targets/CommonLaunchHandler.java
++++ b/net/neoforged/fml/loading/targets/CommonLaunchHandler.java
+@@ -51,10 +_,9 @@
+     public void collectAdditionalModFileLocators(VersionInfo versionInfo, Consumer<IModFileCandidateLocator> output) {}
+ 
+     protected String[] preLaunch(String[] arguments, ModuleLayer layer) {
+-        // In dev, do not overwrite the logging configuration if the user explicitly set another one.
+-        // In production, always overwrite the vanilla configuration.
+-        if (isProduction() || System.getProperty("log4j2.configurationFile") == null) {
++        // Youer sets its Log4j configuration before starting the game layer.
++        if (System.getProperty("log4j2.configurationFile") == null) {
+             overwriteLoggingConfiguration(layer);
+         }
+ 
+         return arguments;

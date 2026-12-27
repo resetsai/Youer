@@ -28,7 +28,7 @@ import java.io.IOException;
  * when the original sources changed and some hunks are expected to fail.
  */
 @DisableCachingByDefault(because = "Not worth caching")
-abstract class ApplyPatches extends DefaultTask {
+public abstract class ApplyPatches extends DefaultTask {
     @InputFile
     public abstract RegularFileProperty getOriginalJar();
 
@@ -43,7 +43,7 @@ abstract class ApplyPatches extends DefaultTask {
     public abstract DirectoryProperty getRejectsFolder();
 
     @Input
-    protected abstract Property<Boolean> getIsUpdating();
+    public abstract Property<Boolean> getIsUpdating();
 
     @Inject
     public ApplyPatches(Project project) {
