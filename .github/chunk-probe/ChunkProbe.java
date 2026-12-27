@@ -395,7 +395,7 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
             require(world.getChunkAtAsync(63, 64, false, false).getNow(null).getX() == 63, "Positive cache alias");
             require(world.getChunkAtAsync(-1, 64, false, false).getNow(null).getX() == -1, "Negative cache alias");
         }
-        world.unloadChunkRequest(alias.getX(), alias.getZ());
+        require(alias.isLoaded(), "Cache collision affected the held chunk");
         NamespacedKey entityKey = new NamespacedKey(this, "entity");
         if (write) {
             stand = world.spawn(new Location(world, 1031.5, 107, 1030.5), ArmorStand.class);
