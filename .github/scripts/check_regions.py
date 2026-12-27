@@ -96,11 +96,20 @@ def chunk(directory: Path, x, z, keys=None):
 
 def check_transfer(world, value, present):
     target = uuid.UUID(value).bytes
-    matches = []
+    matches, witnesses = [], []
+    empty = 0
     for path in sorted((world / "entities").glob("r.*.*.mca")):
         _, rx, rz, _ = path.name.split(".")
         with path.open("rb") as entries:
-            locations = struct.unpack(">1024I", entries.read(4096))
+            header = entries.read(8192)
+            # RegionFile opens with CREATE, but writes the two header sectors
+            # only on its first mutation. Reject every non-empty short header.
+            if not header:
+                empty += 1
+                continue
+            if len(header) != 8192:
+                raise ValueError(f"Truncated entity header in {path} ({len(header)} bytes)")
+            locations = struct.unpack_from(">1024I", header)
         for index, location in enumerate(locations):
             if not location:
                 continue
@@ -112,12 +121,17 @@ def check_transfer(world, value, present):
             while entities:
                 entity = entities.pop()
                 entities.extend(entity.get("Passengers", ()))
+                if "cold-probe" in entity.get("Tags", ()):
+                    witnesses.append((x, z, entity["id"], entity["Pos"]))
                 if entity.get("UUID") == target:
                     matches.append((x, z, entity["id"], entity["Pos"]))
     expected = [(63, 64, "minecraft:armor_stand", [1023.75, 107.0, 1030.5])] if present else []
     if matches != expected:
         raise AssertionError(f"Unexpected stored entity {value} {matches}, expected {expected}")
-    print("CHUNK_PROBE DISK_ENTITY matches", len(matches), flush=True)
+    # Still require a positive match after the transferred entity is removed.
+    if witnesses != [(-1, 64, "minecraft:armor_stand", [-7.5, 107.0, 1030.5])]:
+        raise AssertionError(f"Cold entity missing or duplicated: {witnesses}")
+    print("CHUNK_PROBE DISK_ENTITY matches", len(matches), "cold", len(witnesses), "empty", empty, flush=True)
 
 
 def check_terrain(world, rounds, side):
