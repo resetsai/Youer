@@ -22,7 +22,12 @@ import net.minecraft.world.level.chunk.status.ChunkStatus;
 public final class MoonriseBridge {
     private final Set<CompletableFuture<?>> pending = ConcurrentHashMap.newKeySet();
     private volatile boolean closed;
-    boolean relighting; // server thread only
+    ChunkRelighter relighting; // server thread only
+
+    /** Workers have stopped touching the current lighting group. Its tickets can now leave. */
+    public void finishLightingShutdown() {
+        if (relighting != null) relighting.close();
+    }
 
     public <T> CompletableFuture<T> track() {
         if (closed) return CompletableFuture.failedFuture(closedError());

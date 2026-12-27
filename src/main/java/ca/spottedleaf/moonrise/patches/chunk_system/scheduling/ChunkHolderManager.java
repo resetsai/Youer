@@ -190,6 +190,9 @@ public final class ChunkHolderManager {
 
     public void close(final boolean save, final boolean halt) {
         TickThread.ensureTickThread("Closing world off-main");
+        final var source = this.world.getChunkSource();
+        net.neoforged.neoforge.server.command.GenerateCommand.cancelFor(source);
+        source.youerRequests.close();
         if (halt) {
             LOGGER.info("Waiting 60s for chunk system to halt for world '" + WorldUtil.getWorldName(this.world) + "'");
             if (!this.taskScheduler.halt(true, TimeUnit.SECONDS.toNanos(60L))) {
@@ -199,6 +202,8 @@ public final class ChunkHolderManager {
             }
         }
 
+        // Stop-server saveAll and CraftWorld unload both pass through here.
+        source.youerRequests.finishLightingShutdown();
         if (save) {
             this.saveAllChunks(true, true, true);
         }

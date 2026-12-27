@@ -456,7 +456,12 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
                 hidden = world.spawn(new Location(world, 509.5, -60, 82.5), ArmorStand.class);
                 visible.setGravity(false);
                 hidden.setGravity(false);
-                getLogger().info("CHUNK_PROBE LOGIN_READY");
+                var marker = world.getBlockAt(505, 48, 82);
+                marker.setType(Material.SEA_LANTERN);
+                later(8, () -> {
+                    require(marker.getLightFromBlocks() == 15, "Missing client light marker");
+                    getLogger().info("CHUNK_PROBE LOGIN_READY");
+                });
             } else complete();
         });
     }

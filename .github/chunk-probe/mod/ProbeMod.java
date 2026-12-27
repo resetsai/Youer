@@ -173,17 +173,29 @@ public final class ProbeMod {
         }
     }
 
+    private boolean cancelledLight;
+    private java.util.concurrent.CompletableFuture<Void> closingRequest;
+
     private void verifyRepair(ServerLevel level, net.minecraft.server.level.ServerPlayer player) {
+        player.sendSystemMessage(net.minecraft.network.chat.Component.literal("CHUNK_PROBE_BEGIN_DARK"));
         var beside = new ChunkPos(LATE.east());
         var visible = new ChunkPos(31, 5);
         var targets = java.util.List.of(LATE_CHUNK, beside, visible, visible);
         ChunkRelighter.run(level, targets, true).thenCompose(result -> {
             LevelChunk damaged = level.getChunk(LATE_CHUNK.x, LATE_CHUNK.z);
+            var untrusted = ChunkSerializer.write(level, damaged);
+            var sections = untrusted.getList("sections", 10);
+            for (int i = 0; i < sections.size(); ++i) {
+                if (sections.getCompound(i).contains("BlockLight") || sections.getCompound(i).contains("SkyLight")) {
+                    throw new AssertionError("Persisted invalid lighting bytes");
+                }
+            }
             if (!level.getServer().isSameThread() || result.chunks() != 3 || result.packets() != 1
                     || level.getBrightness(LightLayer.BLOCK, LATE.east()) != 0
-                    || ChunkSerializer.write(level, damaged).contains("starlight.light_version")) {
+                    || untrusted.contains("starlight.light_version") || untrusted.contains("isLightOn")) {
                 throw new AssertionError("Corruption was persisted or incorrectly delivered: " + result);
             }
+            player.sendSystemMessage(net.minecraft.network.chat.Component.literal("CHUNK_PROBE_BEGIN_RELIGHT"));
             return ChunkRelighter.run(level, targets, false);
         }).whenComplete((result, error) -> {
             if (error == null && level.getServer().isSameThread() && result.chunks() == 3 && result.packets() == 1
@@ -191,6 +203,8 @@ public final class ProbeMod {
                     && ChunkSerializer.write(level, level.getChunk(LATE_CHUNK.x, LATE_CHUNK.z))
                             .getInt("starlight.light_version") == 9) {
                 mark("REPAIR");
+                cancelledLight = ChunkRelighter.run(level, java.util.List.of(LATE_CHUNK), false).cancel(false);
+                if (!cancelledLight) mark("FAIL relight cancellation");
                 player.sendSystemMessage(net.minecraft.network.chat.Component.literal("CHUNK_PROBE_REPAIRED"));
             } else {
                 mark("FAIL light repair " + error + " " + result);
@@ -202,6 +216,7 @@ public final class ProbeMod {
 
     private void stopping(net.neoforged.neoforge.event.server.ServerStoppingEvent event) {
         shuttingDown = true;
+        if (probedLevel != null) closingRequest = probedLevel.getChunkSource().youerRequests.track();
         if (!WRITE) return;
         mark(sentCount > 0 && sentCount == droppedCount && watchers.isEmpty()
                 ? "WATCH" : "FAIL watch balance sent=" + sentCount + " dropped=" + droppedCount);
@@ -334,6 +349,9 @@ public final class ProbeMod {
     private void stopped(net.neoforged.neoforge.event.server.ServerStoppedEvent event) {
         if (probedLevel == null) return;
         try {
+            if (closingRequest == null) throw new AssertionError("Missing world close signal");
+            expectFailure(closingRequest, java.util.concurrent.RejectedExecutionException.class);
+            expectFailure(probedLevel.getChunkSource().youerRequests.track(), java.util.concurrent.RejectedExecutionException.class);
             var map = probedLevel.getChunkSource().chunkMap;
             var pos = new ChunkPos(420, 420);
             expectFailure(map.read(pos), IllegalStateException.class);
@@ -458,6 +476,18 @@ public final class ProbeMod {
     }
 
     private void tick(LevelTickEvent.Post event) {
+        if (cancelledLight && event.getLevel() == probedLevel
+                && !probedLevel.getChunk(LATE_CHUNK.x, LATE_CHUNK.z).youer$deferLightSave) {
+            cancelledLight = false;
+            ChunkRelighter.run(probedLevel, java.util.List.of(LATE_CHUNK), false).whenComplete((result, error) -> {
+                var scheduler = ((ca.spottedleaf.moonrise.patches.chunk_system.level.ChunkSystemServerLevel)(Object)probedLevel)
+                        .moonrise$getChunkTaskScheduler();
+                var tickets = scheduler.chunkHolderManager.youer$getTicketsCopy(LATE_CHUNK.toLong());
+                boolean leaked = tickets != null && tickets.stream().anyMatch(t ->
+                        t.getType() == ca.spottedleaf.moonrise.patches.chunk_system.scheduling.ChunkTaskScheduler.CHUNK_RELIGHT);
+                mark(error == null && !leaked && result.chunks() == 1 ? "CANCEL" : "FAIL light cleanup " + error);
+            });
+        }
         if ((stage == 3 && forceTick > 12) || !Boolean.getBoolean("youer.probe.regionReady")
                 || !(event.getLevel() instanceof ServerLevel level)
                 || !level.dimension().equals(Level.OVERWORLD)) return;

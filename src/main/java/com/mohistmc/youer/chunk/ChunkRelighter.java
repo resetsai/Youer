@@ -43,25 +43,31 @@ public final class ChunkRelighter {
             group.add(pos);
         }
         groups = areas.values().iterator();
-        completion = level.getChunkSource().youerRequests.track();
+        completion = new CompletableFuture<>();
     }
 
     /** At most one group of 8x8 chunks is pinned per world. Complete after the last packet. */
     public static CompletableFuture<Result> run(ServerLevel level, Collection<ChunkPos> positions, boolean diagnostic) {
         if (!level.getServer().isSameThread()) throw new IllegalStateException("Start light repair on the server thread");
         MoonriseBridge bridge = level.getChunkSource().youerRequests;
-        if (bridge.relighting) return CompletableFuture.failedFuture(new IllegalStateException("Light repair already active"));
+        if (bridge.isClosed()) return CompletableFuture.failedFuture(new RejectedExecutionException("World closing"));
+        if (bridge.relighting != null) return CompletableFuture.failedFuture(new IllegalStateException("Light repair already active"));
         ChunkRelighter job = new ChunkRelighter(level, positions, diagnostic);
-        bridge.relighting = true;
+        bridge.relighting = job;
         CompletableFuture<Result> result = job.completion.whenComplete((ignored, failure) -> {
             try {
                 job.release();
             } finally {
-                bridge.relighting = false;
+                bridge.relighting = null;
             }
         });
         job.next();
-        return result;
+        // A caller can cancel or time out its view, never the internal cleanup.
+        return result.copy();
+    }
+
+    void close() {
+        completion.completeExceptionally(new RejectedExecutionException("World closing"));
     }
 
     private void next() {
@@ -133,7 +139,7 @@ public final class ChunkRelighter {
     }
 
     private void publish() {
-        if (completion.isDone()) return;
+        if (completion.isDone() || level.getChunkSource().youerRequests.isClosed()) return;
         try {
             var engine = level.getChunkSource().getLightEngine();
             for (LevelChunk chunk : held) {
