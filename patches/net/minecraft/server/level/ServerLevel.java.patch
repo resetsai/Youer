@@ -494,11 +494,12 @@
          if (flag1) {
              this.resetEmptyTime();
          }
-@@ -393,7 +_,11 @@
+@@ -393,7 +_,12 @@
                  profilerfiller.pop();
              }
  
 +            org.spigotmc.ActivationRange.activateEntities(this); // Spigot
++            final java.util.function.Consumer<Entity> tickNonPassenger = this::tickNonPassenger;
              this.entityTickList.forEach(p_308566_ -> {
 +                if (youerNoEntityTick && !youerIsPlayerRide(p_308566_)) {
 +                    return;
@@ -512,7 +513,7 @@
                              profilerfiller.push("tick");
 -                            this.guardEntityTick(this::tickNonPassenger, p_308566_);
 +                            if (!p_308566_.isRemoved() && !(p_308566_ instanceof net.neoforged.neoforge.entity.PartEntity)) {
-+                                this.guardEntityTick(this::tickNonPassenger, p_308566_);
++                                this.guardEntityTick(tickNonPassenger, p_308566_);
 +                            }
                              profilerfiller.pop();
                          }

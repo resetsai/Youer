@@ -1350,7 +1350,7 @@
      }
  
      public int getAirSupply() {
-@@ -2336,7 +_,20 @@
+@@ -2336,7 +_,22 @@
      }
  
      public void setAirSupply(int p_20302_) {
@@ -1367,7 +1367,9 @@
 +            p_20302_ = event.getAmount();
 +        }
 +
-+        this.entityData.set(Entity.DATA_AIR_SUPPLY_ID, p_20302_);
++        if (this.entityData.get(DATA_AIR_SUPPLY_ID).intValue() != p_20302_) {
++            this.entityData.set(DATA_AIR_SUPPLY_ID, p_20302_);
++        }
 +        // CraftBukkit end
      }
  
