@@ -78,7 +78,14 @@ public final class ChunkProbe extends JavaPlugin {
     private void checkWorld() {
         world.addPluginChunkTicket(63, 64, this);
         world.addPluginChunkTicket(64, 64, this);
+        System.setProperty("youer.probe.regionReady", "true");
         Chunk source = world.getChunkAt(63, 64);
+        require(world.getPluginChunkTickets(63, 64).contains(this), "Missing plugin ticket");
+        require(!world.addPluginChunkTicket(63, 64, this), "Duplicate plugin ticket accepted");
+        require(world.getPluginChunkTickets().get(this).size() == 2, "Unexpected plugin ticket count");
+        require(Arrays.stream(world.getLoadedChunks()).anyMatch(c -> c.getX() == 63 && c.getZ() == 64), "Loaded chunk missing");
+        require(source.getEntities() != null, "Missing entity snapshot");
+        world.refreshChunk(63, 64);
         NamespacedKey key = new NamespacedKey(this, "persist");
         Block lamp = world.getBlockAt(1023, 100, 1030);
         Block neighbor = world.getBlockAt(1024, 100, 1030);
@@ -107,9 +114,12 @@ public final class ChunkProbe extends JavaPlugin {
 
     private void finish() {
         world.removePluginChunkTickets(this);
-        done = true;
-        getLogger().info("CHUNK_PROBE PASS " + phase);
-        Bukkit.shutdown();
+        require(world.getPluginChunkTickets(63, 64).isEmpty(), "Plugin ticket leaked");
+        later(60, () -> {
+            done = true;
+            getLogger().info("CHUNK_PROBE PASS " + phase);
+            Bukkit.shutdown();
+        });
     }
 
     private static void require(boolean valid, String why) {

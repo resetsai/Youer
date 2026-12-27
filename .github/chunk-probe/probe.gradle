@@ -4,14 +4,21 @@ gradle.projectsEvaluated {
     if (server == null) return
     def fixture = gradle.rootProject.file('.github/chunk-probe')
     def compile = server.tasks.register('compileChunkProbe', JavaCompile) {
-        source = server.fileTree(fixture) { include '*.java' }
+        source = server.fileTree(fixture) { include 'ChunkProbe.java', 'mod/ProbeMod.java' }
         classpath = server.sourceSets.main.compileClasspath + server.sourceSets.main.output
         destinationDirectory.set(server.layout.buildDirectory.dir('probe/classes'))
         options.compilerArgs.add('-proc:none')
         options.encoding = 'UTF-8'
     }
+    def mod = server.tasks.register('chunkProbeModJar', Jar) {
+        from(compile) { include 'ci/modprobe/**' }
+        from(new File(fixture, 'mod/neoforge.mods.toml')) { into 'META-INF' }
+        archiveFileName.set('ChunkProbeMod.jar')
+        destinationDirectory.set(server.layout.buildDirectory.dir('probe'))
+    }
     server.tasks.register('chunkProbeJar', Jar) {
-        from(compile)
+        dependsOn mod
+        from(compile) { include 'ci/probe/**' }
         from(new File(fixture, 'plugin.yml'))
         archiveFileName.set('ChunkProbe.jar')
         destinationDirectory.set(server.layout.buildDirectory.dir('probe'))

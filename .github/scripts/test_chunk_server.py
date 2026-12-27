@@ -40,7 +40,13 @@ def boot(root, phase):
     output = log.read_text(encoding="utf-8", errors="replace")
     markers = [line for line in output.splitlines() if "CHUNK_PROBE" in line]
     print(*markers, sep="\n", flush=True)
+    events = [line.split("CHUNK_PROBE MOD ")[1].strip() for line in markers if "CHUNK_PROBE MOD " in line]
+    required = {"INIT", "LOAD", "LIGHT", "TICKET", "SAVE"}
+    if phase == "read":
+        required |= {"READ", "DARK"}
+    print(f"NeoForge {phase}: {events} missing={sorted(required.difference(events))}")
     if (process.returncode != 0 or f"CHUNK_PROBE PASS {phase}" not in output
+            or required.difference(events) or any(event.startswith("FAIL") for event in events)
             or "Moonrise chunk scheduler, region I/O and Starlight enabled" not in output
             or any(error in output for error in (
                 "CHUNK_PROBE FAIL", "Exception stopping the server", "Failed to save chunk",
@@ -64,6 +70,8 @@ def main():
     with tempfile.TemporaryDirectory(prefix="youer-chunks-") as directory:
         root = Path(directory)
         shutil.copyfile(args.server, root / "server.jar")
+        (root / "mods").mkdir()
+        shutil.copyfile(args.plugin.with_name("ChunkProbeMod.jar"), root / "mods/ChunkProbeMod.jar")
         (root / "plugins").mkdir()
         shutil.copyfile(args.plugin, root / "plugins/ChunkProbe.jar")
         write(root, "eula.txt", "eula=true\n")

@@ -129,6 +129,8 @@ dependencies {
 
     compileOnly "org.jetbrains:annotations:${project.jetbrains_annotations_version}"
 
+    // The launcher already includes MixinExtras via Jar-in-Jar. Also expose its annotations to javac.
+    compileOnly "io.github.llamalad7:mixinextras-common:${project.mixin_extras_version}"
     userdevCompileOnly jarJar("io.github.llamalad7:mixinextras-neoforge:${project.mixin_extras_version}")
 
     // Must be implementation instead of compileOnly so that running dependent projects such as tests will trigger (re)compilation of coremods.

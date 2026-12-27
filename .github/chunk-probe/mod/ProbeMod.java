@@ -1,0 +1,146 @@
+package ci.modprobe;
+
+import com.mojang.serialization.Codec;
+import java.util.function.Supplier;
+import net.minecraft.core.BlockPos;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.BlockGetter;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.LightLayer;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.state.BlockBehaviour;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.chunk.LevelChunk;
+import net.neoforged.bus.api.IEventBus;
+import net.neoforged.fml.common.Mod;
+import net.neoforged.neoforge.attachment.AttachmentType;
+import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.event.level.ChunkDataEvent;
+import net.neoforged.neoforge.event.level.ChunkEvent;
+import net.neoforged.neoforge.event.level.ChunkTicketLevelUpdatedEvent;
+import net.neoforged.neoforge.event.tick.LevelTickEvent;
+import net.neoforged.neoforge.registries.DeferredRegister;
+import net.neoforged.neoforge.registries.NeoForgeRegistries;
+
+/** Separate NeoForge mod, loaded alongside (but never linked against) the Bukkit fixture. */
+@Mod("youer_probe")
+public final class ProbeMod {
+    private static final boolean WRITE = "write".equals(System.getProperty("youer.probe.phase"));
+    private static final BlockPos POS = new BlockPos(1023, 130, 1030);
+    private static final ChunkPos TARGET = new ChunkPos(POS);
+    private static final DeferredRegister<AttachmentType<?>> TYPES =
+            DeferredRegister.create(NeoForgeRegistries.ATTACHMENT_TYPES, "youer_probe");
+    private static final Supplier<AttachmentType<Integer>> TOKEN = TYPES.register("token",
+            () -> AttachmentType.builder(() -> 0).serialize(Codec.INT).build());
+    private static final DeferredRegister.Blocks BLOCKS = DeferredRegister.createBlocks("youer_probe");
+    private static final Supplier<Block> LAMP = BLOCKS.register("lamp", () ->
+            new Block(BlockBehaviour.Properties.of().noOcclusion()) {
+                @Override public boolean hasDynamicLightEmission(BlockState state) {
+                    return true;
+                }
+                @Override public int getLightEmission(BlockState state, BlockGetter world, BlockPos pos) {
+                    var manager = world.getAuxLightManager(pos);
+                    return manager == null ? 0 : manager.getLightAt(pos);
+                }
+            });
+    private int stage;
+    private boolean ticketSeen;
+
+    public ProbeMod(IEventBus modBus) {
+        TYPES.register(modBus);
+        BLOCKS.register(modBus);
+        var bus = NeoForge.EVENT_BUS;
+        bus.addListener(this::loaded);
+        bus.addListener(this::unloaded);
+        bus.addListener(this::read);
+        bus.addListener(this::save);
+        bus.addListener(this::ticket);
+        bus.addListener(this::tick);
+        mark("INIT");
+    }
+
+    private static void mark(String message) {
+        System.out.println("CHUNK_PROBE MOD " + message);
+    }
+
+    private static boolean target(ChunkEvent event) {
+        return event.getChunk() instanceof LevelChunk
+                && event.getChunk().getPos().equals(TARGET)
+                && event.getLevel() instanceof ServerLevel level
+                && level.dimension().equals(Level.OVERWORLD);
+    }
+
+    private void loaded(ChunkEvent.Load event) {
+        if (!target(event)) return;
+        if (!((ServerLevel)event.getLevel()).getServer().isSameThread()) mark("FAIL load thread");
+        mark("LOAD");
+        if (!WRITE && !Integer.valueOf(73).equals(event.getChunk().getExistingDataOrNull(TOKEN))) {
+            mark("FAIL attachment not restored");
+        }
+    }
+
+    private void unloaded(ChunkEvent.Unload event) {
+        if (!target(event)) return;
+        if (!((ServerLevel)event.getLevel()).getServer().isSameThread()) mark("FAIL unload thread");
+        mark("UNLOAD");
+    }
+
+    private void read(ChunkDataEvent.Load event) {
+        if (!WRITE && target(event)) {
+            var nbt = event.getData();
+            boolean ok = nbt.getCompound("neoforge:attachments").getInt("youer_probe:token") == 73
+                    && nbt.contains("neoforge:aux_lights") && nbt.contains("ChunkBukkitValues");
+            mark(ok ? "READ" : "FAIL persisted NBT");
+        }
+    }
+
+    private void save(ChunkDataEvent.Save event) {
+        if (!target(event)) return;
+        var nbt = event.getData();
+        if (nbt.getCompound("neoforge:attachments").getInt("youer_probe:token") == 73
+                && nbt.contains("ChunkBukkitValues")
+                && (!WRITE || nbt.contains("neoforge:aux_lights"))) mark("SAVE");
+    }
+
+    private void ticket(ChunkTicketLevelUpdatedEvent event) {
+        if (!ticketSeen && event.getChunkPos() == TARGET.toLong()
+                && event.getLevel().dimension().equals(Level.OVERWORLD)) {
+            ticketSeen = true;
+            mark("TICKET");
+        }
+    }
+
+    private void tick(LevelTickEvent.Post event) {
+        if (stage == 3 || !Boolean.getBoolean("youer.probe.regionReady")
+                || !(event.getLevel() instanceof ServerLevel level)
+                || !level.dimension().equals(Level.OVERWORLD)) return;
+        LevelChunk chunk = level.getChunk(TARGET.x, TARGET.z);
+        var manager = chunk.getAuxLightManager(TARGET);
+        if (stage == 0) {
+            if (WRITE) {
+                chunk.setData(TOKEN, 73);
+                level.setBlockAndUpdate(POS, LAMP.get().defaultBlockState());
+                manager.setLightAt(POS, 11);
+            } else if (!level.getBlockState(POS).is(LAMP.get()) || manager.getLightAt(POS) != 11) {
+                mark("FAIL restored dynamic light");
+                stage = 3;
+                return;
+            }
+            stage = 1;
+            return;
+        }
+        int emitted = level.getBrightness(LightLayer.BLOCK, POS.east());
+        if (stage == 1 && emitted == 10) {
+            mark("LIGHT");
+            if (WRITE) stage = 3;
+            else {
+                manager.removeLightAt(POS);
+                stage = 2;
+            }
+        } else if (stage == 2 && emitted == 0) {
+            mark("DARK");
+            stage = 3;
+        }
+    }
+}

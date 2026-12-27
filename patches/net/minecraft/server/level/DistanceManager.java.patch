@@ -178,7 +178,6 @@
          return !this.tickets.isEmpty();
      }
  
--    public class ChunkTicketTracker extends ChunkTracker {
 +    // CraftBukkit start
 +    public <T> void removeAllTicketsFor(TicketType<T> ticketType, int ticketLevel, T ticketIdentifier) {
 +        Ticket<T> target = new Ticket<>(ticketType, ticketLevel, ticketIdentifier);
@@ -200,7 +199,7 @@
 +    }
 +    // CraftBukkit end
 +
-+    class ChunkTicketTracker extends ChunkTracker {
+     public class ChunkTicketTracker extends ChunkTracker {
          private static final int MAX_LEVEL = ChunkLevel.MAX_LEVEL + 1;
  
          public ChunkTicketTracker() {
