@@ -44,28 +44,60 @@ public final class MoonriseBridge {
         // Never invoke plugin code while holding the batch monitor.
         for (CompletableFuture<?> request : pending) {
             request.completeExceptionally(closedError());
-            if (request instanceof Request scheduled) scheduled.release();
+            if (request instanceof Request<?> scheduled) scheduled.release();
         }
     }
 
     // Each batch represents one status and priority. The bounded queue is only used on a
-    // Bukkit cache miss. Moonrise coalesces generation and reads at the holder itself.
+    // cache miss. Moonrise coalesces generation and reads at the holder itself.
     private final Batch[] open = new Batch[4];
 
     public CompletableFuture<org.bukkit.Chunk> request(ChunkTaskScheduler scheduler, int x, int z,
                                                         boolean generate, boolean urgent) {
-        var request = new Request(scheduler, x, z, urgent ? Priority.HIGHER : Priority.NORMAL);
+        return submit(new Request<org.bukkit.Chunk>(scheduler, x, z, urgent ? Priority.HIGHER : Priority.NORMAL) {
+            @Override void inspected(ChunkAccess access) {
+                if (access != null && access.getPersistedStatus().isOrAfter(ChunkStatus.FULL)) {
+                    enqueue(this, ChunkStatus.FULL);
+                } else {
+                    complete(null);
+                }
+            }
+
+            @Override void loaded(LevelChunk chunk) {
+                scheduler.world.getChunkSource().addRegionTicket(TicketType.PLUGIN, chunk.getPos(), 0, net.minecraft.util.Unit.INSTANCE);
+                complete(chunk.youer$getBukkitChunk());
+            }
+        }, generate ? ChunkStatus.FULL : ChunkStatus.EMPTY);
+    }
+
+    /** Return true if an existing FULL chunk was skipped. No Bukkit handles or grace tickets. */
+    public CompletableFuture<Boolean> preGenerate(ChunkTaskScheduler scheduler, int x, int z,
+                                                   java.util.function.BooleanSupplier stopped) {
+        return submit(new Request<Boolean>(scheduler, x, z, Priority.NORMAL) {
+            @Override void inspected(ChunkAccess access) {
+                if (stopped.getAsBoolean()) cancel(false);
+                else if (access == null) completeExceptionally(new IllegalStateException("Chunk inspection cancelled"));
+                else if (access.getPersistedStatus().isOrAfter(ChunkStatus.FULL)) complete(true);
+                else enqueue(this, ChunkStatus.FULL);
+            }
+
+            @Override void loaded(LevelChunk chunk) { complete(false); }
+        }, ChunkStatus.EMPTY);
+    }
+
+    private <T> CompletableFuture<T> submit(Request<T> request, ChunkStatus initial) {
+        var scheduler = request.scheduler;
         pending.add(request);
         request.whenComplete((chunk, error) -> {
             if (scheduler.world.getServer().isSameThread()) request.release();
             else if (!scheduler.hasShutdown()) request.queue(request::release);
             else pending.remove(request);
         });
-        enqueue(request, generate ? ChunkStatus.FULL : ChunkStatus.EMPTY);
+        enqueue(request, initial);
         return request;
     }
 
-    private void enqueue(Request request, ChunkStatus status) {
+    private void enqueue(Request<?> request, ChunkStatus status) {
         int index = (request.priority == Priority.HIGHER ? 2 : 0) | (status == ChunkStatus.EMPTY ? 1 : 0);
         try {
             synchronized (open) {
@@ -86,7 +118,7 @@ public final class MoonriseBridge {
     }
 
     private final class Batch implements Runnable {
-        final Request[] requests = new Request[64];
+        final Request<?>[] requests = new Request<?>[64];
         final int index;
         final ChunkStatus status;
         int size;
@@ -105,7 +137,7 @@ public final class MoonriseBridge {
                 if (first.stopped()) throw closedError();
                 boolean any = false;
                 for (int i = 0; i < size; ++i) {
-                    Request request = requests[i];
+                    Request<?> request = requests[i];
                     try {
                         any |= request.hold(status);
                     } catch (RuntimeException failure) {
@@ -124,7 +156,7 @@ public final class MoonriseBridge {
 
         private void submit() {
             for (int i = 0; i < size; ++i) {
-                Request request = requests[i];
+                Request<?> request = requests[i];
                 if (request.isDone()) continue;
                 try {
                     if (request.stopped()) throw closedError();
@@ -136,7 +168,7 @@ public final class MoonriseBridge {
         }
     }
 
-    private final class Request extends CompletableFuture<org.bukkit.Chunk> implements Consumer<ChunkAccess> {
+    private abstract class Request<T> extends CompletableFuture<T> implements Consumer<ChunkAccess> {
         final ChunkTaskScheduler scheduler;
         final int x, z;
         final Priority priority;
@@ -196,19 +228,17 @@ public final class MoonriseBridge {
             }
         }
 
+        abstract void inspected(ChunkAccess access);
+        abstract void loaded(LevelChunk chunk);
+
         private void finish(ChunkAccess access) {
             if (isDone()) return;
             try {
                 if (stopped()) throw closedError();
                 if (held == ChunkTaskScheduler.getTicketLevel(ChunkStatus.EMPTY)) {
-                    if (access != null && access.getPersistedStatus().isOrAfter(ChunkStatus.FULL)) {
-                        enqueue(this, ChunkStatus.FULL);
-                    } else {
-                        complete(null);
-                    }
+                    inspected(access);
                 } else if (access instanceof LevelChunk chunk) {
-                    scheduler.world.getChunkSource().addRegionTicket(TicketType.PLUGIN, chunk.getPos(), 0, net.minecraft.util.Unit.INSTANCE);
-                    complete(chunk.youer$getBukkitChunk());
+                    loaded(chunk);
                 } else {
                     throw new IllegalStateException("Chunk did not reach FULL at " + x + ", " + z);
                 }
@@ -217,7 +247,7 @@ public final class MoonriseBridge {
             }
         }
 
-        @Override public org.bukkit.Chunk join() {
+        @Override public T join() {
             if (!isDone() && scheduler.world.getServer().isSameThread()) {
                 ChunkTaskScheduler.pushChunkWait(scheduler.world, x, z);
                 try {

@@ -115,18 +115,8 @@ public class GenerationTask {
             try {
                 if ((Object)this.serverLevel instanceof ca.spottedleaf.moonrise.patches.chunk_system.level.ChunkSystemServerLevel world) {
                     var scheduler = world.moonrise$getChunkTaskScheduler();
-                    // The same holder performs both stages, without a second region read or a nested world tick.
-                    scheduler.scheduleChunkLoad(pos.x, pos.z, ChunkStatus.EMPTY, true,
-                            ca.spottedleaf.concurrentutil.util.Priority.NORMAL, chunk -> {
-                        if (this.stopped) return;
-                        if (chunk == null) {
-                            this.finished(pos, false, new IllegalStateException("Chunk load cancelled"));
-                        } else if (chunk.getPersistedStatus().isOrAfter(ChunkStatus.FULL)) {
-                            this.finished(pos, true, null);
-                        } else {
-                            this.generate(pos);
-                        }
-                    });
+                    this.chunkSource.youerRequests.preGenerate(scheduler, pos.x, pos.z, () -> this.stopped)
+                            .whenComplete((skipped, failure) -> this.finished(pos, Boolean.TRUE.equals(skipped), failure));
                 } else {
                     CollectFields fields = new CollectFields(new FieldSelector(StringTag.TYPE, "Status"));
                     this.chunkSource.chunkMap.chunkScanner().scanChunk(pos, fields).whenComplete((unused, failure) ->
