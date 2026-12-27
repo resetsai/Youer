@@ -2457,36 +2457,16 @@ public class CraftWorld extends CraftRegionAccessor implements World {
             }
         }
 
-        java.util.concurrent.CompletableFuture<Chunk> ret = chunkSource.youerRequests.track();
-        if (ret.isDone()) return ret;
         net.minecraft.server.MinecraftServer server = this.world.getServer();
         if ((Object)this.world instanceof ChunkSystemServerLevel moon) {
             var scheduler = moon.moonrise$getChunkTaskScheduler();
-            if (scheduler == null || scheduler.hasShutdown() || moon.moonrise$isMarkedClosing() || server.hasStopped()) {
-                ret.completeExceptionally(new IllegalStateException("World is closing"));
-                return ret;
+            if (scheduler == null) {
+                return java.util.concurrent.CompletableFuture.failedFuture(new IllegalStateException("World has no chunk scheduler"));
             }
-            try {
-                scheduler.scheduleChunkLoad(x, z, gen, ChunkStatus.FULL, true, urgent ? Priority.HIGHER : Priority.NORMAL, access -> {
-                    if (ret.isDone()) return;
-                    try {
-                        if (access instanceof net.minecraft.world.level.chunk.LevelChunk chunk) {
-                            chunkSource.addRegionTicket(TicketType.PLUGIN, chunk.getPos(), 0, Unit.INSTANCE);
-                            ret.complete(chunk.youer$getBukkitChunk());
-                        } else if (!gen && access == null) {
-                            ret.complete(null);
-                        } else {
-                            ret.completeExceptionally(new IllegalStateException("Chunk did not reach FULL at " + x + ", " + z));
-                        }
-                    } catch (Throwable failure) {
-                        ret.completeExceptionally(failure);
-                    }
-                });
-            } catch (Throwable failure) {
-                ret.completeExceptionally(failure);
-            }
-            return ret;
+            return chunkSource.youerRequests.request(scheduler, x, z, gen, urgent);
         }
+        java.util.concurrent.CompletableFuture<Chunk> ret = chunkSource.youerRequests.track();
+        if (ret.isDone()) return ret;
         if (gen) {
             server.scheduleOnMain(() -> this.loadChunkAtAsync(x, z, ret));
         } else {

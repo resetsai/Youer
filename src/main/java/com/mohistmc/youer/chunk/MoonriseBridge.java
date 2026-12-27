@@ -37,8 +37,198 @@ public final class MoonriseBridge {
     }
 
     public void close() {
-        closed = true;
-        for (CompletableFuture<?> request : pending) request.completeExceptionally(closedError());
+        synchronized (open) {
+            closed = true;
+            java.util.Arrays.fill(open, null);
+        }
+        // Never invoke plugin code while holding the batch monitor.
+        for (CompletableFuture<?> request : pending) {
+            request.completeExceptionally(closedError());
+            if (request instanceof Request scheduled) scheduled.release();
+        }
+    }
+
+    // Each batch represents one status and priority. The bounded queue is only used on a
+    // Bukkit cache miss. Moonrise coalesces generation and reads at the holder itself.
+    private final Batch[] open = new Batch[4];
+
+    public CompletableFuture<org.bukkit.Chunk> request(ChunkTaskScheduler scheduler, int x, int z,
+                                                        boolean generate, boolean urgent) {
+        var request = new Request(scheduler, x, z, urgent ? Priority.HIGHER : Priority.NORMAL);
+        pending.add(request);
+        request.whenComplete((chunk, error) -> {
+            if (scheduler.world.getServer().isSameThread()) request.release();
+            else if (!scheduler.hasShutdown()) request.queue(request::release);
+            else pending.remove(request);
+        });
+        enqueue(request, generate ? ChunkStatus.FULL : ChunkStatus.EMPTY);
+        return request;
+    }
+
+    private void enqueue(Request request, ChunkStatus status) {
+        int index = (request.priority == Priority.HIGHER ? 2 : 0) | (status == ChunkStatus.EMPTY ? 1 : 0);
+        try {
+            synchronized (open) {
+                if (request.stopped()) throw closedError();
+                if (request.isDone()) return;
+                Batch batch = open[index];
+                if (batch == null) {
+                    batch = new Batch(index, status);
+                    request.queue(batch);
+                    open[index] = batch;
+                }
+                batch.requests[batch.size++] = request;
+                if (batch.size == batch.requests.length) open[index] = null;
+            }
+        } catch (RuntimeException failure) {
+            request.completeExceptionally(failure);
+        }
+    }
+
+    private final class Batch implements Runnable {
+        final Request[] requests = new Request[64];
+        final int index;
+        final ChunkStatus status;
+        int size;
+
+        Batch(int index, ChunkStatus status) {
+            this.index = index;
+            this.status = status;
+        }
+
+        @Override public void run() {
+            synchronized (open) {
+                if (open[index] == this) open[index] = null;
+            }
+            var first = requests[0];
+            try {
+                if (first.stopped()) throw closedError();
+                boolean any = false;
+                for (int i = 0; i < size; ++i) {
+                    Request request = requests[i];
+                    try {
+                        any |= request.hold(status);
+                    } catch (RuntimeException failure) {
+                        request.completeExceptionally(failure);
+                    }
+                }
+                if (!any) return;
+                // Queue the continuation before propagation. Reentrant main-thread loads
+                // can pump it after the holder transitions have been published.
+                first.queue(this::submit);
+                first.scheduler.chunkHolderManager.processTicketUpdates();
+            } catch (RuntimeException failure) {
+                for (int i = 0; i < size; ++i) requests[i].completeExceptionally(failure);
+            }
+        }
+
+        private void submit() {
+            for (int i = 0; i < size; ++i) {
+                Request request = requests[i];
+                if (request.isDone()) continue;
+                try {
+                    if (request.stopped()) throw closedError();
+                    request.scheduler.scheduleChunkLoad(request.x, request.z, status, false, request.priority, request);
+                } catch (RuntimeException failure) {
+                    request.completeExceptionally(failure);
+                }
+            }
+        }
+    }
+
+    private final class Request extends CompletableFuture<org.bukkit.Chunk> implements Consumer<ChunkAccess> {
+        final ChunkTaskScheduler scheduler;
+        final int x, z;
+        final Priority priority;
+        final Long id = ChunkTaskScheduler.getNextChunkLoadId();
+        private int held = -1;
+
+        Request(ChunkTaskScheduler scheduler, int x, int z, Priority priority) {
+            this.scheduler = scheduler;
+            this.x = x;
+            this.z = z;
+            this.priority = priority;
+        }
+
+        boolean stopped() {
+            return closed || scheduler.hasShutdown() || scheduler.world.getServer().hasStopped()
+                    || ((ChunkSystemServerLevel)(Object)scheduler.world).moonrise$isMarkedClosing();
+        }
+
+        void queue(Runnable task) {
+            scheduler.scheduleChunkTask(x, z, task, priority);
+        }
+
+        // Only the server thread mutates the held ticket, including cancellation cleanup.
+        boolean hold(ChunkStatus target) {
+            if (isDone()) return false;
+            var manager = scheduler.chunkHolderManager;
+            int radius = ChunkTaskScheduler.getAccessRadius(target);
+            if (manager.ticketLockArea.isHeldByCurrentThread(x, z, radius)
+                    || scheduler.schedulingLockArea.isHeldByCurrentThread(x, z, radius)) {
+                throw new IllegalStateException("Recursive chunk load at " + x + ", " + z);
+            }
+            int next = ChunkTaskScheduler.getTicketLevel(target);
+            var type = ChunkTaskScheduler.CHUNK_LOAD;
+            long key = ChunkPos.asLong(x, z);
+            boolean added = held < 0 ? manager.addTicketAtLevel(type, key, next, id)
+                    : manager.addIfRemovedTicket(key, type, next, id, type, held, id);
+            if (!added) throw new IllegalStateException("Lost chunk ticket at " + x + ", " + z);
+            held = next;
+            return true;
+        }
+
+        void release() {
+            pending.remove(this);
+            if (held < 0) return;
+            scheduler.chunkHolderManager.removeTicketAtLevel(ChunkTaskScheduler.CHUNK_LOAD, x, z, held, id);
+            held = -1;
+        }
+
+        @Override public void accept(ChunkAccess access) {
+            if (isDone()) return;
+            try {
+                // A user callback may wait for a sibling request on the same holder.
+                // Let Moonrise publish all callbacks before invoking plugin continuations.
+                queue(() -> finish(access));
+            } catch (RuntimeException failure) {
+                completeExceptionally(failure);
+            }
+        }
+
+        private void finish(ChunkAccess access) {
+            if (isDone()) return;
+            try {
+                if (stopped()) throw closedError();
+                if (held == ChunkTaskScheduler.getTicketLevel(ChunkStatus.EMPTY)) {
+                    if (access != null && access.getPersistedStatus().isOrAfter(ChunkStatus.FULL)) {
+                        enqueue(this, ChunkStatus.FULL);
+                    } else {
+                        complete(null);
+                    }
+                } else if (access instanceof LevelChunk chunk) {
+                    scheduler.world.getChunkSource().addRegionTicket(TicketType.PLUGIN, chunk.getPos(), 0, net.minecraft.util.Unit.INSTANCE);
+                    complete(chunk.youer$getBukkitChunk());
+                } else {
+                    throw new IllegalStateException("Chunk did not reach FULL at " + x + ", " + z);
+                }
+            } catch (RuntimeException failure) {
+                completeExceptionally(failure);
+            }
+        }
+
+        @Override public org.bukkit.Chunk join() {
+            if (!isDone() && scheduler.world.getServer().isSameThread()) {
+                ChunkTaskScheduler.pushChunkWait(scheduler.world, x, z);
+                try {
+                    scheduler.world.getChunkSource().mainThreadProcessor.managedBlock(() -> isDone() || stopped());
+                    if (!isDone()) completeExceptionally(closedError());
+                } finally {
+                    ChunkTaskScheduler.popChunkWait();
+                }
+            }
+            return super.join();
+        }
     }
 
     public static ChunkEntitySlices entities(ChunkSystemServerLevel level, int x, int z) {

@@ -219,6 +219,29 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
 
     private void runMain() {
         if (Boolean.getBoolean("youer.probe.releases")) extraWorld();
+        // Queue three requests for one cold holder. Cancel the middle one. The first
+        // callback must be able to wait for its sibling without holding up the scheduler.
+        var first = world.getChunkAtAsync(-96, -96, write, false);
+        var cancelled = world.getChunkAtAsync(-96, -96, write, false);
+        var sibling = world.getChunkAtAsync(-96, -96, write, false);
+        require(cancelled.cancel(false), "Cannot cancel queued load");
+        var nested = first.thenApply(chunk -> chunk != null && sibling.join() != null && Bukkit.isPrimaryThread());
+        require(first.join() != null && nested.join() && cancelled.isCancelled(), "Sibling callback or cancellation");
+        require(world.getChunkAtAsync(-8192, 8192, false, true).join() == null, "Missing request generated terrain");
+        world.unloadChunkRequest(-96, -96);
+        // A worker must not be able to complete a cold load on the wrong thread.
+        CompletableFuture.supplyAsync(() -> world.getChunkAtAsync(-97, -96, write, true)
+                .thenApply(chunk -> chunk != null && Bukkit.isPrimaryThread())).thenCompose(f -> f)
+                .whenComplete((ok, failure) -> later(1, () -> {
+                    if (failure != null) throw new AssertionError(failure);
+                    require(Boolean.TRUE.equals(ok), "Worker chunk callback did not run on the server thread");
+                    world.unloadChunkRequest(-97, -96);
+                    getLogger().info("CHUNK_PROBE QUEUE");
+                    runBatch();
+                }));
+    }
+
+    private void runBatch() {
         start = System.nanoTime();
         List<CompletableFuture<Chunk>> reads = new ArrayList<>();
         reads.add(world.getChunkAtAsync(8192, 8192, false, false));

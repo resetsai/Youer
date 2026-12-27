@@ -79,6 +79,7 @@ def boot(root, phase, port, releases, migrate=False):
     print(f"NeoForge {phase}: {events} missing={sorted(required.difference(events))}")
     if (process.returncode != 0 or f"CHUNK_PROBE PASS {phase}" not in output
             or client_error is not None or (phase == "write" and "CHUNK_PROBE PLAYER" not in output)
+            or (phase != "legacy" and "CHUNK_PROBE QUEUE" not in output)
             or (phase == "write" and "CHUNK_PROBE TRACKING" not in output)
             or required.difference(events) or any(event.startswith("FAIL") for event in events)
             or (phase != "legacy" and "Moonrise chunk scheduler, region I/O and Starlight enabled" not in output)
