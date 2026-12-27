@@ -257,7 +257,12 @@ abstract class ServerChunkCacheMixin extends ChunkSource implements ChunkSystemS
         if (newChunkHolder == null) {
             return null;
         }
-        return newChunkHolder.getChunkIfPresentUnchecked(ChunkStatus.INITIALIZE_LIGHT.getParent());
+        final ChunkAccess ready = newChunkHolder.getChunkIfPresentUnchecked(ChunkStatus.INITIALIZE_LIGHT.getParent());
+        if (ready != null) return ready;
+        // The disk-only lighting ring can supply existing block and auxiliary
+        // data to Starlight without promoting a new proto chunk to FEATURES.
+        final ChunkAccess saved = newChunkHolder.getChunkIfPresentUnchecked(ChunkStatus.EMPTY);
+        return saved != null && saved.getPersistedStatus().isOrAfter(ChunkStatus.LIGHT) ? saved : null;
     }
 
     /**

@@ -1,4 +1,4 @@
-// From Tuinity/Moonrise @ 2eae1b1f (GPL-3.0). See LICENCE/Moonrise.md.
+// Adapted for Youer on 2026-12-27 from Tuinity/Moonrise @ 2eae1b1f (GPL-3.0). See LICENCE/Moonrise.md.
 package ca.spottedleaf.moonrise.mixin.chunk_system;
 
 import ca.spottedleaf.moonrise.patches.chunk_system.status.ChunkSystemChunkStep;
@@ -52,6 +52,8 @@ abstract class ChunkStepMixin implements ChunkSystemChunkStep {
 
     @Override
     public final ChunkStatus moonrise$getRequiredStatusAtRadius(final int radius) {
-        return this.byRadius[radius];
+        // A disk-only neighbour is below every non-empty generation step.
+        final ChunkStatus status = this.byRadius[radius];
+        return status == null ? ChunkStatus.EMPTY : status;
     }
 }

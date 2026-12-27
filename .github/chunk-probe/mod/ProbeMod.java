@@ -43,6 +43,7 @@ public final class ProbeMod {
     private boolean controllerReleased;
     private static final BlockPos ISOLATED = new BlockPos(639, 148, 488);
     private static final ChunkPos ISOLATED_CHUNK = new ChunkPos(ISOLATED);
+    private static final BlockPos CORNER = new BlockPos(639, 180, 495);
     private int detachStage;
     private int saveStage;
     private CompoundTag retainedTag;
@@ -187,6 +188,7 @@ public final class ProbeMod {
         if (detachStage == 1 && !shuttingDown && event.getLevel() == probedLevel
                 && event.getChunk() instanceof LevelChunk chunk && chunk.getPos().equals(ISOLATED_CHUNK)) {
             chunk.getAuxLightManager(ISOLATED_CHUNK).removeLightAt(ISOLATED);
+            chunk.getAuxLightManager(ISOLATED_CHUNK).setLightAt(CORNER, 11);
             if (chunk.isLightCorrect()) mark("FAIL detached light remained trusted");
             detachStage = 2;
         }
@@ -778,7 +780,10 @@ public final class ProbeMod {
                 || lighting.sectionChange(net.minecraft.core.SectionPos.of(x, lighting.maxSection + 1, z), true) != null) {
             throw new AssertionError("Wrong server light section");
         }
+        level.getChunk(x + 1, z + 1);
         level.setBlockAndUpdate(ISOLATED, LAMP.get().defaultBlockState());
+        level.setBlockAndUpdate(CORNER, LAMP.get().defaultBlockState());
+        center.getAuxLightManager(ISOLATED_CHUNK).removeLightAt(CORNER);
         var timeout = java.util.concurrent.TimeUnit.SECONDS;
         engine.waitForPendingTasks(x, z).orTimeout(10, timeout).join();
         var running = new java.util.concurrent.CountDownLatch(1);
@@ -842,6 +847,10 @@ public final class ProbeMod {
             probedLevel.getChunk(ISOLATED_CHUNK.x + 1, ISOLATED_CHUNK.z);
             int beforeSource = probedLevel.getBrightness(LightLayer.BLOCK, ISOLATED.east());
             if (beforeSource != 0) mark("FAIL stale adjacent light before source load " + beforeSource + ", already full=" + visible);
+            probedLevel.getChunk(ISOLATED_CHUNK.x + 1, ISOLATED_CHUNK.z + 1);
+            int diagonal = probedLevel.getBrightness(LightLayer.BLOCK, CORNER.east().south());
+            int side = probedLevel.getBrightness(LightLayer.BLOCK, CORNER.east());
+            if (diagonal != 9 || side != 10) mark("FAIL missing corner light " + side + "/" + diagonal);
             var chunk = probedLevel.getChunk(ISOLATED_CHUNK.x, ISOLATED_CHUNK.z);
             mark(saveStage == 4 && Integer.valueOf(73).equals(chunk.getExistingDataOrNull(TOKEN))
                     ? "REENTRANT_SAVE" : "FAIL missing final save " + saveStage);

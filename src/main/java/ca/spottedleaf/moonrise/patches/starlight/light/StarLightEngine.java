@@ -946,8 +946,8 @@ public abstract class StarLightEngine {
             final int chunkX = chunkPos.x;
             final int chunkZ = chunkPos.z;
             final ChunkAccess chunk = (ChunkAccess)lightAccess.getChunkForLighting(chunkX, chunkZ);
-            if (chunk == null || !this.canUseChunk(chunk)) {
-                throw new IllegalStateException();
+            if (chunk == null || !chunk.getPersistedStatus().isOrAfter(net.minecraft.world.level.chunk.status.ChunkStatus.LIGHT)) {
+                throw new IllegalStateException("Missing persisted light input " + chunkPos);
             }
 
             for (int i = 0, len = neighbourLightOrder.length; i < len; i += 2) {

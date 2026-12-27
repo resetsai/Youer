@@ -167,20 +167,21 @@ public final class ChunkLightTask extends ChunkProgressionTask {
             try {
                 final Boolean[] emptySections = StarLightEngine.getEmptySectionsForChunk(task.fromChunk);
 
-                if (task.fromChunk.isLightCorrect() && task.fromChunk.getPersistedStatus().isOrAfter(ChunkStatus.LIGHT)) {
-                    if (this.needsEdgeRebuild(task.chunkX, task.chunkZ)) {
-                        // Reconstruct from blocks, including the halo. Do not copy
-                        // stale light from a third chunk around a shared corner.
-                        this.lightEngine.relightChunks(java.util.Collections.singleton(task.fromChunk.getPos()), null, null);
-                        if (task.fromChunk instanceof net.minecraft.world.level.chunk.ImposterProtoChunk imposter) {
-                            imposter.getWrapped().setUnsaved(true);
-                        } else {
-                            task.fromChunk.setUnsaved(true);
-                        }
+                final boolean persisted = task.fromChunk.getPersistedStatus().isOrAfter(ChunkStatus.LIGHT);
+                if (persisted && this.needsEdgeRebuild(task.chunkX, task.chunkZ)) {
+                    // Reconstruct from blocks, including the halo. Do not copy
+                    // stale light from a third chunk around a shared corner.
+                    task.fromChunk.setLightCorrect(false);
+                    this.lightEngine.relightChunks(java.util.Collections.singleton(task.fromChunk.getPos()), null, null);
+                    task.fromChunk.setLightCorrect(true);
+                    if (task.fromChunk instanceof net.minecraft.world.level.chunk.ImposterProtoChunk imposter) {
+                        imposter.getWrapped().setUnsaved(true);
                     } else {
-                        this.lightEngine.forceLoadInChunk(task.fromChunk, emptySections);
-                        this.lightEngine.checkChunkEdges(task.chunkX, task.chunkZ);
+                        task.fromChunk.setUnsaved(true);
                     }
+                } else if (persisted && task.fromChunk.isLightCorrect()) {
+                    this.lightEngine.forceLoadInChunk(task.fromChunk, emptySections);
+                    this.lightEngine.checkChunkEdges(task.chunkX, task.chunkZ);
                 } else {
                     task.fromChunk.setLightCorrect(false);
                     this.lightEngine.lightChunk(task.fromChunk, emptySections);

@@ -1,4 +1,4 @@
-// From Tuinity/Moonrise @ 2eae1b1f (GPL-3.0). See LICENCE/Moonrise.md.
+// Adapted for Youer on 2026-12-27 from Tuinity/Moonrise @ 2eae1b1f (GPL-3.0). See LICENCE/Moonrise.md.
 package ca.spottedleaf.moonrise.mixin.chunk_system;
 
 import net.minecraft.world.level.chunk.status.ChunkPyramid;
@@ -14,9 +14,8 @@ import java.util.function.UnaryOperator;
 abstract class ChunkPyramidMixin {
 
     /**
-     * @reason Starlight does not require loading neighbours for light data, as Starlight performs chunk edge checks on
-     *         both light loading and light generation. As a result, we can skip loading the 8 neighbours for a basic
-     *         chunk load - bringing the total access radius for a pure chunk load to 0.
+     * @reason Read neighbouring persisted sections before trusting light edges. EMPTY
+     * only reads existing data and never generates the surrounding terrain.
      * @author Spottedleaf
      */
     @Redirect(
@@ -27,7 +26,7 @@ abstract class ChunkPyramidMixin {
                     ordinal = 21
             )
     )
-    private static ChunkPyramid.Builder removeLoadLightDependency(final ChunkPyramid.Builder instance,
+    private static ChunkPyramid.Builder readPersistedLightNeighbours(final ChunkPyramid.Builder instance,
                                                                   final ChunkStatus chunkStatus, final UnaryOperator<ChunkStep.Builder> unaryOperator) {
         if (chunkStatus != ChunkStatus.LIGHT) {
             throw new RuntimeException("Redirected wrong target");
@@ -38,7 +37,7 @@ abstract class ChunkPyramidMixin {
         return instance.step(
                 chunkStatus,
                 (builder -> {
-                    return builder.setTask(ChunkStatusTasks::light);
+                    return builder.addRequirement(ChunkStatus.EMPTY, 1).setTask(ChunkStatusTasks::light);
                 })
         );
     }
