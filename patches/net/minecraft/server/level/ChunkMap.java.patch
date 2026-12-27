@@ -438,7 +438,7 @@
  
              return this.scaledRange(i);
          }
-@@ -1312,6 +_,32 @@
+@@ -1312,6 +_,31 @@
              for (ServerPlayer serverplayer : p_140488_) {
                  this.updatePlayer(serverplayer);
              }
@@ -454,7 +454,6 @@
 +     * automatically scheduled to run after the chunk is loaded to Full. As a result of flooding the system with Full Status chunk tasks,
 +     * the queue for the two kind of successor chunk tasks will grow and become a memory leak of lambdas and chunk references.
 +     * Use this method to schedule tasks for loading chunks in your whenCompleteAsync method call so the tasks gets processed properly over time and not leak.
-+     * See {@link net.neoforged.neoforge.server.command.generation.GenerationTask#enqueueChunks} as an example usage of this method.
 +     */
 +    public void scheduleOnMainThreadMailbox(ChunkTaskPriorityQueueSorter.Message<Runnable> msg) {
 +        mainThreadMailbox.tell(msg);

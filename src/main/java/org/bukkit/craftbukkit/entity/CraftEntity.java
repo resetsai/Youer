@@ -1089,48 +1089,57 @@ public abstract class CraftEntity implements org.bukkit.entity.Entity {
     public java.util.concurrent.CompletableFuture<Boolean> teleportAsync(final Location location, final TeleportCause cause, final io.papermc.paper.entity.TeleportFlag... teleportFlags) {
         Preconditions.checkArgument(location != null, "location");
         location.checkFinite();
-        Location locationClone = location.clone(); // clone so we don't need to worry about mutations after this call.
-
-        net.minecraft.server.level.ServerLevel world = ((CraftWorld)locationClone.getWorld()).getHandle();
-        java.util.concurrent.CompletableFuture<Boolean> ret = new java.util.concurrent.CompletableFuture<>();
-
-        // Youer start - Paper loads the destination chunks here with moonrise's loadChunksForMoveAsync,
-        // which this fork's vanilla chunk system does not have; request them the same way CraftWorld does.
-        net.minecraft.world.phys.AABB boundingBox = getHandle().getBoundingBoxAt(locationClone.getX(), locationClone.getY(), locationClone.getZ());
-        int minChunkX = (net.minecraft.util.Mth.floor(boundingBox.minX - 1.0E-7D) - 3) >> 4;
-        int maxChunkX = (net.minecraft.util.Mth.floor(boundingBox.maxX + 1.0E-7D) + 3) >> 4;
-        int minChunkZ = (net.minecraft.util.Mth.floor(boundingBox.minZ - 1.0E-7D) - 3) >> 4;
-        int maxChunkZ = (net.minecraft.util.Mth.floor(boundingBox.maxZ + 1.0E-7D) + 3) >> 4;
-
-        java.util.List<net.minecraft.world.level.ChunkPos> positions = new java.util.ArrayList<>();
-        for (int chunkX = minChunkX; chunkX <= maxChunkX; ++chunkX) {
-            for (int chunkZ = minChunkZ; chunkZ <= maxChunkZ; ++chunkZ) {
-                positions.add(new net.minecraft.world.level.ChunkPos(chunkX, chunkZ));
-            }
-        }
-
-        io.papermc.paper.util.MCUtil.scheduleChunkLoads(world, positions, (chunk) -> {
-            if (chunk != null) {
-                world.getChunkSource().addRegionTicket(net.minecraft.server.level.TicketType.POST_TELEPORT, chunk.getPos(), 0, CraftEntity.this.getEntityId());
-            }
-        }).whenCompleteAsync((ignored, throwable) -> {
-            if (throwable != null) {
-                ret.completeExceptionally(throwable);
-                return;
-            }
-            try {
-                ret.complete(CraftEntity.this.teleport(locationClone, cause, teleportFlags) ? Boolean.TRUE : Boolean.FALSE);
-            } catch (Throwable thr) {
-                if (thr instanceof ThreadDeath) {
-                    throw (ThreadDeath)thr;
+        final Location target = location.clone();
+        final var flags = teleportFlags.clone();
+        final var result = new java.util.concurrent.CompletableFuture<Boolean>();
+        final var minecraft = this.server.getServer();
+        if (minecraft.hasStopped()) return java.util.concurrent.CompletableFuture.completedFuture(false);
+        try {
+            io.papermc.paper.util.MCUtil.MAIN_EXECUTOR.execute(() -> {
+                if (result.isDone()) return;
+                try {
+                    if (minecraft.hasStopped() || this.getHandle().isRemoved()) {
+                        result.complete(false);
+                        return;
+                    }
+                    final var world = ((CraftWorld)target.getWorld()).getHandle();
+                    final var box = this.getHandle().getBoundingBoxAt(target.getX(), target.getY(), target.getZ());
+                    int minX = (net.minecraft.util.Mth.floor(box.minX - 1.0E-7D) - 3) >> 4;
+                    int maxX = (net.minecraft.util.Mth.floor(box.maxX + 1.0E-7D) + 3) >> 4;
+                    int minZ = (net.minecraft.util.Mth.floor(box.minZ - 1.0E-7D) - 3) >> 4;
+                    int maxZ = (net.minecraft.util.Mth.floor(box.maxZ + 1.0E-7D) + 3) >> 4;
+                    var positions = new java.util.ArrayList<net.minecraft.world.level.ChunkPos>(4);
+                    for (int x = minX; x <= maxX; ++x) {
+                        for (int z = minZ; z <= maxZ; ++z) {
+                            positions.add(new net.minecraft.world.level.ChunkPos(x, z));
+                        }
+                    }
+                    io.papermc.paper.util.MCUtil.scheduleChunkLoads(world, positions, chunk -> {
+                        if (!result.isDone() && !this.getHandle().isRemoved()) {
+                            world.getChunkSource().addRegionTicket(net.minecraft.server.level.TicketType.POST_TELEPORT,
+                                    chunk.getPos(), 0, this.getEntityId());
+                        }
+                    }, this instanceof CraftPlayer).whenComplete((unused, failure) -> {
+                        if (result.isDone()) return;
+                        if (failure != null) {
+                            result.completeExceptionally(failure);
+                            return;
+                        }
+                        try {
+                            result.complete(!minecraft.hasStopped() && !this.getHandle().isRemoved()
+                                    && this.teleport(target, cause, flags));
+                        } catch (Throwable error) {
+                            result.completeExceptionally(error);
+                        }
+                    });
+                } catch (Throwable failure) {
+                    result.completeExceptionally(failure);
                 }
-                net.minecraft.server.MinecraftServer.LOGGER.error("Failed to teleport entity " + CraftEntity.this, thr);
-                ret.completeExceptionally(thr);
-            }
-        }, io.papermc.paper.util.MCUtil.MAIN_EXECUTOR);
-        // Youer end
-
-        return ret;
+            });
+        } catch (RuntimeException rejected) {
+            result.completeExceptionally(rejected);
+        }
+        return result;
     }
     // Paper end - more teleport API / async chunk API
 

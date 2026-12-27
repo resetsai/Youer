@@ -120,11 +120,12 @@
      public boolean isPositionTicking(long p_143240_) {
          ChunkHolder chunkholder = this.getVisibleChunkIfPresent(p_143240_);
          if (chunkholder == null) {
-@@ -303,6 +_,33 @@
+@@ -303,6 +_,34 @@
          this.chunkMap.close();
      }
  
 +    public void close(boolean save) throws IOException {
++        net.neoforged.neoforge.server.command.GenerateCommand.cancelFor(this);
 +        this.youerRequests.close();
 +        if ((Object)this.level instanceof ca.spottedleaf.moonrise.patches.chunk_system.level.ChunkSystemServerLevel world) {
 +            world.moonrise$setMarkedClosing(true);

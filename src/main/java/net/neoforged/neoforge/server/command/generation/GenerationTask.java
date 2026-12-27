@@ -5,27 +5,18 @@
 
 package net.neoforged.neoforge.server.command.generation;
 
-import it.unimi.dsi.fastutil.longs.LongArrayList;
-import it.unimi.dsi.fastutil.longs.LongList;
 import java.util.Comparator;
 import java.util.Iterator;
-import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicInteger;
-import net.minecraft.Util;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.StringTag;
 import net.minecraft.nbt.visitors.CollectFields;
 import net.minecraft.nbt.visitors.FieldSelector;
 import net.minecraft.server.MinecraftServer;
-import net.minecraft.server.level.ChunkHolder;
-import net.minecraft.server.level.ChunkMap;
-import net.minecraft.server.level.ChunkResult;
-import net.minecraft.server.level.ChunkTaskPriorityQueueSorter;
 import net.minecraft.server.level.ServerChunkCache;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.TicketType;
 import net.minecraft.world.level.ChunkPos;
-import net.minecraft.world.level.chunk.ChunkAccess;
 import net.minecraft.world.level.chunk.status.ChunkStatus;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -51,9 +42,8 @@ public class GenerationTask {
 
     private final int totalCount;
 
-    private final Object queueLock = new Object();
-
-    private final AtomicInteger queuedCount = new AtomicInteger();
+    private int queuedCount;
+    private boolean refillPending;
     private final AtomicInteger okCount = new AtomicInteger();
     private final AtomicInteger errorCount = new AtomicInteger();
     private final AtomicInteger skippedCount = new AtomicInteger();
@@ -94,144 +84,106 @@ public class GenerationTask {
     }
 
     public void run(Listener listener) {
-        if (this.listener != null) {
-            throw new IllegalStateException("already running!");
-        }
+        if (this.listener != null || this.stopped) throw new IllegalStateException("Task already started");
+        this.listener = java.util.Objects.requireNonNull(listener);
+        this.server.scheduleOnMain(this::fillQueue);
+    }
 
-        this.listener = listener;
-
-        // Off thread chunk scanning to skip already generated chunks
-        CompletableFuture.runAsync(this::tryEnqueueTasks, Util.backgroundExecutor());
+    public boolean targets(ServerChunkCache source) {
+        return source == this.chunkSource;
     }
 
     public void stop() {
-        synchronized (this.queueLock) {
-            this.stopped = true;
-            this.listener = null;
-        }
+        this.stopped = true;
+        this.listener = null;
     }
 
-    private void tryEnqueueTasks() {
-        synchronized (this.queueLock) {
-            if (this.stopped) {
-                return;
-            }
-
-            int enqueueCount = BATCH_SIZE - this.queuedCount.get();
-            if (enqueueCount <= 0) {
-                return;
-            }
-
-            LongList chunks = this.collectChunks(enqueueCount);
-            if (chunks.isEmpty()) {
-                this.listener.complete(this.errorCount.get());
-                this.stopped = true;
-                return;
-            }
-
-            this.queuedCount.getAndAdd(chunks.size());
-
-            // Keep on server thread as chunk acquiring and releasing (tickets) is not thread safe.
-            this.server.submit(() -> this.enqueueChunks(chunks));
-        }
-    }
-
-    private void enqueueChunks(LongList chunks) {
-        for (int i = 0; i < chunks.size(); i++) {
-            long chunk = chunks.getLong(i);
-            this.acquireChunk(chunk);
-        }
-
-        // tick the chunk manager to force the ChunkHolders to be created
-        this.chunkSource.tick(() -> false, true);
-
-        ChunkMap chunkMap = this.chunkSource.chunkMap;
-
-        for (int i = 0; i < chunks.size(); i++) {
-            long chunkLongPos = chunks.getLong(i);
-
-            ChunkHolder holder = chunkMap.getVisibleChunkIfPresent(chunkLongPos);
-            if (holder == null) {
-                LOGGER.warn("Added ticket for chunk but it was not added! ({}; {})", ChunkPos.getX(chunkLongPos), ChunkPos.getZ(chunkLongPos));
-                this.acceptChunkResult(chunkLongPos, ChunkHolder.UNLOADED_CHUNK);
+    // Only the server thread touches the iterator and listener. Completion may be inline
+    // for a warm chunk, so always queue refills rather than recursively dispatching them.
+    private void fillQueue() {
+        this.refillPending = false;
+        if (this.stopped || this.server.hasStopped()) return;
+        int budget = BATCH_SIZE - this.queuedCount;
+        while (!this.stopped && budget-- > 0 && this.iterator.hasNext()) {
+            ChunkPos local = this.iterator.next();
+            ChunkPos pos = new ChunkPos(this.x + local.x, this.z + local.z);
+            ++this.queuedCount;
+            if (this.chunkSource.getChunkAtIfLoadedImmediately(pos.x, pos.z) != null) {
+                this.finished(pos, true, null);
                 continue;
             }
-
-            holder.scheduleChunkGenerationTask(ChunkStatus.FULL, chunkMap).whenCompleteAsync((result, throwable) -> {
-                if (throwable == null) {
-                    this.acceptChunkResult(chunkLongPos, result);
+            try {
+                if ((Object)this.serverLevel instanceof ca.spottedleaf.moonrise.patches.chunk_system.level.ChunkSystemServerLevel world) {
+                    var scheduler = world.moonrise$getChunkTaskScheduler();
+                    // The same holder performs both stages, without a second region read or a nested world tick.
+                    scheduler.scheduleChunkLoad(pos.x, pos.z, ChunkStatus.EMPTY, true,
+                            ca.spottedleaf.concurrentutil.util.Priority.NORMAL, chunk -> {
+                        if (this.stopped) return;
+                        if (chunk == null) {
+                            this.finished(pos, false, new IllegalStateException("Chunk load cancelled"));
+                        } else if (chunk.getPersistedStatus().isOrAfter(ChunkStatus.FULL)) {
+                            this.finished(pos, true, null);
+                        } else {
+                            this.generate(pos);
+                        }
+                    });
                 } else {
-                    LOGGER.warn("Encountered unexpected error while generating chunk", throwable);
-                    this.acceptChunkResult(chunkLongPos, ChunkHolder.UNLOADED_CHUNK);
+                    CollectFields fields = new CollectFields(new FieldSelector(StringTag.TYPE, "Status"));
+                    this.chunkSource.chunkMap.chunkScanner().scanChunk(pos, fields).whenComplete((unused, failure) ->
+                            this.server.scheduleOnMain(() -> {
+                                if (this.stopped) return;
+                                if (failure != null) this.finished(pos, false, failure);
+                                else if (fields.getResult() instanceof CompoundTag tag && "minecraft:full".equals(tag.getString("Status"))) {
+                                    this.finished(pos, true, null);
+                                } else this.generate(pos);
+                            }));
                 }
-            }, runnable -> chunkMap.scheduleOnMainThreadMailbox(ChunkTaskPriorityQueueSorter.message(holder, runnable)));
+            } catch (RuntimeException failure) {
+                this.finished(pos, false, failure);
+            }
+        }
+        this.checkProgress();
+    }
+
+    private void generate(ChunkPos pos) {
+        if (this.stopped) return;
+        try {
+            io.papermc.paper.util.MCUtil.scheduleChunkLoads(this.serverLevel, java.util.List.of(pos), chunk -> {})
+                    .whenComplete((unused, failure) -> this.finished(pos, false, failure));
+        } catch (RuntimeException failure) {
+            this.finished(pos, false, failure);
         }
     }
 
-    private void acceptChunkResult(long chunk, ChunkResult<ChunkAccess> result) {
-        this.server.submit(() -> this.releaseChunk(chunk));
-
-        if (result.isSuccess()) {
-            this.okCount.getAndIncrement();
-        } else {
-            this.errorCount.getAndIncrement();
-        }
-
-        this.listener.update(this.okCount.get(), this.errorCount.get(), this.skippedCount.get(), this.totalCount);
-
-        int queuedCount = this.queuedCount.decrementAndGet();
-        if (queuedCount <= QUEUE_THRESHOLD) {
-            this.tryEnqueueTasks();
-        }
-
-        // Help make sure pregen progress does not get completely lost if game crashes/shuts down before pregen is finished.
-        if (((this.okCount.get() + this.errorCount.get()) % 1000) == 999) {
-            this.server.submit(() -> {
-                this.serverLevel.save(null, false, true);
+    private void finished(ChunkPos pos, boolean skipped, Throwable failure) {
+        if (this.stopped) return;
+        --this.queuedCount;
+        if (failure != null) {
+            LOGGER.warn("Failed to generate chunk {}", pos, failure);
+            this.errorCount.incrementAndGet();
+        } else if (skipped) {
+            this.skippedCount.incrementAndGet();
+        } else if (this.okCount.incrementAndGet() % 1000 == 0 && !this.serverLevel.noSave && !this.serverLevel.youerNoSave) {
+            this.server.scheduleOnMain(() -> {
+                if (!this.stopped && !this.serverLevel.noSave && !this.serverLevel.youerNoSave) {
+                    this.serverLevel.save(null, false, false);
+                }
             });
         }
+        this.listener.update(this.okCount.get(), this.errorCount.get(), this.skippedCount.get(), this.totalCount);
+        this.checkProgress();
     }
 
-    private LongList collectChunks(int count) {
-        LongList chunks = new LongArrayList(count);
-
-        Iterator<ChunkPos> iterator = this.iterator;
-        int i = 0;
-        while (i < count && iterator.hasNext()) {
-            ChunkPos chunkPosInLocalSpace = iterator.next();
-            if (isChunkFullyGenerated(chunkPosInLocalSpace)) {
-                this.skippedCount.incrementAndGet();
-                this.listener.update(this.okCount.get(), this.errorCount.get(), this.skippedCount.get(), this.totalCount);
-                continue;
-            }
-
-            chunks.add(ChunkPos.asLong(chunkPosInLocalSpace.x + this.x, chunkPosInLocalSpace.z + this.z));
-            i++;
+    private void checkProgress() {
+        if (this.stopped || this.queuedCount > QUEUE_THRESHOLD || this.refillPending) return;
+        if (this.iterator.hasNext()) {
+            this.refillPending = true;
+            this.server.scheduleOnMain(this::fillQueue);
+        } else if (this.queuedCount == 0) {
+            Listener done = this.listener;
+            this.stop();
+            done.complete(this.errorCount.get());
         }
-
-        return chunks;
-    }
-
-    private void acquireChunk(long chunk) {
-        ChunkPos pos = new ChunkPos(chunk);
-        this.chunkSource.addRegionTicket(NEOFORGE_GENERATE_FORCED, pos, 0, pos);
-    }
-
-    private void releaseChunk(long chunk) {
-        ChunkPos pos = new ChunkPos(chunk);
-        this.chunkSource.removeRegionTicket(NEOFORGE_GENERATE_FORCED, pos, 0, pos);
-    }
-
-    private boolean isChunkFullyGenerated(ChunkPos chunkPosInLocalSpace) {
-        ChunkPos chunkPosInWorldSpace = new ChunkPos(chunkPosInLocalSpace.x + this.x, chunkPosInLocalSpace.z + this.z);
-        CollectFields collectFields = new CollectFields(new FieldSelector(StringTag.TYPE, "Status"));
-        this.chunkSource.chunkMap.chunkScanner().scanChunk(chunkPosInWorldSpace, collectFields).join();
-
-        if (collectFields.getResult() instanceof CompoundTag compoundTag) {
-            return compoundTag.getString("Status").equals("minecraft:full");
-        }
-
-        return false;
     }
 
     public interface Listener {

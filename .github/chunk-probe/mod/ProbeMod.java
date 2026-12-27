@@ -118,6 +118,18 @@ public final class ProbeMod {
         LevelChunk chunk = level.getChunk(TARGET.x, TARGET.z);
         var manager = chunk.getAuxLightManager(TARGET);
         if (stage == 0) {
+            var generation = new net.neoforged.neoforge.server.command.generation.GenerationTask(level, 128, 128, 3);
+            generation.run(new net.neoforged.neoforge.server.command.generation.GenerationTask.Listener() {
+                @Override public void update(int ok, int errors, int skipped, int total) {
+                    if (!level.getServer().isSameThread()) mark("FAIL pregen update thread");
+                }
+                @Override public void complete(int errors) {
+                    boolean valid = level.getServer().isSameThread() && errors == 0
+                            && generation.getOkCount() + generation.getSkippedCount() == 49
+                            && (WRITE || generation.getSkippedCount() == 49);
+                    mark(valid ? "PREGEN" : "FAIL pregen ok=" + generation.getOkCount() + " skipped=" + generation.getSkippedCount());
+                }
+            });
             if (WRITE) {
                 chunk.setData(TOKEN, 73);
                 level.setBlockAndUpdate(POS, LAMP.get().defaultBlockState());

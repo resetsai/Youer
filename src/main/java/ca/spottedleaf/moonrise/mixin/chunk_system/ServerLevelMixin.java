@@ -442,6 +442,22 @@ abstract class ServerLevelMixin extends Level implements ChunkSystemServerLevel,
     }
 
     /**
+     * @reason Entities are guaranteed to be ticking in the new chunk system
+     * @author Spottedleaf
+     */
+    @Redirect(
+            // Youer's tick lambda captures the extra entity-tick guard.
+            method = "*(ZLnet/minecraft/world/TickRateManager;Lnet/minecraft/util/profiling/ProfilerFiller;Lnet/minecraft/world/entity/Entity;)V",
+            at = @At(
+                    value = "INVOKE",
+                    target = "Lnet/minecraft/server/level/DistanceManager;inEntityTickingRange(J)Z"
+            )
+    )
+    private boolean shortCircuitTickCheck(final net.minecraft.server.level.DistanceManager instance, final long chunk) {
+        return true;
+    }
+
+    /**
      * @reason This logic is handled by the chunk system
      * @author Spottedleaf
      */

@@ -9,12 +9,21 @@ import org.bukkit.Chunk;
 import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
 import org.bukkit.World;
+import org.bukkit.Location;
+import org.bukkit.entity.ArmorStand;
+import org.bukkit.event.EventHandler;
+import org.bukkit.event.Listener;
+import org.bukkit.event.entity.EntityTeleportEvent;
+import org.bukkit.event.world.ChunkLoadEvent;
+import org.bukkit.event.world.ChunkUnloadEvent;
+import org.bukkit.event.world.EntitiesLoadEvent;
+import org.bukkit.event.world.EntitiesUnloadEvent;
 import org.bukkit.block.Block;
 import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.plugin.java.JavaPlugin;
 
 /** Only installed in a new CI world. X=1023/1024 crosses a chunk and a region boundary. */
-public final class ChunkProbe extends JavaPlugin {
+public final class ChunkProbe extends JavaPlugin implements Listener {
     private final String phase = System.getProperty("youer.probe.phase");
     private final boolean write = "write".equals(phase);
     private final long[] ticks = new long[4096];
@@ -24,7 +33,30 @@ public final class ChunkProbe extends JavaPlugin {
     private boolean done;
     private World world;
 
+    private int loads, unloads, entityLoads, entityUnloads, teleports;
+    private ArmorStand stand;
+    private boolean moved;
+    private boolean badThread;
+
+    private boolean target(Chunk chunk) {
+        if (world == null || !world.equals(chunk.getWorld()) || chunk.getX() != 63 || chunk.getZ() != 64) return false;
+        if (!Bukkit.isPrimaryThread()) badThread = true;
+        return true;
+    }
+
+    @EventHandler public void loaded(ChunkLoadEvent event) { if (target(event.getChunk())) ++loads; }
+    @EventHandler public void unloaded(ChunkUnloadEvent event) { if (target(event.getChunk())) ++unloads; }
+    @EventHandler public void loaded(EntitiesLoadEvent event) { if (target(event.getChunk())) ++entityLoads; }
+    @EventHandler public void unloaded(EntitiesUnloadEvent event) { if (target(event.getChunk())) ++entityUnloads; }
+
+    @EventHandler public void teleported(EntityTeleportEvent event) {
+        if (!event.getEntity().equals(stand)) return;
+        if (!Bukkit.isPrimaryThread()) badThread = true;
+        if (++teleports == 1) event.setCancelled(true);
+    }
+
     @Override public void onEnable() {
+        Bukkit.getPluginManager().registerEvents(this, this);
         Bukkit.getScheduler().runTaskTimer(this, () -> {
             long now = System.nanoTime();
             if (last != 0 && count < ticks.length) ticks[count++] = now - last;
@@ -84,7 +116,37 @@ public final class ChunkProbe extends JavaPlugin {
         require(!world.addPluginChunkTicket(63, 64, this), "Duplicate plugin ticket accepted");
         require(world.getPluginChunkTickets().get(this).size() == 2, "Unexpected plugin ticket count");
         require(Arrays.stream(world.getLoadedChunks()).anyMatch(c -> c.getX() == 63 && c.getZ() == 64), "Loaded chunk missing");
-        require(source.getEntities() != null, "Missing entity snapshot");
+        require(source.isEntitiesLoaded(), "Missing entity snapshot");
+        NamespacedKey entityKey = new NamespacedKey(this, "entity");
+        if (write) {
+            stand = world.spawn(new Location(world, 1031.5, 107, 1030.5), ArmorStand.class);
+            stand.setGravity(false);
+            stand.setPersistent(true);
+            source.getPersistentDataContainer().set(entityKey, PersistentDataType.STRING, stand.getUniqueId().toString());
+            Location destination = new Location(world, 1023.75, 107, 1030.5);
+            // The first request comes from a worker. Cancellation must leave the stand in place.
+            CompletableFuture.supplyAsync(() -> stand.teleportAsync(destination)).thenCompose(value -> value)
+                    .whenComplete((ok, failure) -> later(1, () -> {
+                        if (failure != null) throw new AssertionError(failure);
+                        require(!ok && stand.getLocation().getBlockX() == 1031, "Teleport cancellation ignored");
+                        stand.teleportAsync(destination).whenComplete((success, error) -> {
+                            boolean primary = Bukkit.isPrimaryThread();
+                            later(1, () -> {
+                                if (error != null) throw new AssertionError(error);
+                                require(primary && success && teleports == 2, "Bad teleport result");
+                                require(Arrays.asList(source.getEntities()).contains(stand), "Entity absent after teleport");
+                                moved = true;
+                            });
+                        });
+                    }));
+        } else {
+            String id = source.getPersistentDataContainer().get(entityKey, PersistentDataType.STRING);
+            var saved = Arrays.stream(source.getEntities())
+                    .filter(entity -> entity.getUniqueId().toString().equals(id)).toList();
+            require(saved.size() == 1 && saved.get(0) instanceof ArmorStand, "Lost or duplicated entity after restart");
+            saved.get(0).remove();
+            moved = true;
+        }
         world.refreshChunk(63, 64);
         NamespacedKey key = new NamespacedKey(this, "persist");
         Block lamp = world.getBlockAt(1023, 100, 1030);
@@ -113,9 +175,17 @@ public final class ChunkProbe extends JavaPlugin {
     }
 
     private void finish() {
+        require(moved, "Entity teleport did not complete");
         world.removePluginChunkTickets(this);
+        for (int x = 60; x < 68; ++x) {
+            for (int z = 60; z < 68; ++z) world.unloadChunkRequest(x, z);
+        }
         require(world.getPluginChunkTickets(63, 64).isEmpty(), "Plugin ticket leaked");
-        later(60, () -> {
+        later(100, () -> {
+            getLogger().info("CHUNK_PROBE Bukkit loads=" + loads + " unloads=" + unloads
+                    + " entityLoads=" + entityLoads + " entityUnloads=" + entityUnloads + " teleports=" + teleports);
+            require(!badThread, "An event was delivered off the main thread");
+            require(loads == 1 && unloads == 1 && entityLoads == 1 && entityUnloads == 1, "Unbalanced chunk events");
             done = true;
             getLogger().info("CHUNK_PROBE PASS " + phase);
             Bukkit.shutdown();

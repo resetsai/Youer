@@ -54,7 +54,6 @@ jobs:
       timeout-minutes: 12
       run: |
         ./gradlew --no-configuration-cache -I .github/chunk-probe/probe.gradle :youer:chunkProbeJar
-        javap -p -classpath projects/youer/build/classes/java/main net.minecraft.server.level.ServerLevel | grep -E 'lambda\$tick\$|\btick\(' || true
         python3 .github/scripts/test_chunk_server.py --accept-eula projects/youer/build/libs/*-server.jar projects/youer/build/probe/ChunkProbe.jar
 
     - name: Upload a Build Artifact

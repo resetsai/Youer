@@ -24,7 +24,7 @@ import net.neoforged.neoforge.server.command.generation.GenerationTask;
  * Special thanks to Jasmine and Gegy for allowing us to use their pregenerator mod as a model to use in NeoForge!
  * Original code: <a href="https://github.com/jaskarth/fabric-chunkpregenerator">https://github.com/jaskarth/fabric-chunkpregenerator</a>
  */
-class GenerateCommand {
+public class GenerateCommand {
     private static GenerationTask activeTask;
     private static GenerationBar generationBar;
 
@@ -83,6 +83,16 @@ class GenerateCommand {
         activeTask.run(createPregenListener(source));
 
         return Command.SINGLE_SUCCESS;
+    }
+
+    public static void cancelFor(net.minecraft.server.level.ServerChunkCache source) {
+        if (activeTask == null || !activeTask.targets(source)) return;
+        activeTask.stop();
+        activeTask = null;
+        if (generationBar != null) {
+            generationBar.close();
+            generationBar = null;
+        }
     }
 
     private static int stopGeneration(CommandSourceStack source) {
