@@ -40,10 +40,16 @@ license="LGPL v2.1"
 "mixin.ai.poi" = false
 "mixin.alloc.chunk_ticking" = false
 "mixin.alloc.entity_tracker" = false
+"mixin.chunk.entity_class_groups" = false
 "mixin.chunk.palette" = false
 "mixin.chunk.serialization" = false
 "mixin.collections.chunk_tickets" = false
 "mixin.collections.entity_ticking" = false
+# These shortcuts dereference the vanilla PersistentEntitySectionManager.
+"mixin.entity.collisions.intersection" = false
+"mixin.entity.collisions.movement" = false
+"mixin.entity.collisions.unpushable_cramming" = false
+"mixin.minimal_nonvanilla.collisions.empty_space" = false
 "mixin.minimal_nonvanilla.spawning" = false
 "mixin.minimal_nonvanilla.world.expiring_chunk_tickets" = false
 "mixin.util.chunk_status_tracking" = false
