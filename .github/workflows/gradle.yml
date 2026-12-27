@@ -162,7 +162,8 @@ jobs:
         (github.event_name == 'push' && contains(github.event.head_commit.message, 'Wide-Server: ephemeral'))
       timeout-minutes: 90
       env:
-        LARGE_BATCH: ${{ github.event_name == 'push' && contains(github.event.head_commit.message, 'Wide-Server: ephemeral') }}
+        LARGE_BATCH: >-
+          ${{ github.event_name == 'push' && contains(github.event.head_commit.message, 'Wide-Server: ephemeral') }}
       run: |
         ./gradlew --no-configuration-cache -I .github/chunk-probe/probe.gradle :youer:chunkBenchmarkJar
         shape=(--side 10 --rounds 7)
