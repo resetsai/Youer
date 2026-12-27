@@ -36,3 +36,19 @@
 +            this.biome = this.youer$biome;
              this.blockY = p_189581_;
              this.waterHeight = p_189579_;
+@@ -574,6 +_,15 @@
+         @Nullable
+         @Override
+         public BlockState tryApply(int p_189694_, int p_189695_, int p_189696_) {
++            // The built-in sequence is immutable and random-access. Modded lists
++            // keep their own iterator and fail-fast semantics.
++            if (this.rules instanceof ImmutableList<?>) {
++                for (int i = 0, size = this.rules.size(); i < size; ++i) {
++                    BlockState result = this.rules.get(i).tryApply(p_189694_, p_189695_, p_189696_);
++                    if (result != null) return result;
++                }
++                return null;
++            }
+             for (SurfaceRules.SurfaceRule surfacerules$surfacerule : this.rules) {
+                 BlockState blockstate = surfacerules$surfacerule.tryApply(p_189694_, p_189695_, p_189696_);
+                 if (blockstate != null) {

@@ -1,0 +1,14 @@
+--- a/net/minecraft/world/level/levelgen/NoiseChunk.java
++++ b/net/minecraft/world/level/levelgen/NoiseChunk.java
+@@ -33,4 +_,5 @@
+     final List<NoiseChunk.NoiseInterpolator> interpolators;
+     final List<NoiseChunk.CacheAllInCell> cellCaches;
+     private final Map<DensityFunction, DensityFunction> wrapped = new HashMap<>();
++    private final java.util.function.Function<DensityFunction, DensityFunction> youer$wrapNew = this::wrapNew;
+     private final Long2IntMap preliminarySurfaceLevel = new Long2IntOpenHashMap();
+@@ -349,4 +_,4 @@
+ 
+     protected DensityFunction wrap(DensityFunction p_209214_) {
+-        return this.wrapped.computeIfAbsent(p_209214_, this::wrapNew);
++        return this.wrapped.computeIfAbsent(p_209214_, this.youer$wrapNew);
+     }
