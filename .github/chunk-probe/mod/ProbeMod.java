@@ -304,6 +304,7 @@ public final class ProbeMod {
         if (stage == 0) {
             if (Boolean.getBoolean("youer.probe.releases")) {
                 mark(net.neoforged.fml.ModList.get().isLoaded("modernfix") ? "MODERNFIX" : "FAIL ModernFix missing");
+                mark(net.neoforged.fml.ModList.get().isLoaded("lithium") ? "LITHIUM" : "FAIL Lithium missing");
             }
             verifyStructureSeeds(level);
             verifyPalette();

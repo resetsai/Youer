@@ -15,7 +15,7 @@ public final class MoonrisePlugin implements IMixinConfigPlugin {
     private static boolean selectBackend() {
         if (!Boolean.getBoolean("youer.moonrise")) return false;
         LoadingModList mods = LoadingModList.get();
-        for (String id : List.of("c2me", "canary", "radium", "lithium", "starlight", "moonrise")) {
+        for (String id : List.of("c2me", "canary", "starlight", "moonrise")) {
             if (mods != null && mods.getModFileById(id) != null) {
                 LoggerFactory.getLogger("Youer").warn("Using the compatibility chunk backend due to {}", id);
                 return false;

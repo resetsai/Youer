@@ -38,3 +38,7 @@ def install_releases(root):
              "modernfix-neoforge-5.26.1%2Bmc1.21.1.jar",
              root / "mods/modernfix.jar",
              "4b0b0f36813255592d5b0d1eebd8fd2219e27038cc8966dd53b2209dd69bb058")
+    download("https://github.com/CaffeineMC/lithium/releases/download/mc1.21.1-0.15.4/"
+             "lithium-neoforge-0.15.4%2Bmc1.21.1.jar",
+             root / "mods/lithium.jar",
+             "488f33216030c1cb0baa33e59de3d657d08d5795a6c2080c8c8bbbc133fc8757")

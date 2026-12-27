@@ -62,7 +62,8 @@ def boot(root, phase, port, releases, migrate=False):
     markers = [line for line in output.splitlines() if "CHUNK_PROBE" in line]
     print(*markers, sep="\n", flush=True)
     for line in output.splitlines():
-        if "Multiverse-Core" in line or "Loaded configuration file for ModernFix" in line:
+        if ("Multiverse-Core" in line or "Loaded configuration file for ModernFix" in line or
+                "lithium" in line.lower() and any(word in line for word in ("Loaded", "WARN", "ERROR", "disabled"))):
             print(line[:300])
     events = [line.split("CHUNK_PROBE MOD ")[1].strip() for line in markers if "CHUNK_PROBE MOD " in line]
     required = {"INIT", "LOAD", "LIGHT", "TICKET", "SAVE", "UNLOAD", "PREGEN", "EXPIRE", "EARLY", "IO", "PALETTE", "SEEDS"}
@@ -71,7 +72,7 @@ def boot(root, phase, port, releases, migrate=False):
     elif migrate:
         required.add("MIGRATE")
     if releases:
-        required.add("MODERNFIX")
+        required |= {"MODERNFIX", "LITHIUM"}
     if phase == "write":
         required.add("WATCH")
     if phase == "read":
@@ -104,7 +105,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--accept-eula", required=True, action="store_true",
                         help="You must have agreed to https://aka.ms/MinecraftEULA")
-    parser.add_argument("--releases", action="store_true", help="Include pinned Multiverse-Core and ModernFix distributions")
+    parser.add_argument("--releases", action="store_true", help="Include pinned Multiverse-Core, ModernFix and Lithium distributions")
     parser.add_argument("--legacy", type=Path, help="Original server jar or extracted artifact for a save migration test")
     parser.add_argument("server", type=Path)
     parser.add_argument("plugin", type=Path)
