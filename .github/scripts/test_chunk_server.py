@@ -1,0 +1,99 @@
+"""Run two boots of the packaged server in one isolated, throwaway save."""
+import argparse
+import os
+from pathlib import Path
+import shutil
+import signal
+import subprocess
+import tempfile
+
+
+def write(root, name, contents):
+    target = root / name
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(contents, encoding="utf-8")
+
+
+def boot(root, phase):
+    log = root / (phase + ".log")
+    with log.open("wb") as stream:
+        process = subprocess.Popen([
+            "java", "-Xms1G", "-Xmx4G", "-XX:ActiveProcessorCount=4",
+            "-Djava.awt.headless=true", "-Dterminal.jline=false", "-Dterminal.ansi=false",
+            "-Duser.language=en", "-Duser.country=US", "-Dyouer.verifyChunkTicks=true",
+            "-Djdk.net.hosts.file=" + str(root / "hosts"),
+            "-Dyouer.probe.phase=" + phase, "-jar", "server.jar", "nogui",
+        ], cwd=root, stdin=subprocess.PIPE, stdout=stream, stderr=subprocess.STDOUT,
+           start_new_session=True)
+        try:
+            process.wait(timeout=270)
+        except subprocess.TimeoutExpired:
+            os.killpg(process.pid, signal.SIGQUIT)
+            try:
+                process.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                os.killpg(process.pid, signal.SIGKILL)
+                process.wait()
+        finally:
+            process.stdin.close()
+    output = log.read_text(encoding="utf-8", errors="replace")
+    markers = [line for line in output.splitlines() if "CHUNK_PROBE" in line]
+    print(*markers, sep="\n", flush=True)
+    if (process.returncode != 0 or f"CHUNK_PROBE PASS {phase}" not in output
+            or any(error in output for error in (
+                "CHUNK_PROBE FAIL", "Exception stopping the server", "Failed to save chunk",
+                "Failed to save level", "Exception in server tick loop", "Failed to write chunk",
+                "Failed to read chunk", "Could not save data", "Mixin apply failed",
+            ))):
+        print(output[:2500], output[-15000:])
+        for line in output.splitlines():
+            if "Caused by:" in line or "ERROR]" in line:
+                print(line[:800])
+        raise SystemExit(f"Server probe failed during {phase} (exit {process.returncode})")
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--accept-eula", required=True, action="store_true",
+                        help="You must have agreed to https://aka.ms/MinecraftEULA")
+    parser.add_argument("server", type=Path)
+    parser.add_argument("plugin", type=Path)
+    args = parser.parse_args()
+    with tempfile.TemporaryDirectory(prefix="youer-chunks-") as directory:
+        root = Path(directory)
+        shutil.copyfile(args.server, root / "server.jar")
+        (root / "plugins").mkdir()
+        shutil.copyfile(args.plugin, root / "plugins/ChunkProbe.jar")
+        write(root, "eula.txt", "eula=true\n")
+        write(root, "hosts", "127.0.0.1 localhost\n::1 localhost\n")
+        write(root, "server.properties", """server-ip=127.0.0.1
+server-port=0
+online-mode=false
+enforce-secure-profile=false
+enable-query=false
+enable-rcon=false
+enable-status=false
+view-distance=3
+simulation-distance=3
+allow-nether=false
+generate-structures=false
+level-type=minecraft:flat
+level-seed=42
+level-name=async-ci
+spawn-monsters=false
+spawn-animals=false
+""")
+        write(root, "config/neoforge-server.toml", "advertiseDedicatedServerToLan = false\n")
+        write(root, "youer-config/youer.yml",
+              "youer:\n  lang: en_US\n  show_logo: false\n  check_update: false\n")
+        write(root, "bukkit.yml", "settings:\n  allow-end: false\n")
+        boot(root, "write")
+        for region in ("r.1.2.mca", "r.2.2.mca"):
+            file = root / "async-ci/region" / region
+            if not file.exists() or file.stat().st_size <= 8192:
+                raise SystemExit(f"Missing generated region {region}")
+        boot(root, "read")
+
+
+if __name__ == "__main__":
+    main()

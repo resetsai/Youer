@@ -1,0 +1,18 @@
+// Standalone integration fixture. Never put test classes or plugin.yml in the server.
+gradle.projectsEvaluated {
+    def server = gradle.rootProject.project(':youer')
+    def fixture = gradle.rootProject.file('.github/chunk-probe')
+    def compile = server.tasks.register('compileChunkProbe', JavaCompile) {
+        source = server.fileTree(fixture) { include '*.java' }
+        classpath = server.sourceSets.main.compileClasspath + server.sourceSets.main.output
+        destinationDirectory.set(server.layout.buildDirectory.dir('probe/classes'))
+        options.compilerArgs.add('-proc:none')
+        options.encoding = 'UTF-8'
+    }
+    server.tasks.register('chunkProbeJar', Jar) {
+        from(compile)
+        from(new File(fixture, 'plugin.yml'))
+        archiveFileName.set('ChunkProbe.jar')
+        destinationDirectory.set(server.layout.buildDirectory.dir('probe'))
+    }
+}
