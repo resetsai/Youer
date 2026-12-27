@@ -50,9 +50,7 @@ public class KeepInventory {
             return true;
         }
         String world = bukkit_player.getWorld().getName();
-        boolean i = YouerConfig.keepinventory_global ? YouerConfig.keepinventory_exp : YouerConfig.yml.getBoolean("keepinventory." + world + ".exp");
-        player.keepLevel = i;
-        return i;
+        return YouerConfig.keepinventory_global ? YouerConfig.keepinventory_exp : YouerConfig.yml.getBoolean("keepinventory." + world + ".exp");
     }
 
     private static boolean hasPermission(Player bukkit_player, Type type) {

@@ -26,7 +26,7 @@ public final class PlayerTransfer implements AutoCloseable {
     /** Dispatch both vetoes while the client and the source indexes are still intact.
      * The event's level is the destination. The player still belongs to the source. */
     public static PlayerTransfer begin(ServerPlayer player, ServerLevel destination, Vec3 point) {
-        if (player.youer$transfer != null || player.level() == destination) return null;
+        if (player.youer$transfer != null || player.youer$respawning != null || player.level() == destination) return null;
         if (!destination.getServer().isSameThread()) throw new IllegalStateException("Off-thread player transfer");
         var transfer = new PlayerTransfer(player, destination, point);
         player.youer$transfer = transfer;
@@ -83,5 +83,77 @@ public final class PlayerTransfer implements AutoCloseable {
         player.youer$transfer = null;
         --source.youer$transfers;
         --destination.youer$transfers;
+        if (accepted && !attached && source.getEntity(player.getUUID()) != player
+                && player.connection.player == player) player.connection.youer$abortAdmission(true);
+    }
+
+    /** Death replaces the handle, unlike travel. Keep both worlds open while
+     * callbacks run and bind both packet listeners before the clone event. */
+    public static final class Respawn implements AutoCloseable {
+        private final ServerPlayer original;
+        private final ServerLevel source;
+        private ServerPlayer current;
+        private ServerLevel target;
+        private boolean approved, registered;
+
+        public Respawn(ServerPlayer player) {
+            original = current = player;
+            source = player.serverLevel();
+            player.youer$respawning = this;
+            ++source.youer$transfers;
+        }
+
+        public boolean reserve(ServerLevel level) {
+            if (level.youer$unloaded || source.getServer().getLevel(level.dimension()) != level
+                    || original.connection.isDisconnected() || original.connection.player != original) return false;
+            target = level;
+            ++target.youer$transfers;
+            return true;
+        }
+
+        public void bind(ServerPlayer player) {
+            current = player;
+            player.youer$respawning = this;
+            player.joining = false;
+            player.sentListPacket = original.sentListPacket;
+            player.connection.setPlayer(player);
+        }
+
+        private boolean ready() {
+            if (current.isRemoved() || current.level() != target || current.connection.player != current
+                    || current.connection.isDisconnected() || target.youer$unloaded) return false;
+            var pos = current.chunkPosition();
+            return ((ChunkSystemLevel)(Object)target).moonrise$getEntityLookup().youer$canAdmit(current, pos.x, pos.z);
+        }
+
+        public boolean approve() {
+            approved = ready() && !NeoForge.EVENT_BUS.post(new EntityJoinLevelEvent(current, target)).isCanceled() && ready();
+            return approved;
+        }
+
+        public boolean consume(ServerPlayer player, ServerLevel level) {
+            if (!approved || player != current || level != target || !ready()) return false;
+            approved = false;
+            return true;
+        }
+
+        public boolean register() {
+            if (!target.youer$hasPlayer(current) || current.connection.isDisconnected()
+                    || current.connection.player != current) return false;
+            // Post-respawn hooks may teleport this live player to another dimension.
+            current.youer$respawning = null;
+            registered = true;
+            return true;
+        }
+
+        @Override public void close() {
+            original.respawn$reason = null;
+            original.respawn$location = null;
+            original.youer$respawning = null;
+            if (current.youer$respawning == this) current.youer$respawning = null;
+            --source.youer$transfers;
+            if (target != null) --target.youer$transfers;
+            if (!registered && current.connection.player == current) current.connection.youer$abortAdmission(true);
+        }
     }
 }

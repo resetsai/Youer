@@ -61,6 +61,8 @@ public final class ProbeMod {
     private volatile java.util.concurrent.CompletableFuture<?> firstClosingLight, secondClosingLight;
     private int closingCallbacks;
     private int playerLogins, playerTransfers;
+    private int clones, respawns;
+    private net.minecraft.server.level.ServerPlayer pendingRespawn;
     private static final DeferredRegister<AttachmentType<?>> TYPES =
             DeferredRegister.create(NeoForgeRegistries.ATTACHMENT_TYPES, "youer_probe");
     private static final Supplier<AttachmentType<Integer>> TOKEN = TYPES.register("token",
@@ -185,8 +187,33 @@ public final class ProbeMod {
                         && event.getTo().equals(event.getEntity().level().dimension()) ? "PLAYER_CHANGED" : "FAIL player change dimension");
             }
         });
+        bus.addListener((net.neoforged.neoforge.event.entity.player.PlayerEvent.Clone event) -> {
+            if (!(event.getEntity() instanceof net.minecraft.server.level.ServerPlayer player)
+                    || !player.getGameProfile().getName().equals("RespawnCI")) return;
+            pendingRespawn = player;
+            ++clones;
+            mark(event.isWasDeath() && event.getOriginal() != player && player.connection.player == player
+                    && player.connection.getCraftPlayer() == player.getBukkitEntity()
+                    && player.getBukkitEntity().getHandle() == player && !player.joining
+                    && player.getServer().getPlayerList().getPlayer(player.getUUID()) == player
+                    ? "CLONE" : "FAIL respawn clone " + clones);
+        });
+        bus.addListener((net.neoforged.neoforge.event.entity.player.PlayerEvent.PlayerRespawnEvent event) -> {
+            if (!(event.getEntity() instanceof net.minecraft.server.level.ServerPlayer player)
+                    || !player.getGameProfile().getName().equals("RespawnCI")) return;
+            ++respawns;
+            mark(!event.isEndConquered() && clones == respawns && respawns <= 2 && player == pendingRespawn
+                    && player.connection.player == player && player.getServer().getPlayerList().getPlayer(player.getUUID()) == player
+                    && player.serverLevel().youer$hasPlayer(player) ? "RESPAWN" : "FAIL invalid respawn " + respawns);
+            pendingRespawn = null;
+        });
         bus.addListener((net.neoforged.neoforge.event.entity.EntityJoinLevelEvent event) -> {
             var owner = event.getEntity();
+            if (owner == pendingRespawn && clones == 3) {
+                pendingRespawn = null;
+                event.setCanceled(true);
+                mark("RESPAWN_DENY");
+            }
             if (owner instanceof net.minecraft.server.level.ServerPlayer player && player.getGameProfile().getName().equals("WarpCI")
                     && event.getLevel().dimension().equals(Level.OVERWORLD)) {
                 if (++playerLogins == 1) {

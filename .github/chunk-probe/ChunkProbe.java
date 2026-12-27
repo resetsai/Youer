@@ -43,6 +43,74 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
     private World warpWorld;
     private int warpStep, worldChanges, warpTeleports, warpLogins, warpJoins;
     private org.bukkit.entity.Player unloadingPlayer;
+    private int deaths, positions, completedRespawns, movedAfterRespawn, respawnJoins, respawnQuits;
+    private org.bukkit.entity.Player sessionPlayer;
+
+    private void kill(org.bukkit.entity.Player player) {
+        require(player == sessionPlayer && player.isOnline(), "Lost player wrapper before death");
+        player.setLevel(23);
+        player.setTotalExperience(784);
+        player.setExp(0.375F);
+        player.getInventory().setItem(3, new org.bukkit.inventory.ItemStack(Material.EMERALD, 5));
+        player.setHealth(0.0);
+    }
+
+    @EventHandler public void died(org.bukkit.event.entity.PlayerDeathEvent event) {
+        if (!event.getEntity().getName().equals("RespawnCI")) return;
+        ++deaths;
+        event.getDrops().clear();
+        event.setDroppedExp(0);
+        event.setKeepInventory(deaths == 1);
+        event.setKeepLevel(deaths == 2);
+        event.setNewLevel(7);
+        event.setNewTotalExp(91);
+        event.setNewExp(0);
+    }
+
+    @EventHandler public void position(org.bukkit.event.player.PlayerRespawnEvent event) {
+        if (!event.getPlayer().getName().equals("RespawnCI")) return;
+        ++positions;
+        require(positions == deaths && event.getPlayer() == sessionPlayer
+                && event.getRespawnReason().name().equals(positions == 2 ? "PLUGIN" : "DEATH"),
+                "Unexpected respawn " + positions + "/" + deaths + " reason=" + event.getRespawnReason());
+        if (positions == 4) {
+            sessionPlayer.kickPlayer("probe-callback-stop");
+            return;
+        }
+        // A plugin attempting a nested respawn must not publish a second player.
+        sessionPlayer.spigot().respawn();
+        event.setRespawnLocation(new Location(world, 136.5 + 16 * positions, -60, 136.5));
+    }
+
+    @EventHandler public void afterRespawn(com.destroystokyo.paper.event.player.PlayerPostRespawnEvent event) {
+        if (!event.getPlayer().getName().equals("RespawnCI")) return;
+        var player = event.getPlayer();
+        ++completedRespawns;
+        require(positions == completedRespawns && completedRespawns <= 2 && player == sessionPlayer
+                && !player.isDead() && player.isOnline() && Bukkit.getPlayer(player.getUniqueId()) == player
+                && Bukkit.getPlayerExact("RespawnCI") == player && world.getEntity(player.getUniqueId()) == player
+                && world.getPlayers().stream().filter(p -> p.getUniqueId().equals(player.getUniqueId())).count() == 1
+                && Bukkit.getOnlinePlayers().stream().filter(p -> p.getUniqueId().equals(player.getUniqueId())).count() == 1,
+                "Invalid player after respawn " + positions);
+        var item = player.getInventory().getItem(3);
+        boolean items = item != null && item.getType() == Material.EMERALD && item.getAmount() == 5;
+        require(items == (positions == 1) && player.getLevel() == (positions == 1 ? 7 : 23)
+                && player.getTotalExperience() == (positions == 1 ? 91 : 784)
+                && player.getExp() == (positions == 1 ? 0F : 0.375F),
+                "Wrong inventory or XP after respawn " + item + " " + player.getLevel() + "/" + player.getTotalExperience() + "/" + player.getExp());
+        player.sendMessage("CHUNK_PROBE_RESPAWN_" + positions);
+    }
+
+    private void movedAlive(org.bukkit.entity.Player player, Location destination) {
+        if (completedRespawns <= movedAfterRespawn || destination.getX() < 137.4 + 16 * completedRespawns) return;
+        int confirmed = ++movedAfterRespawn;
+        later(3, () -> {
+            require(player == sessionPlayer && Math.abs(player.getLocation().getX() - (137.5 + 16 * confirmed)) < 0.01,
+                    "Movement rejected after respawn " + confirmed);
+            kill(player);
+            if (confirmed == 1) later(2, () -> player.spigot().respawn());
+        });
+    }
 
     @EventHandler public void duringUnload(org.bukkit.event.world.WorldUnloadEvent event) {
         if (unloadingPlayer == null || event.getWorld() != warpWorld) return;
@@ -127,6 +195,9 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
     }
 
     @EventHandler public void spawn(org.spigotmc.event.player.PlayerSpawnLocationEvent event) {
+        if (event.getPlayer().getName().equals("RespawnCI")) {
+            event.setSpawnLocation(new Location(world, 136.5, -60, 136.5));
+        }
         if (event.getPlayer().getName().equals("WarpCI")) {
             ++warpLogins;
             var id = event.getPlayer().getUniqueId();
@@ -153,6 +224,15 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
     }
 
     @EventHandler public void join(org.bukkit.event.player.PlayerJoinEvent event) {
+        if (event.getPlayer().getName().equals("RespawnCI")) {
+            sessionPlayer = event.getPlayer();
+            ++respawnJoins;
+            later(12, () -> {
+                if (respawnJoins <= 2) kill(sessionPlayer);
+                else sessionPlayer.sendMessage("CHUNK_PROBE_REJOINED");
+            });
+            return;
+        }
         if (event.getPlayer().getName().equals("WarpCI")) {
             require(warpLogins == 2 && ++warpJoins == 1, "Rejected player reached PlayerJoinEvent");
             var player = event.getPlayer();
@@ -183,6 +263,7 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
     }
 
     @EventHandler public void move(org.bukkit.event.player.PlayerMoveEvent event) {
+        if (event.getPlayer().getName().equals("RespawnCI") && event.getTo() != null) movedAlive(event.getPlayer(), event.getTo());
         if (event.getPlayer().getName().equals("WarpCI") && event.getTo() != null) moveWarp(event.getPlayer(), event.getTo());
         if (event.getPlayer().getName().equals("ChunkCI") && event.getTo() != null
                 && event.getTo().getBlockX() >= 624) reached = true;
@@ -200,13 +281,26 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
     }
 
     @EventHandler public void quit(org.bukkit.event.player.PlayerQuitEvent event) {
+        if (event.getPlayer().getName().equals("RespawnCI")) {
+            int session = ++respawnQuits;
+            var id = event.getPlayer().getUniqueId();
+            later(5, () -> {
+                require(respawnJoins == session && session <= 3 && Bukkit.getPlayer(id) == null
+                        && Bukkit.getPlayerExact("RespawnCI") == null && world.getEntity(id) == null
+                        && Bukkit.getOnlinePlayers().stream().noneMatch(player -> player.getUniqueId().equals(id))
+                        && positions == (session == 1 ? 3 : 4) && completedRespawns == 2 && movedAfterRespawn == 2,
+                        "Respawn cleanup " + session + " " + positions + "/" + completedRespawns + "/" + movedAfterRespawn);
+                getLogger().info("CHUNK_PROBE RESPAWN_CLEAN " + session);
+                if (session == 3) complete();
+            });
+            return;
+        }
         if (event.getPlayer().getName().equals("WarpCI")) {
             later(10, () -> {
                 require(warpStep == 7 && worldChanges == 1 && warpTeleports == 2 && warpWorld.getPlayers().isEmpty(),
                         "Incomplete player transfer " + warpStep + "/" + worldChanges + "/" + warpTeleports);
                 require(Bukkit.unloadWorld(warpWorld, false), "Transfer world retained a player");
                 getLogger().info("CHUNK_PROBE WARP_PASS");
-                complete();
             });
             return;
         }

@@ -238,7 +238,7 @@
          @Override
          public void dataChanged(AbstractContainerMenu p_143462_, int p_143463_, int p_143464_) {
          }
-@@ -276,6 +_,43 @@
+@@ -276,6 +_,45 @@
      public final Object object;
      private int containerCounter;
      public boolean wonGame;
@@ -257,6 +257,7 @@
 +    public int newLevel = 0;
 +    public int newTotalExp = 0;
 +    public boolean keepLevel = false;
++    private @Nullable Boolean youer$keepInventoryOnDeath;
 +    public double maxHealthCache;
 +    public boolean joining = true;
 +    public boolean sentListPacket = false;
@@ -268,6 +269,7 @@
 +    public @Nullable PlayerRespawnEvent.RespawnReason respawn$reason = null;
 +    public @Nullable Location respawn$location = null;
 +    public com.mohistmc.youer.chunk.PlayerTransfer youer$transfer;
++    public com.mohistmc.youer.chunk.PlayerTransfer.Respawn youer$respawning;
 +    // Youer end
 +    public boolean isRealPlayer; // Paper
 +    public long loginTime; // Paper - Replace OfflinePlayer#getLastPlayed
@@ -575,7 +577,7 @@
          } catch (Throwable throwable) {
              CrashReport crashreport = CrashReport.forThrowable(throwable, "Ticking player");
              CrashReportCategory crashreportcategory = crashreport.addCategory("Player being ticked");
-@@ -656,10 +_,59 @@
+@@ -656,10 +_,60 @@
  
      @Override
      public void die(DamageSource p_9035_) {
@@ -609,7 +611,7 @@
 +
 +        Component defaultMessage = this.getCombatTracker().getDeathMessage();
 +        String deathmessage = defaultMessage.getString();
-+        keepLevel = keepInventory; // SPIGOT-2222: pre-set keepLevel
++        keepLevel = KeepInventory.exp(this) || this.isSpectator();
 +        PlayerDeathEvent event = CraftEventFactory.callPlayerDeathEvent(this, p_9035_, loot, defaultMessage.getString(), keepInventory); // Paper - Adventure
 +        // Paper start - cancellable death event
 +        if (event.isCancelled()) {
@@ -619,6 +621,7 @@
 +            }
 +            return;
 +        }
++        this.youer$keepInventoryOnDeath = event.getKeepInventory();
 +        this.gameEvent(GameEvent.ENTITY_DIE); // moved from the top of this method
 +        // Paper end
 +
@@ -1261,10 +1264,14 @@
  
      @Override
      public void displayClientMessage(Component p_9154_, boolean p_9155_) {
-@@ -1334,12 +_,17 @@
+@@ -1334,12 +_,21 @@
      }
  
      public void restoreFrom(ServerPlayer p_9016_, boolean p_9017_) {
++        // Resolve fallback rules on the source before CraftPlayer changes its handle.
++        boolean death = !p_9017_ && p_9016_.youer$keepInventoryOnDeath != null;
++        boolean keepItems = !p_9017_ && (death ? p_9016_.youer$keepInventoryOnDeath : KeepInventory.inventory(p_9016_) || p_9016_.isSpectator());
++        boolean copyExperience = !p_9017_ && (death || KeepInventory.exp(p_9016_) || p_9016_.isSpectator());
 +        p_9016_.getBukkitEntity().setHandle(this);
 +        this.transferCookieConnection = p_9016_.transferCookieConnection;
 +        this.setBukkitEntity(p_9016_.getBukkitEntity());
@@ -1280,23 +1287,25 @@
          if (p_9017_) {
              this.getInventory().replaceWith(p_9016_.getInventory());
              this.setHealth(p_9016_.getHealth());
-@@ -1354,11 +_,13 @@
+@@ -1354,11 +_,15 @@
              this.experienceProgress = p_9016_.experienceProgress;
              this.setScore(p_9016_.getScore());
              this.portalProcess = p_9016_.portalProcess;
 -        } else if (this.level().getGameRules().getBoolean(GameRules.RULE_KEEPINVENTORY) || p_9016_.isSpectator()) {
-+        } else if (KeepInventory.inventory(p_9016_) || this.level().getGameRules().getBoolean(GameRules.RULE_KEEPINVENTORY) ||p_9016_.isSpectator()) {
++        } else if (keepItems) {
              this.getInventory().replaceWith(p_9016_.getInventory());
 -            this.experienceLevel = p_9016_.experienceLevel;
 -            this.totalExperience = p_9016_.totalExperience;
 -            this.experienceProgress = p_9016_.experienceProgress;
-+            if (KeepInventory.exp(p_9016_) || this.keepLevel) {
-+                this.experienceLevel = p_9016_.experienceLevel;
-+                this.totalExperience = p_9016_.totalExperience;
-+                this.experienceProgress = p_9016_.experienceProgress;
-+            }
              this.setScore(p_9016_.getScore());
          }
++        // reset() has already applied the source PlayerDeathEvent's XP/level decision,
++        // including newExp, independently from inventory retention. Mods see it at Clone.
++        if (copyExperience) {
++            this.experienceLevel = p_9016_.experienceLevel;
++            this.totalExperience = p_9016_.totalExperience;
++            this.experienceProgress = p_9016_.experienceProgress;
++        }
  
 @@ -1368,13 +_,30 @@
          this.lastSentExp = -1;

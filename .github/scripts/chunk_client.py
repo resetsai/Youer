@@ -312,3 +312,58 @@ def warp(port, target):
             elif kind == 0x1D:
                 raise RuntimeError(f"Player transfer disconnect {payload[:220]!r}")
         raise TimeoutError(f"Transfer stalled {state=} {respawns=} {teleports=} {centers=} chunks={len(chunks)}")
+
+
+def respawn(port, attempt):
+    """Death click, plugin respawn, mod veto and event disconnect on one identity."""
+    with session(port, "RespawnCI", uuid.UUID("08310535-7e53-4f34-919f-dbd36e6703f2"), 3) as (client, send, receive):
+        until = time.monotonic() + 40
+        deaths = spawns = positions = moved = 0
+        ready = False
+        while time.monotonic() < until:
+            if ready and positions == spawns + 1 and spawns == moved + 1:
+                send(0x1A, struct.pack(">ddd?", 137.5 + 16 * spawns, -60.0, 136.5, True))
+                moved += 1
+                ready = False
+            if not select.select([client], [], [], 0.1)[0]:
+                continue
+            kind, payload = receive()
+            if kind == 0x40:
+                pos = struct.unpack_from(">ddd", payload)
+                if pos != (136.5 + 16 * spawns, -60.0, 136.5) or positions != spawns:
+                    raise AssertionError(f"Unexpected correction after respawn {attempt=} {pos=} {positions=} {spawns=}")
+                send(0, payload[33:])
+                send(0x1A, struct.pack(">ddd?", *pos, True))
+                positions += 1
+            elif kind == 0x3C:
+                deaths += 1
+                if attempt == 3 or deaths != moved + 1:
+                    raise AssertionError(f"Unexpected death {attempt=} {deaths=} {moved=}")
+                if deaths != 2:
+                    send(0x09, varint(0))
+            elif kind == 0x47:
+                spawns += 1
+                if attempt != 1 or spawns > 2 or spawns != deaths or positions != spawns:
+                    raise AssertionError(f"Invalid respawn packet {attempt=} {deaths=} {spawns=} {positions=}")
+            elif kind == 0x6C:
+                if b"CHUNK_PROBE_RESPAWN_" in payload:
+                    if not spawns or f"CHUNK_PROBE_RESPAWN_{spawns}".encode() not in payload:
+                        raise AssertionError(f"Unexpected respawn callback {spawns=}")
+                    ready = True
+                elif b"CHUNK_PROBE_REJOINED" in payload and attempt == 3 and positions == 1:
+                    print("CHUNK_CLIENT RESPAWN_PASS death=1 plugin=1 veto=1 kick=1 rejoin=1", flush=True)
+                    return
+            elif kind == 0x0C:
+                send(8, struct.pack(">f", 8.0))
+            elif kind == 0x26:
+                send(0x18, payload)
+            elif kind == 0x35:
+                send(0x27, payload)
+            elif kind == 0x1D:
+                if (attempt == 1 and (deaths, spawns, moved) == (3, 2, 2)
+                        and b"multiplayer.disconnect.invalid_player_data" in payload):
+                    return
+                if attempt == 2 and deaths == 1 and b"probe-callback-stop" in payload:
+                    return
+                raise AssertionError(f"Unexpected respawn disconnect {attempt=} {deaths=} {spawns=} {payload[:220]!r}")
+        raise TimeoutError(f"Respawn stalled {attempt=} {deaths=} {spawns=} {positions=} {moved=}")

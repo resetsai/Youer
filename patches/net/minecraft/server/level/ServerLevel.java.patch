@@ -995,13 +995,15 @@
      public void addNewPlayer(ServerPlayer p_8835_) {
          this.addPlayer(p_8835_);
      }
-@@ -896,6 +_,12 @@
+@@ -896,6 +_,14 @@
      }
  
      private void addPlayer(ServerPlayer p_8854_) {
 +        var transfer = p_8854_.youer$transfer;
 +        if (transfer != null) {
 +            if (!transfer.consume(this)) return;
++        } else if (p_8854_.youer$respawning != null) {
++            if (!p_8854_.youer$respawning.consume(p_8854_, this)) return;
 +        } else if (net.neoforged.neoforge.common.NeoForge.EVENT_BUS.post(new net.neoforged.neoforge.event.entity.EntityJoinLevelEvent(p_8854_, this)).isCanceled()) return;
 +        if (this.youer$unloaded || p_8854_.isRemoved() || p_8854_.level() != this) return;
          Entity entity = this.getEntities().get(p_8854_.getUUID());

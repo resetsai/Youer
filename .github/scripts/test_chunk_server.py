@@ -13,7 +13,7 @@ import time
 import zipfile
 
 from check_regions import check_transfer, check_world_transfer, check_stale_edge
-from chunk_client import walk, warp, rejected_login
+from chunk_client import walk, warp, rejected_login, respawn
 from server_artifacts import install_releases
 
 
@@ -57,6 +57,15 @@ def boot(root, phase, port, releases, migrate=False):
                                             raise AssertionError("Rejected player cleanup did not complete")
                                         time.sleep(0.05)
                                     warp(port, match[1].decode("ascii"))
+                                    for session_id in (1, 2, 3):
+                                        barrier = b"CHUNK_PROBE WARP_PASS" if session_id == 1 else (
+                                            f"CHUNK_PROBE RESPAWN_CLEAN {session_id - 1}".encode())
+                                        ready = time.monotonic() + 15
+                                        while barrier not in log.read_bytes():
+                                            if process.poll() is not None or time.monotonic() > ready:
+                                                raise AssertionError(f"Missing barrier {barrier!r}")
+                                            time.sleep(0.05)
+                                        respawn(port, session_id)
                                     break
                                 time.sleep(0.1)
                             else:
@@ -111,6 +120,9 @@ def boot(root, phase, port, releases, migrate=False):
             else:
                 errors.append(f"Expected one injected {operation} failure at {position}, saw {len(matches)}")
     if phase == "write":
+        if ("CHUNK_PROBE RESPAWN_CLEAN 3" not in output or events.count("CLONE") != 3
+                or events.count("RESPAWN") != 2 or events.count("RESPAWN_DENY") != 1):
+            errors.append("Unexpected player respawn callbacks")
         if "CHUNK_PROBE WARP_PASS" not in output or any(
                 events.count(label) != 1 for label in ("LOGIN_DENY", "LOGIN_ALLOW", "PLAYER_DENY", "PLAYER_ALLOW", "PLAYER_CHANGED")):
             errors.append("Unexpected player transfer callbacks")

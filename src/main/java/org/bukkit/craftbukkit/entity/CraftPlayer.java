@@ -3410,6 +3410,7 @@ public class CraftPlayer extends CraftHumanEntity implements Player {
             if ( CraftPlayer.this.getHealth() <= 0 && CraftPlayer.this.isOnline() ) {
                 // Youer start
                 ServerPlayer serverPlayer = CraftPlayer.this.getHandle();
+                if (serverPlayer.youer$respawning != null || serverPlayer.youer$transfer != null) return;
                 serverPlayer.respawn$reason = org.bukkit.event.player.PlayerRespawnEvent.RespawnReason.PLUGIN;
                 CraftPlayer.this.server.getServer().getPlayerList().respawn(serverPlayer, false, Entity.RemovalReason.KILLED);
                 // Youer end
