@@ -189,7 +189,7 @@ public final class ProbeMod {
                 ids, air, net.minecraft.world.level.chunk.PalettedContainer.Strategy.SECTION_STATES);
         var decoded = palette.copy();
         int filled = 0;
-        for (int count : new int[]{1, 16, 17, 128, 256, 257, 512}) {
+        for (int count : new int[]{1, 2, 16, 17, 32, 33, 64, 65, 128, 129, 256, 257, 512}) {
             while (filled < count) {
                 int i = filled++;
                 if (palette.getAndSet(i & 15, i >>> 8, (i >>> 4) & 15, ids.byId(i)) != air) {
@@ -207,6 +207,17 @@ public final class ProbeMod {
             var packed = palette.pack(ids, net.minecraft.world.level.chunk.PalettedContainer.Strategy.SECTION_STATES);
             if (packed.paletteEntries().size() != count || packed.storage().isPresent() != (count != 1)) {
                 throw new AssertionError("Wrong packed palette size at " + count);
+            }
+            var counts = new java.util.IdentityHashMap<BlockState, Integer>();
+            if (count > 1) decoded.getAndSet(15, 15, 15, ids.byId(count - 1));
+            decoded.count((state, number) -> {
+                if (counts.put(state, number) != null) throw new AssertionError("Repeated palette entry");
+            });
+            if (counts.size() != count || counts.get(air) != (count == 1 ? 4096 : 4096 - count)) {
+                throw new AssertionError("Invalid palette histogram " + count);
+            }
+            for (int i = 1; i < count; ++i) {
+                if (counts.get(ids.byId(i)) != (i == count - 1 ? 2 : 1)) throw new AssertionError("Invalid count for " + i);
             }
             var copy = palette.copy();
             for (int i = 0; i < count; ++i) {
