@@ -99,11 +99,11 @@ jobs:
       with:
         persist-credentials: false
         ref: bd845b6c39f225f15e9c7e9c306122712e39193c
-        path: .ci-original
+        path: ci-original
 
     - name: Rebuild the original baseline from source
       if: steps.fetch_original.outcome == 'failure'
-      working-directory: .ci-original
+      working-directory: ci-original
       run: |
         chmod +x ./gradlew
         ./gradlew setup
@@ -138,11 +138,11 @@ jobs:
       with:
         persist-credentials: false
         ref: d1968c07493aba7a0d336fcdaa8d4fcc256b3eb3
-        path: .ci-fixed
+        path: ci-fixed
 
     - name: Rebuild the fixed baseline from source
       if: steps.fetch_fixed.outcome == 'failure'
-      working-directory: .ci-fixed
+      working-directory: ci-fixed
       run: |
         chmod +x ./gradlew
         ./gradlew setup
@@ -170,6 +170,41 @@ jobs:
         python3 -u .github/scripts/check_players.py --accept-eula \
           --youer projects/youer/build/libs/*-server.jar --fixtures projects/youer/build/benchmark \
           --original "$RUNNER_TEMP/original" --reverse
+
+    - name: Check out the comparison source
+      if: >-
+        github.event_name == 'push' && contains(github.event.head_commit.message, 'Pair-Server: ephemeral')
+      uses: actions/checkout@v6
+      with:
+        persist-credentials: false
+        fetch-depth: 8
+        path: ci-control
+
+    - name: Build a control differing only in the section index
+      if: >-
+        github.event_name == 'push' && contains(github.event.head_commit.message, 'Pair-Server: ephemeral')
+      working-directory: ci-control
+      run: |
+        git restore --source=f9904d17f1ddbc490eabef53a4f48bc45c65a66c -- \
+          patches/net/minecraft/server/level/ServerLevel.java.patch \
+          patches/net/minecraft/world/level/chunk/LevelChunk.java.patch \
+          patches/net/minecraft/world/level/chunk/LevelChunkSection.java.patch
+        git diff --stat
+        chmod +x ./gradlew
+        ./gradlew setup
+        ./gradlew youerJar
+        mkdir -p "$RUNNER_TEMP/control"
+        cp projects/youer/build/libs/*-server.jar "$RUNNER_TEMP/control/"
+
+    - name: Compare hot section scans in alternating JVM order
+      if: >-
+        github.event_name == 'push' && contains(github.event.head_commit.message, 'Pair-Server: ephemeral')
+      timeout-minutes: 60
+      run: |
+        ./gradlew --no-configuration-cache -I .github/chunk-probe/probe.gradle :youer:chunkBenchmarkJar
+        python3 -u .github/scripts/check_players.py --accept-eula \
+          --youer projects/youer/build/libs/*-server.jar --fixtures projects/youer/build/benchmark \
+          --control "$RUNNER_TEMP/control" --pairs 4 --drivers bukkit
 
     - name: Preserve player samples
       if: always() && hashFiles('players-results.json') != ''
