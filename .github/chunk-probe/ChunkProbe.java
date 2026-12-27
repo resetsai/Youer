@@ -160,8 +160,11 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
         var seen = new java.util.BitSet(64);
         Runnable retired = () -> ++ran[2];
         Runnable failed = () -> ++ran[3];
-        scheduler.runAtFixedRate(this, task -> {
-            if (!Bukkit.isPrimaryThread() || actor.getWorld() != world) ++ran[3];
+        int[] first = {-1}, cross = {0}, closed = {0};
+        var repeat = scheduler.runAtFixedRate(this, task -> {
+            int tick = Bukkit.getServer().getCurrentTick();
+            if (first[0] == -1) first[0] = tick;
+            if (!Bukkit.isPrimaryThread() || actor.getWorld() != world || tick != first[0] + 2 * ran[0]) ++ran[3];
             if (++ran[0] == 3) task.cancel();
         }, failed, 1, 2);
         scheduler.run(this, ignored -> {
@@ -169,13 +172,35 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
                 for (int i = 0; i < 64; ++i) {
                     int id = i;
                     scheduler.execute(this, () -> {
-                        if (!Bukkit.isPrimaryThread() || seen.get(id)) ++ran[3];
+                        if (!Bukkit.isPrimaryThread() || seen.get(id)
+                                || Bukkit.getServer().getCurrentTick() != first[0] + 1 + (id & 3)) ++ran[3];
                         seen.set(id);
                         ++ran[1];
                     }, failed, 1 + (id & 3));
                 }
             }).orTimeout(3, java.util.concurrent.TimeUnit.SECONDS).join();
         }, failed);
+        var peer = world.spawn(new Location(world, 134.5, 90, 136.5), ArmorStand.class);
+        peer.setGravity(false);
+        var other = peer.getScheduler();
+        for (boolean reverse : new boolean[]{false, true}) {
+            var a = reverse ? other : scheduler;
+            var b = reverse ? scheduler : other;
+            a.run(this, ignored -> {
+                int tick = Bukkit.getServer().getCurrentTick();
+                b.execute(this, () -> {
+                    if (Bukkit.getServer().getCurrentTick() == tick + 1) ++cross[0];
+                    else ++ran[3];
+                }, failed, 1);
+            }, failed);
+        }
+        // Once the peer goes idle, it must be able to register again.
+        for (int i = 0; i < 128; ++i) other.runDelayed(this, ignored -> failed.run(), failed, 100000L + i).cancel();
+        scheduler.execute(this, () -> other.execute(this, () -> ++cross[0], failed, 1), failed, 5);
+        var orphan = extra.spawn(new Location(extra, 6.5, 90, 5.5), ArmorStand.class);
+        orphan.setPersistent(false);
+        var orphanScheduler = orphan.getScheduler();
+        orphanScheduler.runDelayed(this, ignored -> failed.run(), () -> ++closed[0], 300);
         scheduler.execute(this, actor::remove, failed, 8);
         scheduler.execute(this, failed, retired, 8);
         scheduler.execute(this, failed, retired, 21);
@@ -183,7 +208,12 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
         later(12, () -> {
             require(Arrays.equals(ran, new int[] {3, 64, 2, 0}) && seen.cardinality() == 64,
                     "Bad task counts after transfer " + Arrays.toString(ran));
+            require(repeat.getExecutionState() == io.papermc.paper.threadedregions.scheduler.ScheduledTask.ExecutionState.CANCELLED,
+                    "Repeating task failed to leave running state");
+            require(cross[0] == 3 && closed[0] == 1, "Cross-scheduler timing or unload failure " + cross[0] + "/" + closed[0]);
+            require(!orphanScheduler.execute(this, failed, failed, 1), "Unloaded world accepted task");
             require(!scheduler.execute(this, failed, failed, 1), "Retired owner accepted task");
+            peer.remove();
             world.unloadChunkRequest(8, 8);
             getLogger().info("CHUNK_PROBE ENTITY_TASKS");
         });

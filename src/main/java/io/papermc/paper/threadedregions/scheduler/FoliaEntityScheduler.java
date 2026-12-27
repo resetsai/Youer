@@ -108,7 +108,10 @@ public final class FoliaEntityScheduler implements EntityScheduler {
     }
 
     private boolean scheduleInternal(final EntityScheduledTask ret, final long delay) {
-        return this.entity.taskScheduler.schedule(ret, ret, delay);
+        if (!this.entity.taskScheduler.schedule(ret, ret.onRetired, delay)) return false;
+        // A cancellation can race the transition from running back to scheduled.
+        if (ret.getStateVolatile() == EntityScheduledTask.STATE_CANCELLED) this.entity.taskScheduler.cancelDelayed(ret);
+        return true;
     }
 
     private final class EntityScheduledTask implements ScheduledTask, Consumer<Entity> {
@@ -124,6 +127,7 @@ public final class FoliaEntityScheduler implements EntityScheduler {
         private Consumer<ScheduledTask> run;
         private Runnable retired;
         private volatile int state;
+        private final Consumer<Entity> onRetired = entity -> invoke(true);
 
         private static final VarHandle STATE_HANDLE = ConcurrentUtil.getVarHandle(EntityScheduledTask.class, "state", int.class);
 
@@ -148,8 +152,14 @@ public final class FoliaEntityScheduler implements EntityScheduler {
 
         @Override
         public void accept(final Entity entity) {
+            this.invoke(false);
+        }
+
+        private void invoke(final boolean retired) {
             if (!this.plugin.isEnabled()) {
                 // don't execute if the plugin is disabled
+                this.run = null;
+                this.retired = null;
                 this.setStateVolatile(STATE_CANCELLED);
                 return;
             }
@@ -159,8 +169,6 @@ public final class FoliaEntityScheduler implements EntityScheduler {
                 // cancelled
                 return;
             }
-
-            final boolean retired = entity.isRemoved();
 
             try {
                 if (!retired) {
@@ -174,20 +182,23 @@ public final class FoliaEntityScheduler implements EntityScheduler {
                 this.plugin.getLogger().log(Level.WARNING, "Entity task for " + this.plugin.getDescription().getFullName() + " generated an exception", throwable);
             } finally {
                 boolean reschedule = false;
-                 if (!repeating && !retired) {
+                if (!repeating && !retired) {
                     this.setStateVolatile(STATE_FINISHED);
                 } else if (retired || !this.plugin.isEnabled()) {
-                     this.setStateVolatile(STATE_CANCELLED);
+                    this.setStateVolatile(STATE_CANCELLED);
                 } else if (STATE_EXECUTING == this.compareAndExchangeStateVolatile(STATE_EXECUTING, STATE_IDLE)) {
                     reschedule = true;
-                } // else: cancelled repeating task
+                } else {
+                    this.setStateVolatile(STATE_CANCELLED);
+                }
 
                 if (!reschedule) {
                     this.run = null;
                     this.retired = null;
                 } else {
                     if (!FoliaEntityScheduler.this.scheduleInternal(this, this.repeatDelay)) {
-                        // the task itself must have removed the entity, so in this case we need to mark as cancelled
+                        this.run = null;
+                        this.retired = null;
                         this.setStateVolatile(STATE_CANCELLED);
                     }
                 }
@@ -210,7 +221,7 @@ public final class FoliaEntityScheduler implements EntityScheduler {
                 switch (curr) {
                     case STATE_IDLE: {
                         if (STATE_IDLE == (curr = this.compareAndExchangeStateVolatile(STATE_IDLE, STATE_CANCELLED))) {
-                            this.state = STATE_CANCELLED;
+                            FoliaEntityScheduler.this.entity.taskScheduler.cancelDelayed(this);
                             this.run = null;
                             this.retired = null;
                             return CancelledState.CANCELLED_BY_CALLER;

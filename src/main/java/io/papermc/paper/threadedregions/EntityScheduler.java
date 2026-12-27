@@ -7,6 +7,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Consumer;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
 import org.bukkit.craftbukkit.entity.CraftEntity;
 
@@ -53,6 +54,9 @@ public final class EntityScheduler {
     public static final class TickList {
         private final ArrayDeque<EntityScheduler> pending = new ArrayDeque<>();
         private final ArrayDeque<EntityScheduler> active = new ArrayDeque<>();
+        private final ArrayDeque<EntityScheduler> due = new ArrayDeque<>();
+        private EntityScheduler executing;
+        private final java.util.Set<EntityScheduler> parked = java.util.Collections.newSetFromMap(new java.util.WeakHashMap<>());
 
         private void add(EntityScheduler scheduler) {
             synchronized (pending) {
@@ -64,23 +68,66 @@ public final class EntityScheduler {
             synchronized (pending) {
                 while (!pending.isEmpty()) active.addLast(pending.removeFirst());
             }
-            // Never hold the registration lock during a task or acquire schedulers
-            // in queue order while another thread may be registering one.
+            // Advance every active clock before invoking plugins. A task registered
+            // from another entity's callback cannot run one tick early.
             for (int left = active.size(); left > 0; --left) {
                 final EntityScheduler scheduler = active.removeFirst();
                 if (!scheduler.isTracked(server)) {
-                    // The CraftEntity travels across worlds. Its next tracking start
-                    // will resume the same clock, without retaining an absent entity.
-                    scheduler.awaitingTracking = true;
+                    park(scheduler);
+                } else if (scheduler.advance()) {
+                    due.addLast(scheduler);
+                } else if (scheduler.hasPendingTasks()) {
+                    active.addLast(scheduler);
+                }
+            }
+            while (!due.isEmpty()) {
+                final EntityScheduler scheduler = due.removeFirst();
+                if (!scheduler.isTracked(server)) {
+                    park(scheduler);
                     continue;
                 }
                 try {
-                    scheduler.executeTick();
+                    executing = scheduler;
+                    scheduler.runDue(server);
                 } finally {
+                    executing = null;
                     if (scheduler.hasPendingTasks()) active.addLast(scheduler);
                 }
             }
         }
+
+        private void park(EntityScheduler scheduler) {
+            if (scheduler.inClosedWorld()) {
+                scheduler.retire();
+            } else if (scheduler.hasPendingTasks()) {
+                scheduler.awaitingTracking = true;
+                parked.add(scheduler);
+            }
+        }
+
+        public void removeLevel(ServerLevel level) {
+            level.youer$unloaded = true;
+            // Do not invoke user code under a registration lock or mutate a deque
+            // that may currently be draining. A transferred wrapper is excluded.
+            final ArrayList<EntityScheduler> snapshot;
+            synchronized (pending) {
+                snapshot = new ArrayList<>(pending);
+            }
+            snapshot.addAll(active);
+            snapshot.addAll(due);
+            snapshot.addAll(parked);
+            if (executing != null) snapshot.add(executing);
+            for (final EntityScheduler scheduler : snapshot) {
+                if (scheduler.entity.getHandleRaw().level() == level) {
+                    parked.remove(scheduler);
+                    scheduler.retire();
+                }
+            }
+        }
+    }
+
+    private boolean inClosedWorld() {
+        return this.entity.getHandleRaw().level() instanceof ServerLevel level && level.youer$unloaded;
     }
 
     private boolean isTracked(MinecraftServer server) {
@@ -103,6 +150,7 @@ public final class EntityScheduler {
     public void onTrackingStart(MinecraftServer server) {
         if (this.awaitingTracking) {
             this.awaitingTracking = false;
+            server.youerEntityTasks.parked.remove(this);
             server.youerEntityTasks.add(this);
         }
     }
@@ -127,6 +175,7 @@ public final class EntityScheduler {
             }
             this.tickCount = RETIRED_TICK_COUNT;
             this.awaitingTracking = false;
+            this.registered = false;
             if (this.oneTimeDelayed == null) return;
         }
 
@@ -184,7 +233,7 @@ public final class EntityScheduler {
 
         final ScheduledTask task = new ScheduledTask(run, retired);
         synchronized (this.stateLock) {
-            if (this.tickCount == RETIRED_TICK_COUNT) {
+            if (this.tickCount == RETIRED_TICK_COUNT || this.inClosedWorld()) {
                 return false;
             }
             if (this.oneTimeDelayed == null) {
@@ -203,6 +252,23 @@ public final class EntityScheduler {
         return true;
     }
 
+    /** Remove cancelled delayed work without waiting for its deadline. */
+    public void cancelDelayed(final Consumer<? extends Entity> run) {
+        synchronized (this.stateLock) {
+            if (this.tickCount == RETIRED_TICK_COUNT || this.oneTimeDelayed == null) return;
+            final var buckets = this.oneTimeDelayed.long2ObjectEntrySet().fastIterator();
+            while (buckets.hasNext()) {
+                final List<ScheduledTask> tasks = buckets.next().getValue();
+                for (int i = 0; i < tasks.size(); ++i) {
+                    if (tasks.get(i).run != run) continue;
+                    tasks.remove(i);
+                    if (tasks.isEmpty()) buckets.remove();
+                    return;
+                }
+            }
+        }
+    }
+
     /**
      * Executes a tick for the scheduler.
      *
@@ -214,12 +280,13 @@ public final class EntityScheduler {
             LOGGER.error("Thread {} failed main thread check: May not tick entity scheduler asynchronously", Thread.currentThread().getName(), new Throwable());
             throw new IllegalStateException("May not tick entity scheduler asynchronously");
         }
+        if (this.advance()) this.runDue(server);
+    }
+
+    private boolean advance() {
         final List<ScheduledTask> toRun;
         synchronized (this.stateLock) {
-            if (this.tickCount == RETIRED_TICK_COUNT) {
-                return;
-            }
-            if (this.oneTimeDelayed == null) return;
+            if (this.tickCount == RETIRED_TICK_COUNT || this.oneTimeDelayed == null) return false;
             ++this.tickCount;
             if (this.oneTimeDelayed.isEmpty()) {
                 toRun = null;
@@ -234,6 +301,10 @@ public final class EntityScheduler {
             }
         }
 
+        return !this.currentlyExecuting.isEmpty();
+    }
+
+    private void runDue(final MinecraftServer server) {
         // Note: It is allowed for the tasks executed to retire the entity in a given task.
         for (int i = 0, len = this.currentlyExecuting.size(); i < len; ++i) {
             if (this.tickCount == RETIRED_TICK_COUNT) break;

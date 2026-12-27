@@ -1275,7 +1275,7 @@
      }
  
      public void forceTimeSynchronization() {
-@@ -1093,6 +_,20 @@
+@@ -1093,6 +_,21 @@
          return this.levels.keySet();
      }
  
@@ -1286,7 +1286,8 @@
 +    }
 +
 +    public void removeLevel(ServerLevel level) {
-+        this.levels.remove(level.dimension()); // Mohist
++        if (!this.levels.remove(level.dimension(), level)) return;
++        this.youerEntityTasks.removeLevel(level);
 +        markWorldsDirty();
 +        ((CraftServer)Bukkit.getServer()).removeWorld(level);
 +        com.mohistmc.youer.feature.entityai.EntityAiFreeze.forget(level);
