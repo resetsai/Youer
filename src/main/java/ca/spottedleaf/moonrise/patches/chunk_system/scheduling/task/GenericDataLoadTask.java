@@ -1,4 +1,4 @@
-// From Tuinity/Moonrise @ 2eae1b1f (GPL-3.0). See LICENCE/Moonrise.md.
+// Adapted for Youer on 2026-12-27 from Tuinity/Moonrise @ 2eae1b1f (GPL-3.0). See LICENCE/Moonrise.md.
 package ca.spottedleaf.moonrise.patches.chunk_system.scheduling.task;
 
 import ca.spottedleaf.concurrentutil.completable.CallbackCompletable;
@@ -591,8 +591,17 @@ public abstract class GenericDataLoadTask<OnMain,FinalCompletion> {
             final NewChunkHolder holder = ((ChunkSystemServerLevel)this.world).moonrise$getChunkTaskScheduler().chunkHolderManager.getChunkHolder(this.chunkX, this.chunkZ);
             if (holder != null) {
                 final BiConsumer<CompoundTag, Throwable> unloadConsumer = (final CompoundTag data, final Throwable thr) -> {
-                    if (data != null) {
-                        consumer.accept(data, null);
+                    if (thr != null) {
+                        consumer.accept(null, thr);
+                    } else if (data != null) {
+                        final CompoundTag snapshot;
+                        try {
+                            snapshot = data.copy();
+                        } catch (final Throwable failure) {
+                            consumer.accept(null, failure);
+                            return;
+                        }
+                        consumer.accept(snapshot, null);
                     } else {
                         // need to schedule task
                         LoadDataFromDiskTask.this.schedule(false, consumer, Priority.getPriority(LoadDataFromDiskTask.this.getPriorityVolatile() & ~PRIORITY_FLAGS));
@@ -610,7 +619,7 @@ public abstract class GenericDataLoadTask<OnMain,FinalCompletion> {
                 }
 
                 if (syncComplete != null) {
-                    consumer.accept(syncComplete, null);
+                    unloadConsumer.accept(syncComplete, null);
                     return;
                 }
 

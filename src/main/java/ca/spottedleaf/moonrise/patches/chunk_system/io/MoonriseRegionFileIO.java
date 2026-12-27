@@ -156,9 +156,16 @@ public final class MoonriseRegionFileIO {
     }
 
     public static void flushRegionStorages(final ServerLevel world) throws IOException {
+        IOException failure = null;
         for (final RegionFileType type : CACHED_REGIONFILE_TYPES) {
-            flushRegionStorages(world, type);
+            try {
+                flushRegionStorages(world, type);
+            } catch (final IOException ex) {
+                if (failure == null) failure = ex;
+                else failure.addSuppressed(ex);
+            }
         }
+        if (failure != null) throw failure;
     }
 
     public static void flushRegionStorages(final ServerLevel world, final RegionFileType type) throws IOException {
@@ -177,20 +184,63 @@ public final class MoonriseRegionFileIO {
         }
     }
 
-    public static void flush(final ServerLevel world, final RegionFileType type) {
-        final RegionDataController taskController = getControllerFor(world, type);
-
-        long failures = 1L; // start at 0.13ms
-
-        while (taskController.hasTasks()) {
-            Thread.yield();
-            failures = ConcurrentUtil.linearLongBackoff(failures, 125_000L, 5_000_000L); // 125us, 5ms
+    /** Close admission for all three queues before stopping any executor or closing its files. */
+    public static void closeAndFlush(final ServerLevel world) {
+        int sealed = 0;
+        for (final RegionFileType type : CACHED_REGIONFILE_TYPES) {
+            if (getControllerFor(world, type).seal()) sealed |= 1 << type.ordinal();
         }
-        final int failed = taskController.failedCoordinates.get();
+        for (final RegionFileType type : CACHED_REGIONFILE_TYPES) {
+            flush(world, type, (sealed & (1 << type.ordinal())) != 0);
+        }
+    }
+
+    public static void flush(final ServerLevel world, final RegionFileType type) {
+        flush(world, type, false);
+    }
+
+    private static void drain(final RegionDataController controller) {
+        long backoff = 1L;
+        while (controller.hasTasks()) {
+            Thread.yield();
+            backoff = ConcurrentUtil.linearLongBackoff(backoff, 125_000L, 5_000_000L);
+        }
+    }
+
+    private static void flush(final ServerLevel world, final RegionFileType type, final boolean closing) {
+        final RegionDataController controller = getControllerFor(world, type);
+        drain(controller);
+        if (controller.failedCoordinates.get() == 0) return;
+
+        // A failed snapshot can outlive its holder. Retry at most once per flush, only
+        // while it still owns the coordinate. Never revive work after haltIO().
+        for (final var entry : controller.chunkTasks) {
+            final ChunkIOTask old = entry.getValue();
+            if (old == null || !old.failedWrite) continue;
+            final ChunkIOTask retry = new ChunkIOTask(world, controller, old.chunkX, old.chunkZ, Priority.NORMAL,
+                    new ChunkIOTask.InProgressRead(), old.inProgressWrite);
+            retry.replacesFailedWrite = true;
+            retry.retried = true;
+            if (controller.chunkTasks.computeIfPresent(entry.getKey(), (key, current) -> {
+                if (current != old || !current.failedWrite) return current;
+                if (closing) controller.inProgressTasks.incrementAndGet();
+                else if (!controller.tryStart()) return current;
+                return retry;
+            }) == retry) retry.scheduleWriteCompress();
+        }
+        drain(controller);
+        final int failed = controller.failedCoordinates.get();
         if (failed != 0) {
             LOGGER.error("Incomplete region flush for world '{}' ({}): {} unsaved coordinates remain in memory",
                     WorldUtil.getWorldName(world), type, failed);
         }
+    }
+
+    public static boolean hasUnsavedData(final ServerLevel world) {
+        for (final RegionFileType type : CACHED_REGIONFILE_TYPES) {
+            if (getControllerFor(world, type).failedCoordinates.get() != 0) return true;
+        }
+        return false;
     }
 
     public static void partialFlush(final ServerLevel world, final int tasksRemaining) {
@@ -458,7 +508,13 @@ public final class MoonriseRegionFileIO {
                                                       final CompoundTag data, final RegionFileType type) {
         // Isolate cancellation and keep arbitrary continuations off the serial region queue.
         // A caller may synchronously wait for another write to this same region.
-        return enqueueWrite(world, x, z, data, type, Priority.NORMAL, true).writeAck.whenCompleteAsync((v, t) -> {});
+        // The public API does not transfer ownership. Internal autosaves already own a snapshot.
+        try {
+            return enqueueWrite(world, x, z, data == null ? null : data.copy(), type, Priority.NORMAL, true)
+                    .writeAck.whenCompleteAsync((v, t) -> {});
+        } catch (final IllegalStateException ex) {
+            return CompletableFuture.failedFuture(ex);
+        }
     }
 
     private static ChunkIOTask enqueueWrite(final ServerLevel world, final int chunkX, final int chunkZ, final CompoundTag data,
@@ -475,12 +531,14 @@ public final class MoonriseRegionFileIO {
                 final ChunkIOTask newTask = new ChunkIOTask(
                         world, taskController, chunkX, chunkZ, priority, new ChunkIOTask.InProgressRead(), data
                 );
+                if (!taskController.tryStart()) throw taskController.closedException();
                 created[0] = true;
                 newTask.replacesFailedWrite = taskRunning != null;
                 if (track) newTask.writeAck = new CompletableFuture<>();
                 return newTask;
             }
 
+            if (taskController.isClosed()) throw taskController.closedException();
             if (track && taskRunning.writeAck == null) taskRunning.writeAck = new CompletableFuture<>();
             taskRunning.retried = false;
             taskRunning.inProgressWrite = data;
@@ -489,7 +547,6 @@ public final class MoonriseRegionFileIO {
         });
 
         if (created[0]) {
-            taskController.startTask(task);
             task.scheduleWriteCompress();
         } else {
             task.raisePriority(priority);
@@ -636,6 +693,12 @@ public final class MoonriseRegionFileIO {
             throw new IllegalArgumentException("Types cannot be empty");
         }
 
+        int seen = 0;
+        for (final RegionFileType type : types) {
+            final int bit = 1 << type.ordinal();
+            if ((seen & bit) != 0) throw new IllegalArgumentException("Duplicate region data type " + type);
+            seen |= bit;
+        }
         final RegionFileData ret = new RegionFileData();
 
         final Cancellable[] reads = new CancellableRead[types.length];
@@ -726,9 +789,15 @@ public final class MoonriseRegionFileIO {
         final RegionDataController taskController = getControllerFor(world, type);
 
         final ImmediateCallbackCompletion callbackInfo = new ImmediateCallbackCompletion();
+        final CancellableRead request = new CancellableRead(onComplete);
 
         final long key = CoordinateUtils.getChunkKey(chunkX, chunkZ);
         final BiLong1Function<ChunkIOTask, ChunkIOTask> compute = (final long keyInMap, final ChunkIOTask running) -> {
+            if (running == null ? !taskController.tryStart() : taskController.isClosed()) {
+                callbackInfo.throwable = taskController.closedException();
+                callbackInfo.completeNow = true;
+                return running;
+            }
             if (running == null) {
                 // not scheduled
 
@@ -736,7 +805,8 @@ public final class MoonriseRegionFileIO {
                 final ChunkIOTask newTask = new ChunkIOTask(
                     world, taskController, chunkX, chunkZ, priority, new ChunkIOTask.InProgressRead(), ChunkIOTask.NOTHING_TO_WRITE
                 );
-                newTask.inProgressRead.addToAsyncWaiters(onComplete);
+                request.task = newTask;
+                newTask.inProgressRead.addToAsyncWaiters(request);
 
                 callbackInfo.tasksNeedReadScheduling = true;
                 return newTask;
@@ -746,7 +816,8 @@ public final class MoonriseRegionFileIO {
 
             if (pendingWrite == ChunkIOTask.NOTHING_TO_WRITE) {
                 // need to add to waiters here, because the regionfile thread will use compute() to lock and check for cancellations
-                if (!running.inProgressRead.addToAsyncWaiters(onComplete)) {
+                request.task = running;
+                if (!running.inProgressRead.addToAsyncWaiters(request)) {
                     callbackInfo.data = running.inProgressRead.value;
                     callbackInfo.throwable = running.inProgressRead.throwable;
                     callbackInfo.completeNow = true;
@@ -765,20 +836,19 @@ public final class MoonriseRegionFileIO {
 
         // needs to be scheduled
         if (callbackInfo.tasksNeedReadScheduling) {
-            taskController.startTask(ret);
             ret.scheduleReadIO();
         } else if (callbackInfo.completeNow) {
             try {
-                onComplete.accept(callbackInfo.data == null ? null : callbackInfo.data.copy(), callbackInfo.throwable);
+                deliver(request, callbackInfo.data, callbackInfo.throwable, false);
             } catch (final Throwable thr) {
-                LOGGER.error("Callback " + ConcurrentUtil.genericToString(onComplete) + " synchronously failed to handle chunk data for task " + ret.toString(), thr);
+                LOGGER.error("Callback " + ConcurrentUtil.genericToString(onComplete) + " synchronously failed to handle chunk data for task " + ret, thr);
             }
         } else {
             // we're waiting on a task we didn't schedule, so raise its priority to what we want
             ret.raisePriority(priority);
         }
 
-        return new CancellableRead(onComplete, ret);
+        return request;
     }
 
     private static final class ImmediateCallbackCompletion {
@@ -822,30 +892,43 @@ public final class MoonriseRegionFileIO {
         }
     }
     
-    private static final class CancellableRead implements Cancellable {
-
+    // The handle doubles as a unique queue entry, even when two reads share a callback.
+    private static final class CancellableRead implements Cancellable, BiConsumer<CompoundTag, Throwable> {
         private BiConsumer<CompoundTag, Throwable> callback;
-        private ChunkIOTask task;
+        private volatile ChunkIOTask task;
 
-        private CancellableRead(final BiConsumer<CompoundTag, Throwable> callback, final ChunkIOTask task) {
-            this.callback = callback;
-            this.task = task;
+        private CancellableRead(final BiConsumer<CompoundTag, Throwable> callback) {
+            this.callback = java.util.Objects.requireNonNull(callback);
         }
 
         @Override
-        public boolean cancel() {
-            final BiConsumer<CompoundTag, Throwable> callback = this.callback;
-            final ChunkIOTask task = this.task;
-
-            if (callback == null || task == null) {
-                return false;
-            }
-
-            this.callback = null;
+        public void accept(final CompoundTag value, final Throwable error) {
+            final BiConsumer<CompoundTag, Throwable> listener = this.callback;
             this.task = null;
-            
-            return task.inProgressRead.cancel(callback);
+            this.callback = null;
+            listener.accept(value, error);
         }
+
+        @Override
+        public synchronized boolean cancel() {
+            final ChunkIOTask task = this.task;
+            if (task == null || !task.inProgressRead.cancel(this)) return false;
+            this.task = null;
+            this.callback = null;
+            return true;
+        }
+    }
+
+    private static void deliver(final BiConsumer<CompoundTag, Throwable> target, final CompoundTag value,
+                                final Throwable error, final boolean exclusive) {
+        final CompoundTag copy;
+        try {
+            copy = value == null || exclusive ? value : value.copy();
+        } catch (final Throwable failure) {
+            target.accept(null, failure);
+            return;
+        }
+        target.accept(copy, error);
     }
 
     private static final class CancellableReads implements Cancellable {
@@ -893,7 +976,7 @@ public final class MoonriseRegionFileIO {
 
         private RegionDataController.ReadData readData;
         private RegionDataController.WriteData writeData;
-        private boolean failedWrite;
+        private volatile boolean failedWrite;
         private boolean replacesFailedWrite;
         private boolean retried;
 
@@ -1280,7 +1363,7 @@ public final class MoonriseRegionFileIO {
                     try {
                         // A pending write or any remaining reader still needs an independent tag.
                         final boolean exclusive = detached && this.callbacks.isEmpty();
-                        consumer.accept(value == null || exclusive ? value : value.copy(), throwable);
+                        deliver(consumer, value, throwable, exclusive);
                     } catch (final Throwable thr) {
                         LOGGER.error("Callback " + ConcurrentUtil.genericToString(consumer) + " failed to handle chunk data for task " + task.toString(), thr);
                     }
@@ -1307,8 +1390,27 @@ public final class MoonriseRegionFileIO {
             this.ioScheduler = new IOScheduler(ioExecutor);
         }
 
-        final void startTask(final ChunkIOTask task) {
-            this.inProgressTasks.getAndIncrement();
+        // The high bit closes admission atomically with observing the number of active tasks.
+        // Register under the coordinate map lock, before any task can be seen by another caller.
+        private boolean tryStart() {
+            long state;
+            do {
+                state = this.inProgressTasks.get();
+                if (state < 0L) return false;
+            } while (!this.inProgressTasks.compareAndSet(state, state + 1L));
+            return true;
+        }
+
+        private boolean seal() {
+            return this.inProgressTasks.getAndUpdate(state -> state | Long.MIN_VALUE) >= 0L;
+        }
+
+        private boolean isClosed() {
+            return this.inProgressTasks.get() < 0L;
+        }
+
+        private IllegalStateException closedException() {
+            return new IllegalStateException("Region I/O is closed for " + this.type);
         }
 
         final void endTask(final ChunkIOTask task) {
@@ -1316,11 +1418,11 @@ public final class MoonriseRegionFileIO {
         }
 
         public boolean hasTasks() {
-            return this.inProgressTasks.get() != 0L;
+            return this.getTotalWorkingTasks() != 0L;
         }
 
         public long getTotalWorkingTasks() {
-            return this.inProgressTasks.get();
+            return this.inProgressTasks.get() & Long.MAX_VALUE;
         }
 
         public abstract RegionFileStorage getCache();

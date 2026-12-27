@@ -66,7 +66,7 @@ def boot(root, phase, port, releases, migrate=False):
                 "lithium" in line.lower() and any(word in line for word in ("Loaded", "WARN", "ERROR", "disabled"))):
             print(line[:300])
     events = [line.split("CHUNK_PROBE MOD ")[1].strip() for line in markers if "CHUNK_PROBE MOD " in line]
-    required = {"INIT", "LOAD", "LIGHT", "TICKET", "SAVE", "UNLOAD", "PREGEN", "EXPIRE", "EARLY", "IO", "PALETTE", "SEEDS"}
+    required = {"INIT", "LOAD", "LIGHT", "TICKET", "SAVE", "UNLOAD", "PREGEN", "EXPIRE", "EARLY", "IO", "PALETTE", "SEEDS", "CLOSED", "RECOVERY"}
     if phase == "legacy":
         required.clear()
     elif migrate:
@@ -78,7 +78,19 @@ def boot(root, phase, port, releases, migrate=False):
     if phase == "read":
         required |= {"READ", "DARK"}
     print(f"NeoForge {phase}: {events} missing={sorted(required.difference(events))}")
-    if (process.returncode != 0 or f"CHUNK_PROBE PASS {phase}" not in output
+    # Only the two deliberately injected I/O errors on these exact coordinates are expected.
+    errors = [line for line in output.splitlines() if "Failed to write chunk" in line or "Failed to read chunk" in line]
+    if phase == "write":
+        for operation, position in (("read", "(992,992)"), ("write", "(960,960)")):
+            matches = [line for line in errors if f"Failed to {operation} chunk data for task:" in line
+                       and f" at {position} type: CHUNK_DATA," in line]
+            if len(matches) == 1:
+                errors.remove(matches[0])
+            else:
+                errors.append(f"Expected one injected {operation} failure at {position}, saw {len(matches)}")
+    if errors:
+        print(*errors, sep="\n", flush=True)
+    if (process.returncode != 0 or errors or f"CHUNK_PROBE PASS {phase}" not in output
             or client_error is not None or (phase == "write" and "CHUNK_PROBE PLAYER" not in output)
             or (releases and f"CHUNK_PROBE CHUNKY {phase} 25" not in output)
             or (phase != "legacy" and "CHUNK_PROBE QUEUE" not in output)
@@ -88,8 +100,8 @@ def boot(root, phase, port, releases, migrate=False):
             or (migrate and f"CHUNK_PROBE MIGRATION {phase}" not in output)
             or any(error in output for error in (
                 "CHUNK_PROBE FAIL", "Exception stopping the server", "Failed to save chunk",
-                "Failed to save level", "Exception in server tick loop", "Failed to write chunk",
-                "Failed to read chunk", "Could not save data", "Mixin apply failed", "Incomplete region flush",
+                "Failed to save level", "Exception in server tick loop",
+                "Could not save data", "Mixin apply failed", "Incomplete region flush", "Incomplete chunk save",
             ))):
         print(output[:1500], output[-12000:])
         for marker in ('"Server thread"', 'CHUNK_PROBE FAIL', 'Failed to start the minecraft server', 'Exception in server tick loop'):
@@ -166,7 +178,17 @@ spawn-animals=false
                 if (old / "async-ci" / region).stat().st_size <= 8192:
                     raise SystemExit(f"Empty migration file {region}")
             shutil.copytree(old / "async-ci", root / "async-ci")
+        # A non-file target forces two failed writes. A sector header with zero stream
+        # length must surface as an I/O failure rather than an absent chunk.
+        regions = root / "async-ci/region"
+        regions.mkdir(parents=True, exist_ok=True)
+        (regions / "r.30.30.mca").mkdir()
+        broken = (513).to_bytes(4, "big") + bytes(3 * 4096 - 4)
+        with (regions / "r.31.31.mca").open("xb") as stream:
+            stream.write(broken)
         boot(root, "write", port, args.releases, bool(args.legacy))
+        if (regions / "r.31.31.mca").read_bytes() != broken:
+            raise SystemExit("Corrupt chunk was overwritten")
         for region in ("r.1.2.mca", "r.2.2.mca"):
             file = root / "async-ci/region" / region
             if not file.exists() or file.stat().st_size <= 8192:

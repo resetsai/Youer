@@ -155,7 +155,8 @@
          for (Entry<Heightmap.Types, Heightmap> entry : p_63456_.getHeightmaps()) {
 -            if (p_63456_.getPersistedStatus().heightmapsAfter().contains(entry.getKey())) {
 +            if (p_63456_.getPersistedStatus().getChunkSaveHeightmaps().contains(entry.getKey())) {
-                 compoundtag2.put(entry.getKey().getSerializationKey(), new LongArrayTag(entry.getValue().getRawData()));
+-                compoundtag2.put(entry.getKey().getSerializationKey(), new LongArrayTag(entry.getValue().getRawData()));
++                compoundtag2.put(entry.getKey().getSerializationKey(), new LongArrayTag(entry.getValue().getRawData().clone()));
              }
          }
  

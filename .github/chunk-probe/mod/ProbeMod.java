@@ -64,6 +64,7 @@ public final class ProbeMod {
         bus.addListener((net.neoforged.neoforge.event.level.ChunkWatchEvent.Sent event) -> watch(event));
         bus.addListener((net.neoforged.neoforge.event.level.ChunkWatchEvent.UnWatch event) -> watch(event));
         bus.addListener(this::stopping);
+        bus.addListener(this::stopped);
         mark("INIT");
     }
 
@@ -220,7 +221,65 @@ public final class ProbeMod {
         mark("PALETTE");
     }
 
+    private ServerLevel probedLevel;
+
+    private static void expectFailure(java.util.concurrent.CompletableFuture<?> request, Class<?> type) {
+        try {
+            request.orTimeout(5, java.util.concurrent.TimeUnit.SECONDS).join();
+            throw new AssertionError("Unexpected successful region operation");
+        } catch (java.util.concurrent.CompletionException ex) {
+            Throwable failure = ex.getCause();
+            while (failure != null && !type.isInstance(failure)) failure = failure.getCause();
+            if (failure == null) throw ex;
+        }
+    }
+
+    private void stopped(net.neoforged.neoforge.event.server.ServerStoppedEvent event) {
+        if (probedLevel == null) return;
+        try {
+            var map = probedLevel.getChunkSource().chunkMap;
+            var pos = new ChunkPos(420, 420);
+            expectFailure(map.read(pos), IllegalStateException.class);
+            expectFailure(map.write(pos, null), IllegalStateException.class);
+            mark("CLOSED");
+        } catch (Throwable ex) {
+            mark("FAIL closed I/O " + ex);
+        }
+    }
+
+    private void regionFailure(ServerLevel level) {
+        var map = level.getChunkSource().chunkMap;
+        var pos = new ChunkPos(960, 960);
+        var region = java.nio.file.Path.of("async-ci", "region", "r.30.30.mca");
+        try {
+            if (WRITE) {
+                // Both inputs were created by the disposable Python harness, outside all loaded terrain.
+                expectFailure(map.read(new ChunkPos(992, 992)), java.io.IOException.class);
+                if (!java.nio.file.Files.isDirectory(region)) throw new AssertionError("Missing I/O fixture");
+                var input = new net.minecraft.nbt.CompoundTag();
+                input.putInt("xPos", pos.x);
+                input.putInt("zPos", pos.z);
+                input.putString("Status", "minecraft:empty");
+                input.putString("Probe", "preserved");
+                var save = map.write(pos, input);
+                input.putString("Probe", "changed");
+                expectFailure(save, java.io.IOException.class);
+                java.nio.file.Files.delete(region); // Remove our empty write blocker.
+                map.flushWorker();
+            }
+            if (java.nio.file.Files.size(region) <= 8192L) throw new AssertionError("Retry reached no disk data");
+            var tag = map.read(pos).orTimeout(5, java.util.concurrent.TimeUnit.SECONDS).join().orElseThrow();
+            if (!"preserved".equals(tag.getString("Probe"))) throw new AssertionError("Mutable write escaped");
+            mark("RECOVERY");
+        } catch (Throwable ex) {
+            mark("FAIL failed write recovery " + ex);
+            ex.printStackTrace();
+        }
+    }
+
     private void storage(ServerLevel level) {
+        probedLevel = level;
+        regionFailure(level);
         // A separate region, outside the terrain workload. The sentinel lives for this test only.
         var pos = new ChunkPos(420, 420);
         var map = level.getChunkSource().chunkMap;
@@ -232,10 +291,12 @@ public final class ProbeMod {
         java.util.concurrent.CompletableFuture<Void> ready;
         if (WRITE) {
             var first = map.write(pos, tag);
-            var second = tag.copy();
+            var second = tag;
             second.putString("Probe", "second");
             second.putIntArray("Payload", new int[]{17, 91});
             ready = map.write(pos, second);
+            second.putString("Probe", "mutated by caller");
+            second.getIntArray("Payload")[0] = 37;
             first.cancel(false); // Must not cancel a newer coalesced write.
             ready = ready.thenRun(() -> {
                 // Synchronous work inside a public completion must not block the region queue.

@@ -203,7 +203,7 @@ public final class ChunkHolderManager {
             this.saveAllChunks(true, true, true);
         }
 
-        MoonriseRegionFileIO.flush(this.world);
+        MoonriseRegionFileIO.closeAndFlush(this.world);
 
         if (halt) {
             LOGGER.info("Waiting 60s for chunk I/O to halt for world '" + WorldUtil.getWorldName(this.world) + "'");
@@ -283,6 +283,7 @@ public final class ChunkHolderManager {
         int savedChunk = 0;
         int savedEntity = 0;
         int savedPoi = 0;
+        boolean incomplete = false;
 
         if (shutdown) {
             // Normal unload process does not occur during shutdown: fire event manually
@@ -313,6 +314,7 @@ public final class ChunkHolderManager {
                     }
                 }
             } catch (final Throwable thr) {
+                incomplete = true;
                 LOGGER.error("Failed to save chunk (" + holder.chunkX + "," + holder.chunkZ + ") in world '" + WorldUtil.getWorldName(this.world) + "'", thr);
             }
             if (flush && (saved - lastFlush) > (flushInterval / 2)) {
@@ -333,13 +335,17 @@ public final class ChunkHolderManager {
         }
         if (flush) {
             MoonriseRegionFileIO.flush(this.world);
+            incomplete |= MoonriseRegionFileIO.hasUnsavedData(this.world);
             try {
                 MoonriseRegionFileIO.flushRegionStorages(this.world);
             } catch (final IOException ex) {
+                incomplete = true;
                 LOGGER.error("Exception when flushing regions in world '" + WorldUtil.getWorldName(this.world) + "'", ex);
             }
         }
-        if (logProgress) {
+        if (incomplete) {
+            LOGGER.error("Incomplete chunk save for world '{}'", WorldUtil.getWorldName(this.world));
+        } else if (logProgress) {
             LOGGER.info(
                     "Saved " + savedChunk + " block chunks, " + savedEntity + " entity chunks, " + savedPoi
                             + " poi chunks in world '" + WorldUtil.getWorldName(this.world) + "' in "

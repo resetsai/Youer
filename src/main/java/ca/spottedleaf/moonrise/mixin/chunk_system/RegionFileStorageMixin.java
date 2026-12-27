@@ -1,4 +1,4 @@
-// From Tuinity/Moonrise @ 2eae1b1f (GPL-3.0). See LICENCE/Moonrise.md.
+// Adapted for Youer on 2026-12-27 from Tuinity/Moonrise @ 2eae1b1f (GPL-3.0). See LICENCE/Moonrise.md.
 package ca.spottedleaf.moonrise.mixin.chunk_system;
 
 import ca.spottedleaf.moonrise.patches.chunk_system.io.ChunkSystemRegionFileStorage;
@@ -128,7 +128,9 @@ abstract class RegionFileStorageMixin implements ChunkSystemRegionFileStorage, A
 
         final Path regionPath = this.folder.resolve(getRegionFileName(chunkX, chunkZ));
 
-        if (!Files.exists(regionPath)) {
+        try {
+            Files.readAttributes(regionPath, java.nio.file.attribute.BasicFileAttributes.class);
+        } catch (final java.nio.file.NoSuchFileException absent) {
             this.markNonExisting(key);
             return null;
         }
@@ -226,9 +228,13 @@ abstract class RegionFileStorageMixin implements ChunkSystemRegionFileStorage, A
     ) throws IOException {
         final RegionFile regionFile = this.moonrise$getRegionFileIfExists(chunkX, chunkZ);
 
-        final DataInputStream input = regionFile == null ? null : regionFile.getChunkDataInputStream(new ChunkPos(chunkX, chunkZ));
+        final ChunkPos pos = new ChunkPos(chunkX, chunkZ);
+        final DataInputStream input = regionFile == null ? null : regionFile.getChunkDataInputStream(pos);
 
         if (input == null) {
+            if (regionFile != null && regionFile.hasChunk(pos)) {
+                throw new IOException("Unreadable allocated chunk " + pos);
+            }
             return new MoonriseRegionFileIO.RegionDataController.ReadData(
                     MoonriseRegionFileIO.RegionDataController.ReadData.ReadResult.NO_DATA, null, null
             );
