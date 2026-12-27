@@ -1,0 +1,18 @@
+--- a/net/minecraft/world/level/levelgen/material/MaterialRuleList.java
++++ b/net/minecraft/world/level/levelgen/material/MaterialRuleList.java
+@@ -10,6 +_,15 @@
+     @Nullable
+     @Override
+     public BlockState calculate(DensityFunction.FunctionContext p_209815_) {
++        // NoiseChunk constructs an immutable list on the hot world-generation path.
++        // Preserve the iterator and its semantics for custom lists supplied by mods.
++        if (this.materialRuleList instanceof com.google.common.collect.ImmutableList<?>) {
++            for (int i = 0, size = this.materialRuleList.size(); i < size; ++i) {
++                BlockState state = this.materialRuleList.get(i).calculate(p_209815_);
++                if (state != null) return state;
++            }
++            return null;
++        }
+         for (NoiseChunk.BlockStateFiller noisechunk$blockstatefiller : this.materialRuleList) {
+             BlockState blockstate = noisechunk$blockstatefiller.calculate(p_209815_);
+             if (blockstate != null) {

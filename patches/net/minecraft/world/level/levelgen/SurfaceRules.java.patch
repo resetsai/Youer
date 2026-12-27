@@ -1,0 +1,38 @@
+--- a/net/minecraft/world/level/levelgen/SurfaceRules.java
++++ b/net/minecraft/world/level/levelgen/SurfaceRules.java
+@@ -1,4 +_,3 @@
+ package net.minecraft.world.level.levelgen;
+ 
+-import com.google.common.base.Suppliers;
+ import com.google.common.collect.ImmutableList;
+@@ -286,4 +_,19 @@
+         final BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+         Supplier<Holder<Biome>> biome;
++        // Context is local to one surface builder. Resolve lazily, once per updateY,
++        // retaining the exact coordinates even when the mutable cursor is reused.
++        private final Supplier<Holder<Biome>> youer$biome = this::youer$resolveBiome;
++        private int youer$x, youer$y, youer$z;
++        private boolean youer$resolved;
++        private Holder<Biome> youer$value;
++
++        private Holder<Biome> youer$resolveBiome() {
++            if (!this.youer$resolved) {
++                this.youer$value = this.biomeGetter.apply(this.pos.set(this.youer$x, this.youer$y, this.youer$z));
++                this.youer$resolved = true;
++            }
++            return this.youer$value;
++        }
++
+         int blockY;
+         int waterHeight;
+@@ -318,5 +_,9 @@
+         protected void updateY(int p_189577_, int p_189578_, int p_189579_, int p_189580_, int p_189581_, int p_189582_) {
+             this.lastUpdateY++;
+-            this.biome = Suppliers.memoize(() -> this.biomeGetter.apply(this.pos.set(p_189580_, p_189581_, p_189582_)));
++            this.youer$x = p_189580_;
++            this.youer$y = p_189581_;
++            this.youer$z = p_189582_;
++            this.youer$resolved = false;
++            this.biome = this.youer$biome;
+             this.blockY = p_189581_;
+             this.waterHeight = p_189579_;
