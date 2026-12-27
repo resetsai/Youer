@@ -240,7 +240,7 @@ jobs:
       uses: actions/checkout@v6
       with:
         persist-credentials: false
-        ref: 4e6ec0f82b7ead60c431b9e259a9640f35ba87da
+        ref: 4538c8a7ab661ba2241f9336479ea216bcfb0d50
         path: ci-control
 
     - name: Compare repeated reads of the same regions with alternating JVM order

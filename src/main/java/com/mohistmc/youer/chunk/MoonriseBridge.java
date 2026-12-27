@@ -133,9 +133,16 @@ public final class MoonriseBridge {
     // cache miss. Moonrise coalesces generation and reads at the holder itself.
     private final Batch[] open = new Batch[4];
 
+    // Initial admission stays NORMAL. Give at most two batches of explicit FULL
+    // destinations a head start on the incidental work around plugin tickets.
+    // Once exhausted, finish this group before promoting more requests. Only
+    // the server thread grants and returns the slots, including on cancellation.
+    private static final int PRIORITY_BURST = 128;
+    private int remainingPromotions = PRIORITY_BURST, activePromotions;
+
     public CompletableFuture<org.bukkit.Chunk> request(ChunkTaskScheduler scheduler, int x, int z,
                                                         boolean generate, boolean urgent) {
-        return submit(new Request<org.bukkit.Chunk>(scheduler, x, z, urgent ? Priority.HIGHER : Priority.NORMAL) {
+        return submit(new Request<org.bukkit.Chunk>(scheduler, x, z, urgent ? Priority.HIGHER : Priority.HIGH) {
             @Override void inspected(ChunkAccess access) {
                 if (access == null) {
                     completeExceptionally(new IllegalStateException("Chunk inspection cancelled"));
@@ -250,7 +257,8 @@ public final class MoonriseBridge {
                 if (request.isDone()) continue;
                 try {
                     if (request.stopped()) throw closedError();
-                    request.scheduler.scheduleChunkLoad(request.x, request.z, status, false, request.priority, request);
+                    Priority taskPriority = request.taskPriority(status);
+                    request.scheduler.scheduleChunkLoad(request.x, request.z, status, false, taskPriority, request);
                 } catch (RuntimeException failure) {
                     request.completeExceptionally(failure);
                 }
@@ -264,6 +272,7 @@ public final class MoonriseBridge {
         final Priority priority;
         final Long id = ChunkTaskScheduler.getNextChunkLoadId();
         private int held = -1;
+        private boolean promoted;
 
         Request(ChunkTaskScheduler scheduler, int x, int z, Priority priority) {
             this.scheduler = scheduler;
@@ -278,7 +287,16 @@ public final class MoonriseBridge {
         }
 
         void queue(Runnable task) {
-            scheduler.scheduleChunkTask(x, z, task, priority);
+            scheduler.scheduleChunkTask(x, z, task, priority == Priority.HIGH ? Priority.NORMAL : priority);
+        }
+
+        Priority taskPriority(ChunkStatus target) {
+            if (priority != Priority.HIGH) return priority;
+            if (target != ChunkStatus.FULL || remainingPromotions == 0) return Priority.NORMAL;
+            --remainingPromotions;
+            ++activePromotions;
+            promoted = true;
+            return Priority.HIGH;
         }
 
         // Only the server thread mutates the held ticket, including cancellation cleanup.
@@ -302,6 +320,10 @@ public final class MoonriseBridge {
 
         void release() {
             pending.remove(this);
+            if (promoted) {
+                promoted = false;
+                if (--activePromotions == 0) remainingPromotions = PRIORITY_BURST;
+            }
             if (held < 0) return;
             scheduler.chunkHolderManager.removeTicketAtLevel(ChunkTaskScheduler.CHUNK_LOAD, x, z, held, id);
             held = -1;
@@ -312,7 +334,8 @@ public final class MoonriseBridge {
             try {
                 // A user callback may wait for a sibling request on the same holder.
                 // Let Moonrise publish all callbacks before invoking plugin continuations.
-                queue(() -> finish(access));
+                if (promoted) scheduler.scheduleChunkTask(x, z, () -> finish(access), Priority.HIGH);
+                else queue(() -> finish(access));
             } catch (RuntimeException failure) {
                 completeExceptionally(failure);
             }
