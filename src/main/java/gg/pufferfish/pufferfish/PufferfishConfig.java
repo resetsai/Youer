@@ -153,17 +153,6 @@ public class PufferfishConfig {
 		return config.getStringList(key);
 	}
 	
-	public static String sentryDsn;
-	private static void sentry() {
-		String sentryEnvironment = System.getenv("SENTRY_DSN");
-		String sentryConfig = getString("sentry-dsn", "", "Leave blank to disable Sentry. The SENTRY_DSN environment variable takes precedence.");
-		
-		sentryDsn = sentryEnvironment == null ? sentryConfig : sentryEnvironment;
-		if (sentryDsn != null && !sentryDsn.isBlank()) {
-			gg.pufferfish.pufferfish.sentry.SentryManager.init();
-		}
-	}
-	
 	public static boolean enableBooks;
 	private static void books() {
 		enableBooks = getBoolean("enable-books", true,
