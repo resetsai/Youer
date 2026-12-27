@@ -957,7 +957,9 @@ public abstract class StarLightEngine {
                 final int neighbourZ = dz + chunkZ;
 
                 final ChunkAccess neighbour = (ChunkAccess)lightAccess.getChunkForLighting(neighbourX, neighbourZ);
-                if (neighbour == null || !this.canUseChunk(neighbour)) {
+                // The halo is recomputed into private arrays from block states.
+                // A missing light stamp does not invalidate its block data.
+                if (neighbour == null || !neighbour.getPersistedStatus().isOrAfter(net.minecraft.world.level.chunk.status.ChunkStatus.LIGHT)) {
                     continue;
                 }
 
@@ -976,7 +978,7 @@ public abstract class StarLightEngine {
                             final int neighbourZ2 = neighbourZ + dz2;
                             final long key = CoordinateUtils.getChunkKey(neighbourX2, neighbourZ2);
                             final ChunkAccess neighbour2 = (ChunkAccess)lightAccess.getChunkForLighting(neighbourX2, neighbourZ2);
-                            if (neighbour2 == null || !this.canUseChunk(neighbour2)) {
+                            if (neighbour2 == null) {
                                 continue;
                             }
 

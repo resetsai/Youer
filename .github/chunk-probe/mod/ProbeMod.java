@@ -826,8 +826,10 @@ public final class ProbeMod {
         }
         if (detachStage == 2 && event.getLevel() == probedLevel) {
             detachStage = 3;
+            boolean visible = probedLevel.getChunkSource().getChunkAtIfLoadedImmediately(ISOLATED_CHUNK.x + 1, ISOLATED_CHUNK.z) != null;
             probedLevel.getChunk(ISOLATED_CHUNK.x + 1, ISOLATED_CHUNK.z);
-            if (probedLevel.getBrightness(LightLayer.BLOCK, ISOLATED.east()) != 0) mark("FAIL stale adjacent light before source load");
+            int beforeSource = probedLevel.getBrightness(LightLayer.BLOCK, ISOLATED.east());
+            if (beforeSource != 0) mark("FAIL stale adjacent light before source load " + beforeSource + ", already full=" + visible);
             var chunk = probedLevel.getChunk(ISOLATED_CHUNK.x, ISOLATED_CHUNK.z);
             mark(saveStage == 4 && Integer.valueOf(73).equals(chunk.getExistingDataOrNull(TOKEN))
                     ? "REENTRANT_SAVE" : "FAIL missing final save " + saveStage);

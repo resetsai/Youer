@@ -140,6 +140,21 @@ public final class ChunkLightTask extends ChunkProgressionTask {
             this.task = task;
         }
 
+        // A detached emitter can change after the adjacent chunk has already
+        // saved. Its block data is available at LIGHT's prerequisite radius,
+        // but an untrusted neighbour has no valid edge nibbles to compare.
+        private boolean needsEdgeRebuild(final int x, final int z) {
+            for (int dz = -1; dz <= 1; ++dz) {
+                for (int dx = -1; dx <= 1; ++dx) {
+                    if ((dx | dz) == 0) continue;
+                    final ChunkAccess neighbour = this.lightEngine.getAnyChunkNow(x + dx, z + dz);
+                    if (neighbour != null && !neighbour.isLightCorrect()
+                            && neighbour.getPersistedStatus().isOrAfter(ChunkStatus.LIGHT)) return true;
+                }
+            }
+            return false;
+        }
+
         @Override
         public boolean getAsBoolean() {
             final ChunkLightTask task = this.task;
@@ -153,8 +168,19 @@ public final class ChunkLightTask extends ChunkProgressionTask {
                 final Boolean[] emptySections = StarLightEngine.getEmptySectionsForChunk(task.fromChunk);
 
                 if (task.fromChunk.isLightCorrect() && task.fromChunk.getPersistedStatus().isOrAfter(ChunkStatus.LIGHT)) {
-                    this.lightEngine.forceLoadInChunk(task.fromChunk, emptySections);
-                    this.lightEngine.checkChunkEdges(task.chunkX, task.chunkZ);
+                    if (this.needsEdgeRebuild(task.chunkX, task.chunkZ)) {
+                        // Reconstruct from blocks, including the halo. Do not copy
+                        // stale light from a third chunk around a shared corner.
+                        this.lightEngine.relightChunks(java.util.Collections.singleton(task.fromChunk.getPos()), null, null);
+                        if (task.fromChunk instanceof net.minecraft.world.level.chunk.ImposterProtoChunk imposter) {
+                            imposter.getWrapped().setUnsaved(true);
+                        } else {
+                            task.fromChunk.setUnsaved(true);
+                        }
+                    } else {
+                        this.lightEngine.forceLoadInChunk(task.fromChunk, emptySections);
+                        this.lightEngine.checkChunkEdges(task.chunkX, task.chunkZ);
+                    }
                 } else {
                     task.fromChunk.setLightCorrect(false);
                     this.lightEngine.lightChunk(task.fromChunk, emptySections);
