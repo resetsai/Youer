@@ -60,28 +60,6 @@ jobs:
         chmod +x ./gradlew
         ./gradlew setup
 
-    - name: Locate the generated aquifer patch anchors
-      run: |
-        python3 - <<'PY'
-        import hashlib, pathlib, zipfile
-        name = "net/minecraft/world/level/levelgen/Aquifer.java"
-        def inspect(path, data):
-            lines = data.decode().splitlines()
-            start = next((i for i, line in enumerate(lines) if 'p_208186_' in line), None)
-            if start is None:
-                return
-            print("AQUIFER", path, start + 1, len(lines))
-            print("CONTEXT", start - 9, " ".join(hashlib.sha256(line.encode()).hexdigest()[:10] for line in lines[start - 10:start + 72]))
-        for base in [pathlib.Path("projects/youer"), pathlib.Path("build")]:
-            for path in base.rglob("Aquifer.java"):
-                inspect(path, path.read_bytes())
-            for path in base.rglob("*"):
-                if path.suffix in (".jar", ".zip") and path.is_file() and zipfile.is_zipfile(path):
-                    with zipfile.ZipFile(path) as archive:
-                        if name in archive.namelist():
-                            inspect(path, archive.read(name))
-        PY
-
     - name: Build with Gradle Wrapper
       run: ./gradlew youerJar
 

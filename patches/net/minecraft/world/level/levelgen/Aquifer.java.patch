@@ -1,0 +1,123 @@
+--- a/net/minecraft/world/level/levelgen/Aquifer.java
++++ b/net/minecraft/world/level/levelgen/Aquifer.java
+@@ -136,7 +_,36 @@
+             int k = p_158030_ - this.minGridZ;
+             return (j * this.gridSizeZ + k) * this.gridSizeX + i;
+         }
+ 
++        // One NoiseBasedAquifer belongs to one NoiseChunk. A 16 x 12 x 16 sampling cell
++        // has the same twelve candidate centres for every block queried within it.
++        private final long[] youer$centres = new long[12];
++        private int youer$lastCell = -1;
++
++        private void youer$updateCentres(int x, int y, int z) {
++            int cell = this.getIndex(x, y, z);
++            if (cell == this.youer$lastCell) return;
++            this.youer$lastCell = -1;
++            int next = 0;
++            // Keep the vanilla X/Y/Z traversal. Equal distances favour the later sample.
++            for (int cx = x; cx <= x + 1; ++cx) {
++                for (int cy = y - 1; cy <= y + 1; ++cy) {
++                    for (int cz = z; cz <= z + 1; ++cz) {
++                        int slot = this.getIndex(cx, cy, cz);
++                        long centre = this.aquiferLocationCache[slot];
++                        if (centre == Long.MAX_VALUE) {
++                            RandomSource random = this.positionalRandomFactory.at(cx, cy, cz);
++                            centre = BlockPos.asLong(cx * 16 + random.nextInt(10),
++                                    cy * 12 + random.nextInt(9), cz * 16 + random.nextInt(10));
++                            this.aquiferLocationCache[slot] = centre;
++                        }
++                        this.youer$centres[next++] = centre;
++                    }
++                }
++            }
++            this.youer$lastCell = cell;
++        }
++
+         @Nullable
+         @Override
+         public BlockState computeSubstance(DensityFunction.FunctionContext p_208186_, double p_208187_) {
+@@ -153,8 +_,8 @@
+                     return Blocks.LAVA.defaultBlockState();
+                 } else {
+-                    int l = Math.floorDiv(i - 5, 16);
++                    int l = (i - 5) >> 4;
+                     int i1 = Math.floorDiv(j + 1, 12);
+-                    int j1 = Math.floorDiv(k - 5, 16);
++                    int j1 = (k - 5) >> 4;
+                     int k1 = Integer.MAX_VALUE;
+                     int l1 = Integer.MAX_VALUE;
+                     int i2 = Integer.MAX_VALUE;
+@@ -162,48 +_,30 @@
+                     long k2 = 0L;
+                     long l2 = 0L;
+ 
+-                    for (int i3 = 0; i3 <= 1; i3++) {
+-                        for (int j3 = -1; j3 <= 1; j3++) {
+-                            for (int k3 = 0; k3 <= 1; k3++) {
+-                                int l3 = l + i3;
+-                                int i4 = i1 + j3;
+-                                int j4 = j1 + k3;
+-                                int k4 = this.getIndex(l3, i4, j4);
+-                                long i5 = this.aquiferLocationCache[k4];
+-                                long l4;
+-                                if (i5 != Long.MAX_VALUE) {
+-                                    l4 = i5;
+-                                } else {
+-                                    RandomSource randomsource = this.positionalRandomFactory.at(l3, i4, j4);
+-                                    l4 = BlockPos.asLong(
+-                                        l3 * 16 + randomsource.nextInt(10), i4 * 12 + randomsource.nextInt(9), j4 * 16 + randomsource.nextInt(10)
+-                                    );
+-                                    this.aquiferLocationCache[k4] = l4;
+-                                }
+-
+-                                int i6 = BlockPos.getX(l4) - i;
+-                                int j5 = BlockPos.getY(l4) - j;
+-                                int k5 = BlockPos.getZ(l4) - k;
+-                                int l5 = i6 * i6 + j5 * j5 + k5 * k5;
+-                                if (k1 >= l5) {
+-                                    l2 = k2;
+-                                    k2 = j2;
+-                                    j2 = l4;
+-                                    i2 = l1;
+-                                    l1 = k1;
+-                                    k1 = l5;
+-                                } else if (l1 >= l5) {
+-                                    l2 = k2;
+-                                    k2 = l4;
+-                                    i2 = l1;
+-                                    l1 = l5;
+-                                } else if (i2 >= l5) {
+-                                    l2 = l4;
+-                                    i2 = l5;
+-                                }
+-                            }
+-                        }
+-                    }
++                    this.youer$updateCentres(l, i1, j1);
++                    for (long centre : this.youer$centres) {
++                        int dx = BlockPos.getX(centre) - i;
++                        int dy = BlockPos.getY(centre) - j;
++                        int dz = BlockPos.getZ(centre) - k;
++                        int distance = dx * dx + dy * dy + dz * dz;
++                        if (distance > i2) continue;
++                        if (distance > l1) {
++                            i2 = distance;
++                            l2 = centre;
++                            continue;
++                        }
++                        i2 = l1;
++                        l2 = k2;
++                        if (distance > k1) {
++                            l1 = distance;
++                            k2 = centre;
++                            continue;
++                        }
++                        l1 = k1;
++                        k2 = j2;
++                        k1 = distance;
++                        j2 = centre;
++                    }
+ 
+                     Aquifer.FluidStatus aquifer$fluidstatus1 = this.getAquiferStatus(j2);
+                     double d1 = similarity(k1, l1);
