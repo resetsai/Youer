@@ -92,8 +92,17 @@ public class ForcedChunkManager {
         boolean success;
         if (add) {
             success = tickets.add(ticketOwner, chunk, ticking);
-            if (success)
-                level.getChunk(chunkX, chunkZ);
+            if (success) {
+                try {
+                    level.getChunk(chunkX, chunkZ);
+                } catch (RuntimeException | Error failure) {
+                    if (tickets.remove(ticketOwner, chunk, ticking)) saveData.setDirty(true);
+                    throw failure;
+                }
+                // A ChunkEvent.Load listener may already have released this owner.
+                LongSet owned = tickets.getTickets(ticking).get(ticketOwner);
+                if (owned == null || !owned.contains(chunk)) return false;
+            }
         } else {
             success = tickets.remove(ticketOwner, chunk, ticking);
         }

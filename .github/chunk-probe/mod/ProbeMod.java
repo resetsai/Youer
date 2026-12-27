@@ -36,6 +36,11 @@ public final class ProbeMod {
     private static final ChunkPos TARGET = new ChunkPos(POS);
     private static final BlockPos LATE = new BlockPos(383, 145, 164);
     private static final ChunkPos LATE_CHUNK = new ChunkPos(LATE);
+    private static final ChunkPos REENTRANT = new ChunkPos(-6, 62);
+    private static final net.neoforged.neoforge.common.world.chunk.TicketController CONTROLLER =
+            new net.neoforged.neoforge.common.world.chunk.TicketController(
+                    net.minecraft.resources.ResourceLocation.parse("youer_probe:loading"));
+    private boolean controllerReleased;
     private boolean shuttingDown;
     private static final DeferredRegister<AttachmentType<?>> TYPES =
             DeferredRegister.create(NeoForgeRegistries.ATTACHMENT_TYPES, "youer_probe");
@@ -60,6 +65,8 @@ public final class ProbeMod {
     public ProbeMod(IEventBus modBus) {
         TYPES.register(modBus);
         BLOCKS.register(modBus);
+        modBus.addListener((net.neoforged.neoforge.common.world.chunk.RegisterTicketControllersEvent event) ->
+                event.register(CONTROLLER));
         var bus = NeoForge.EVENT_BUS;
         bus.addListener(this::spawners);
         bus.addListener(this::loaded);
@@ -95,6 +102,10 @@ public final class ProbeMod {
     }
 
     private void loaded(ChunkEvent.Load event) {
+        if (event.getChunk().getPos().equals(REENTRANT) && event.getLevel() instanceof ServerLevel level
+                && level.dimension().equals(Level.OVERWORLD)) {
+            controllerReleased = CONTROLLER.forceChunk(level, POS, REENTRANT.x, REENTRANT.z, false, true);
+        }
         if (!target(event)) return;
         if (!((ServerLevel)event.getLevel()).getServer().isSameThread()) mark("FAIL load thread");
         mark("LOAD");
@@ -475,6 +486,22 @@ public final class ProbeMod {
                 });
     }
 
+    private void verifyTicketOwners(ServerLevel level) {
+        var distance = level.getChunkSource().chunkMap.distanceManager;
+        var pos = new ChunkPos(64, 64);
+        var type = net.minecraft.server.level.TicketType.POST_TELEPORT;
+        java.util.concurrent.CompletableFuture.runAsync(() -> distance.addRegionTicketAtDistance(type, pos, 2, -291, true))
+                .orTimeout(5, java.util.concurrent.TimeUnit.SECONDS).join();
+        if (!distance.shouldForceTicks(pos.toLong())) mark("FAIL stale off-thread addition");
+        java.util.concurrent.CompletableFuture.runAsync(() -> distance.removeRegionTicketAtDistance(type, pos, 2, -291, true))
+                .orTimeout(5, java.util.concurrent.TimeUnit.SECONDS).join();
+        if (distance.shouldForceTicks(pos.toLong())) mark("FAIL stale off-thread removal");
+        if (CONTROLLER.forceChunk(level, POS, REENTRANT.x, REENTRANT.z, true, true)
+                || !controllerReleased || distance.shouldForceTicks(REENTRANT.toLong())) {
+            mark("FAIL forced chunk survived withdrawal in load event");
+        } else mark("OWNERS");
+    }
+
     private void tick(LevelTickEvent.Post event) {
         if (cancelledLight && event.getLevel() == probedLevel
                 && !probedLevel.getChunk(LATE_CHUNK.x, LATE_CHUNK.z).youer$deferLightSave) {
@@ -498,6 +525,7 @@ public final class ProbeMod {
             case 0 -> {
                 inhabited = chunk.getInhabitedTime();
                 var distance = source.chunkMap.distanceManager;
+                verifyTicketOwners(level);
                 if (!distance.addRegionTicketAtDistance(forced, TARGET, 2, -1337, true)
                         || distance.addRegionTicketAtDistance(forced, TARGET, 2, -1337, true)
                         || distance.addRegionTicketAtDistance(forced, TARGET, 2, -1337, false)) {
@@ -510,6 +538,11 @@ public final class ProbeMod {
                     mark("FAIL explicit ticket removal");
                 }
                 distance.removeAllTicketsFor(forced, 31, -1335);
+                // The unrelated chunk is pinned by Bukkit. Each unload must fail without
+                // consuming one tick of the POST_TELEPORT ticket at TARGET.
+                for (int i = 0; i < 7; ++i) {
+                    if (level.getWorld().unloadChunk(64, 64)) mark("FAIL unloaded plugin-pinned neighbour");
+                }
                 var scheduler = ((ca.spottedleaf.moonrise.patches.chunk_system.level.ChunkSystemServerLevel)(Object)level)
                         .moonrise$getChunkTaskScheduler();
                 var tickets = scheduler.chunkHolderManager.youer$getTicketsCopy(TARGET.toLong());

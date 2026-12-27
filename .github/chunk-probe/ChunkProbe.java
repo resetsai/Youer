@@ -355,6 +355,18 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
                 + " maxTickIntervalMs=" + samples[count - 1] / 1_000_000.0);
     }
 
+    private static org.bukkit.plugin.Plugin newTicketOwner() {
+        var type = org.bukkit.plugin.Plugin.class;
+        return (org.bukkit.plugin.Plugin)java.lang.reflect.Proxy.newProxyInstance(type.getClassLoader(),
+                new Class<?>[] { type }, (owner, method, args) -> switch (method.getName()) {
+                    case "isEnabled" -> true;
+                    case "hashCode" -> System.identityHashCode(owner);
+                    case "equals" -> owner == args[0];
+                    case "toString", "getName" -> "ProbeOwner";
+                    default -> throw new UnsupportedOperationException(method.getName());
+                });
+    }
+
     private void checkWorld() {
         world.addPluginChunkTicket(63, 64, this);
         world.addPluginChunkTicket(64, 64, this);
@@ -363,6 +375,12 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
         require(world.getPluginChunkTickets(63, 64).contains(this), "Missing plugin ticket");
         require(!world.addPluginChunkTicket(63, 64, this), "Duplicate plugin ticket accepted");
         require(world.getPluginChunkTickets().get(this).size() == 2, "Unexpected plugin ticket count");
+        var one = newTicketOwner();
+        var two = newTicketOwner();
+        require(world.addPluginChunkTicket(64, 64, one) && world.addPluginChunkTicket(64, 64, two)
+                && world.removePluginChunkTicket(64, 64, one)
+                && world.getPluginChunkTickets(64, 64).contains(two)
+                && world.removePluginChunkTicket(64, 64, two), "Same-class plugin owners interfered");
         require(Arrays.stream(world.getLoadedChunks()).anyMatch(c -> c.getX() == 63 && c.getZ() == 64), "Loaded chunk missing");
         require(source.isEntitiesLoaded(), "Missing entity snapshot");
         var first = world.getChunkAtAsync(63, 64, false, false);
@@ -371,6 +389,8 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
         require(world.getChunkAtAsync(63, 64, false, false).getNow(null) != null, "Shared mutable future");
         // Collide two positions in the direct-mapped cache, including a negative coordinate.
         Chunk alias = world.getChunkAt(-1, 64);
+        require(world.loadChunk(-1, 64, false), "Cannot retain generated terrain");
+        require(!world.loadChunk(8192, 8192, false), "Non-generating load created terrain");
         for (int repeat = 0; repeat < 32; ++repeat) {
             require(world.getChunkAtAsync(63, 64, false, false).getNow(null).getX() == 63, "Positive cache alias");
             require(world.getChunkAtAsync(-1, 64, false, false).getNow(null).getX() == -1, "Negative cache alias");
@@ -446,6 +466,10 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
         later(100, () -> {
             getLogger().info("CHUNK_PROBE Bukkit loads=" + loads + " unloads=" + unloads
                     + " entityLoads=" + entityLoads + " entityUnloads=" + entityUnloads + " teleports=" + teleports);
+            require(world.isChunkLoaded(-1, 64), "Manual load expired");
+            require(world.unloadChunk(-1, 64, true) && !world.isChunkLoaded(-1, 64), "Manual load leaked");
+            require(world.loadChunk(-1, 64, false), "Cold manual load missed persisted terrain");
+            world.unloadChunkRequest(-1, 64);
             require(!badThread, "An event was delivered off the main thread");
             require(!world.isChunkLoaded(63, 64) && world.isChunkGenerated(63, 64), "Stale cache or missing generated chunk");
             require(!world.isChunkGenerated(8192, 8192), "Missing terrain reported as generated");

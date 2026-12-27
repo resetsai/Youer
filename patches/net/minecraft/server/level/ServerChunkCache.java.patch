@@ -65,7 +65,7 @@
      public boolean isPositionTicking(long p_143240_) {
          ChunkHolder chunkholder = this.getVisibleChunkIfPresent(p_143240_);
          if (chunkholder == null) {
-@@ -303,6 +_,25 @@
+@@ -303,6 +_,21 @@
          this.chunkMap.close();
      }
  
@@ -76,15 +76,11 @@
 +        if (!scheduler.hasShutdown()) scheduler.chunkHolderManager.close(save && !this.level.youerNoSave, true);
 +    }
 +
-+    // CraftBukkit start - modelled on below
++    // Keep the extension point without advancing unrelated tickets between ticks.
 +    public void purgeUnload() {
-+        this.level.getProfiler().push("purge");
-+        this.distanceManager.purgeStaleTickets();
 +        this.runDistanceManagerUpdates();
-+        this.level.getProfiler().popPush("unload");
-+        this.chunkMap.tick(() -> true);
-+        this.level.getProfiler().pop();
-+        this.clearCache();
++        ((ca.spottedleaf.moonrise.patches.chunk_system.level.ChunkSystemServerLevel)(Object)this.level)
++                .moonrise$getChunkTaskScheduler().chunkHolderManager.processUnloads();
 +    }
 +    // CraftBukkit end
 +

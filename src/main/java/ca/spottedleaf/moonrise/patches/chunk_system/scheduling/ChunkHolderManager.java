@@ -114,6 +114,9 @@ public final class ChunkHolderManager {
     }
 
     public boolean processTicketUpdates(final int chunkX, final int chunkZ) {
+        if (!PlatformHooks.get().allowAsyncTicketUpdates()) {
+            TickThread.ensureTickThread("Cannot asynchronously process ticket updates");
+        }
         final int ticketShift = ThreadedTicketLevelPropagator.SECTION_SHIFT;
         final int ticketMask = (1 << ticketShift) - 1;
         final List<ChunkProgressionTask> scheduledTasks = new ArrayList<>();
@@ -440,6 +443,11 @@ public final class ChunkHolderManager {
 
     // NeoForge forcing is a property of the live ticket. Keep just one ticking
     // request per forced chunk, even when several mods hold it simultaneously.
+    private static final TicketType<net.minecraft.util.Unit> DELAYED_REMOVAL =
+            TicketType.create("delayed_removal", (a, b) -> 0, 1);
+    // Mutated under the ticket lock. Readers on every thread see the same effective state.
+    private final ConcurrentLong2ReferenceChainedHashTable<Boolean> forceTickets = new ConcurrentLong2ReferenceChainedHashTable<>();
+    // Only the tick thread touches the iteration list.
     private final it.unimi.dsi.fastutil.longs.LongOpenHashSet forcedChunks = new it.unimi.dsi.fastutil.longs.LongOpenHashSet();
 
     public boolean hasTickets() {
@@ -451,7 +459,7 @@ public final class ChunkHolderManager {
     }
 
     public boolean shouldForceTicks(final long key) {
-        return TickThread.isTickThread() ? this.forcedChunks.contains(key) : hasForceTicket(this.youer$getTicketsCopy(key));
+        return this.forceTickets.get(key) != null;
     }
 
     private static boolean hasForceTicket(final SortedArraySet<Ticket<?>> live) {
@@ -463,22 +471,29 @@ public final class ChunkHolderManager {
     }
 
     private void updateForced(final long key, final SortedArraySet<Ticket<?>> live, final boolean adding) {
-        if (!TickThread.isTickThread()) {
-            // An off-thread request can be superseded before the owner processes it.
-            this.world.getServer().scheduleOnMain(() -> {
-                if (this.taskScheduler.hasShutdown()) return;
-                final var snapshot = this.youer$getTicketsCopy(key);
-                this.updateForced(key, snapshot, hasForceTicket(snapshot));
-            });
-            return;
-        }
-        final var ticks = (ca.spottedleaf.moonrise.patches.chunk_tick_iteration.ChunkTickServerLevel)this.world;
         if (adding) {
+            if (this.forceTickets.putIfAbsent(key, Boolean.TRUE) != null) return;
+        } else {
+            if (!this.shouldForceTicks(key) || hasForceTicket(live) || this.forceTickets.remove(key) == null) return;
+        }
+        if (TickThread.isTickThread()) {
+            this.applyForced(key);
+        } else {
+            // Several changes may arrive before the main thread gets here. Always use
+            // the latest state. Do not resubmit if shutdown runs the callback inline.
+            this.world.getServer().scheduleOnMain(() -> {
+                if (TickThread.isTickThread() && !this.taskScheduler.hasShutdown()) this.applyForced(key);
+            });
+        }
+    }
+
+    private void applyForced(final long key) {
+        final var ticks = (ca.spottedleaf.moonrise.patches.chunk_tick_iteration.ChunkTickServerLevel)this.world;
+        if (this.shouldForceTicks(key)) {
             if (this.forcedChunks.add(key)) {
                 ticks.moonrise$addPlayerTickingRequest(CoordinateUtils.getChunkX(key), CoordinateUtils.getChunkZ(key));
             }
-        } else if (this.forcedChunks.contains(key) && !hasForceTicket(live)) {
-            this.forcedChunks.remove(key);
+        } else if (this.forcedChunks.remove(key)) {
             ticks.moonrise$removePlayerTickingRequest(CoordinateUtils.getChunkX(key), CoordinateUtils.getChunkZ(key));
         }
     }
@@ -718,12 +733,12 @@ public final class ChunkHolderManager {
             final int newLevel = getTicketLevelAt(ticketsAtChunk);
             // we should not change the ticket levels while the target region may be ticking
             if (oldLevel != newLevel) {
-                final Ticket<ChunkPos> unknownTicket = new Ticket<>(TicketType.UNKNOWN, level, new ChunkPos(chunk));
-                ((ChunkSystemTicket<ChunkPos>)(Object)unknownTicket).moonrise$setRemoveDelay(Math.max(1, TicketType.UNKNOWN.timeout));
-                if (ticketsAtChunk.add(unknownTicket)) {
+                final Ticket<net.minecraft.util.Unit> delayed = new Ticket<>(DELAYED_REMOVAL, level, net.minecraft.util.Unit.INSTANCE);
+                ((ChunkSystemTicket<?>)(Object)delayed).moonrise$setRemoveDelay(1L);
+                if (ticketsAtChunk.add(delayed)) {
                     this.addExpireCount(chunkX, chunkZ);
                 } else {
-                    throw new IllegalStateException("Should have been able to add " + unknownTicket + " to " + ticketsAtChunk);
+                    throw new IllegalStateException("Should have been able to add " + delayed + " to " + ticketsAtChunk);
                 }
             }
 
@@ -809,7 +824,35 @@ public final class ChunkHolderManager {
         }
     }
 
+    /**
+     * A synchronous Bukkit unload may release our one-tick removal guard at this
+     * position. It must not age another request or advance the autosave clock.
+     */
+    public void flushDelayedRemoval(final int x, final int z) {
+        TickThread.ensureTickThread("Cannot unload chunks off-main");
+        if (this.BLOCK_TICKET_UPDATES.get() == Boolean.TRUE) return;
+        final long key = CoordinateUtils.getChunkKey(x, z);
+        final ReentrantAreaLock.Node lock = this.ticketLockArea.lock(x, z);
+        try {
+            final SortedArraySet<Ticket<?>> live = this.tickets.get(key);
+            if (live != null) {
+                final int before = getTicketLevelAt(live);
+                final int count = live.size();
+                if (live.removeIf(ticket -> ticket.getType() == DELAYED_REMOVAL)) {
+                    for (int i = live.size(); i < count; ++i) this.removeExpireCount(x, z);
+                    final int after = getTicketLevelAt(live);
+                    if (live.isEmpty()) this.tickets.remove(key);
+                    if (before != after) this.updateTicketLevel(key, after);
+                }
+            }
+        } finally {
+            if (lock != null) this.ticketLockArea.unlock(lock);
+        }
+        this.processTicketUpdates();
+    }
+
     public void tick() {
+        TickThread.ensureTickThread("Cannot expire tickets off-main");
         ++this.currentTick;
 
         final int sectionShift = ((ChunkSystemServerLevel)this.world).moonrise$getRegionChunkShift();
@@ -1427,7 +1470,7 @@ public final class ChunkHolderManager {
         }
         final boolean isTickThread = TickThread.isTickThread();
 
-        if (!PlatformHooks.get().allowAsyncTicketUpdates() && isTickThread) {
+        if (!isTickThread && !PlatformHooks.get().allowAsyncTicketUpdates()) {
             TickThread.ensureTickThread("Cannot asynchronously process ticket updates");
         }
 

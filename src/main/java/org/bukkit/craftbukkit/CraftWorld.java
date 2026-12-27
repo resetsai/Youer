@@ -63,7 +63,6 @@ import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.GameRules;
 import net.minecraft.world.level.biome.Climate;
 import net.minecraft.world.level.chunk.ChunkAccess;
-import net.minecraft.world.level.chunk.ImposterProtoChunk;
 import net.minecraft.world.level.chunk.status.ChunkStatus;
 import net.minecraft.world.level.levelgen.structure.StructureStart;
 import net.minecraft.world.phys.AABB;
@@ -377,10 +376,10 @@ public class CraftWorld extends CraftRegionAccessor implements World {
     @Override
     public boolean unloadChunkRequest(int x, int z) {
         org.spigotmc.AsyncCatcher.catchOp("chunk unload"); // Spigot
-        if (this.isChunkLoaded(x, z)) {
-            this.world.getChunkSource().removeRegionTicket(TicketType.PLUGIN, new ChunkPos(x, z), 0, Unit.INSTANCE); // Paper
-        }
-
+        var source = this.world.getChunkSource();
+        var pos = new ChunkPos(x, z);
+        source.removeRegionTicket(TicketType.BUKKIT_LOAD, pos, 0, Unit.INSTANCE);
+        source.removeRegionTicket(TicketType.PLUGIN, pos, 0, Unit.INSTANCE);
         return true;
     }
 
@@ -393,12 +392,14 @@ public class CraftWorld extends CraftRegionAccessor implements World {
 
         boolean previouslyVetoed = chunk.mustNotSave;
         chunk.mustNotSave = !save;
-        this.unloadChunkRequest(x, z);
-
-        this.world.getChunkSource().purgeUnload();
-        boolean unloaded = !this.isChunkLoaded(x, z);
-        if (!unloaded) chunk.mustNotSave = previouslyVetoed;
-        return unloaded;
+        try {
+            this.unloadChunkRequest(x, z);
+            ((ChunkSystemServerLevel)(Object)this.world).moonrise$getChunkTaskScheduler()
+                    .chunkHolderManager.flushDelayedRemoval(x, z);
+            return !this.isChunkLoaded(x, z);
+        } finally {
+            if (this.isChunkLoaded(x, z)) chunk.mustNotSave = previouslyVetoed;
+        }
     }
 
     @Override
@@ -436,7 +437,8 @@ public class CraftWorld extends CraftRegionAccessor implements World {
         if (chunk == null) return false;
         var players = ((ChunkSystemChunkHolder)(Object)playerChunk).moonrise$getPlayers(false);
         if (!players.isEmpty()) {
-            var packet = new ClientboundLevelChunkWithLightPacket(chunk, this.world.getLightEngine(), null, null);
+            var packet = chunk.getAuxLightManager(chunk.getPos()).sendLightDataTo(
+                    new ClientboundLevelChunkWithLightPacket(chunk, this.world.getLightEngine(), null, null));
             for (ServerPlayer player : players) if (player.connection != null) player.connection.send(packet);
         }
         return true;
@@ -476,20 +478,18 @@ public class CraftWorld extends CraftRegionAccessor implements World {
     public boolean loadChunk(int x, int z, boolean generate) {
         org.spigotmc.AsyncCatcher.catchOp("chunk load"); // Spigot
         warnUnsafeChunk("loading a faraway chunk", x, z); // Paper
-        ChunkAccess chunk = this.world.getChunkSource().getChunk(x, z, generate || isChunkGenerated(x, z) ? ChunkStatus.FULL : ChunkStatus.EMPTY, true); // Paper
-
-        // If generate = false, but the chunk already exists, we will get this back.
-        if (chunk instanceof ImposterProtoChunk) {
-            // We then cycle through again to get the full chunk immediately, rather than after the ticket addition
-            chunk = this.world.getChunkSource().getChunk(x, z, ChunkStatus.FULL, true);
+        var source = this.world.getChunkSource();
+        ChunkAccess chunk = source.getChunkAtIfLoadedImmediately(x, z);
+        if (chunk == null) {
+            if (!generate) {
+                ChunkAccess present = source.getChunk(x, z, ChunkStatus.EMPTY, true);
+                if (present == null || present.getPersistedStatus() != ChunkStatus.FULL) return false;
+            }
+            chunk = source.getChunk(x, z, ChunkStatus.FULL, true);
         }
-
-        if (chunk instanceof net.minecraft.world.level.chunk.LevelChunk) {
-            this.world.getChunkSource().addRegionTicket(TicketType.PLUGIN, new ChunkPos(x, z), 0, Unit.INSTANCE); // Paper
-            return true;
-        }
-
-        return false;
+        if (!(chunk instanceof net.minecraft.world.level.chunk.LevelChunk)) return false;
+        source.addRegionTicket(TicketType.BUKKIT_LOAD, chunk.getPos(), 0, Unit.INSTANCE);
+        return true;
     }
 
     @Override

@@ -105,8 +105,11 @@ abstract class ServerChunkCacheMixin extends ChunkSource implements ChunkSystemS
 
         if (TickThread.isTickThreadFor(this.level, chunkX, chunkZ)) {
             ChunkTaskScheduler.pushChunkWait(this.level, chunkX, chunkZ);
-            this.mainThreadProcessor.managedBlock(completable::isDone);
-            ChunkTaskScheduler.popChunkWait();
+            try {
+                this.mainThreadProcessor.managedBlock(completable::isDone);
+            } finally {
+                ChunkTaskScheduler.popChunkWait();
+            }
         }
 
         final ChunkAccess ret = completable.join();

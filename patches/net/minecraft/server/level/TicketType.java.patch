@@ -9,12 +9,14 @@
      private final String name;
      private final Comparator<T> comparator;
      public long timeout;
-@@ -17,6 +_,8 @@
+@@ -17,6 +_,10 @@
      public static final TicketType<BlockPos> PORTAL = create("portal", Vec3i::compareTo, 300);
      public static final TicketType<Integer> POST_TELEPORT = create("post_teleport", Integer::compareTo, 5);
      public static final TicketType<ChunkPos> UNKNOWN = create("unknown", Comparator.comparingLong(ChunkPos::toLong), 1);
-+    public static final TicketType<Unit> PLUGIN = create("plugin", (a, b) -> 0); // CraftBukkit
-+    public static final TicketType<org.bukkit.plugin.Plugin> PLUGIN_TICKET = create("plugin_ticket", (plugin1, plugin2) -> plugin1.getClass().getName().compareTo(plugin2.getClass().getName())); // CraftBukkit
++    public static final TicketType<Unit> PLUGIN = create("plugin", (a, b) -> 0, 20); // Temporary asynchronous load
++    public static final TicketType<Unit> BUKKIT_LOAD = create("bukkit_load", (a, b) -> 0); // Until unloadChunk
++    public static final TicketType<org.bukkit.plugin.Plugin> PLUGIN_TICKET = create("plugin_ticket",
++            (a, b) -> com.google.common.collect.Ordering.arbitrary().compare(a, b));
  
      public static <T> TicketType<T> create(String p_9463_, Comparator<T> p_9464_) {
          return new TicketType<>(p_9463_, p_9464_, 0L);
