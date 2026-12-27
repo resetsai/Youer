@@ -132,8 +132,6 @@ public class YouerConfig {
     public static String deepseek_command;
     public static String deepseek_all_command;
     public static String deepseek_chatformat;
-    /** Base URL of the online PulseGrasp report service; empty disables uploading. */
-    public static String pulsegrasp_uploadBaseUrl;
     public static boolean custom_no_villager;
     public static boolean custom_entity_tp_end;
     public static boolean custom_entity_tp_nether;
@@ -386,8 +384,6 @@ public class YouerConfig {
         deepseek_command = getString("deepseek.command", "ai");
         deepseek_all_command = getString("deepseek.all_command", "ai-all");
         deepseek_chatformat = getString("deepseek.chatformat", "<小小墨> %s");
-
-        pulsegrasp_uploadBaseUrl = getString("pulsegrasp.upload.url", "");
 
         custom_no_villager = getBoolean("custom.no_villager", false);
         custom_entity_tp_end = getBoolean("custom.entity_tp_end", true);

@@ -4,13 +4,10 @@ import com.google.gson.GsonBuilder;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
-import com.mohistmc.youer.api.ChatComponentAPI;
 import com.mohistmc.youer.util.I18n;
-import java.io.FileWriter;
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.Paths;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
@@ -18,12 +15,12 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
+import java.util.logging.Level;
 import org.bukkit.Bukkit;
 
 /**
  * PulseGrasp — server-side diagnostic system: samples tick / entity / block-entity timing,
- * TPS-MSPT-Ping vitals and packet traffic, then writes a merged JSON report and uploads it.
- * A run is always {@link #GRASP_DURATION_MS} long and ends on its own — there is no manual stop.
+ * TPS-MSPT-Ping vitals and packet traffic. Reports are saved locally as JSON.
  */
 public class PulseGrasp {
 
@@ -32,10 +29,7 @@ public class PulseGrasp {
     /** Bounds for a custom duration passed to /pulsegrasp start. */
     public static final long MIN_DURATION_MS = 5_000L;
     public static final long MAX_DURATION_MS = 600_000L;
-    /**
-     * Runs have to be spaced out because the report service accepts one upload per minute per IP.
-     * A 30s run uploads at t+30, so a 60s gap between starts puts uploads exactly 60s apart.
-     */
+    /** Minimum time between the starts of two profiling sessions. */
     public static final long START_COOLDOWN_MS = 60_000L;
     /** Action-bar refresh period, and the countdown resolution. */
     private static final long PROGRESS_INTERVAL_MS = 1_000L;
@@ -206,11 +200,7 @@ public class PulseGrasp {
         return "§a" + "■".repeat((int) filled) + "§7" + "□".repeat(PROGRESS_BAR_LENGTH - (int) filled);
     }
 
-    /**
-     * End the run: build the report on a background thread and return immediately.
-     * Upload runs on its own thread because the next start joins the diagnose thread,
-     * so a slow network must not be part of it.
-     */
+    /** Stop profiling and write the report off the server thread. */
     private synchronized boolean stopGraspAndDiagnose() {
         if (!grasping) return false;
         grasping = false;
@@ -230,12 +220,7 @@ public class PulseGrasp {
         asyncProfiler.stop();
         observableProfiler.stop();
         String requester = startUuid;
-        diagnoseThread = new Thread(() -> {
-            Report report = diagnose();
-            Thread upload = new Thread(() -> publish(report, requester), "PulseGrasp-Upload");
-            upload.setDaemon(true);
-            upload.start();
-        }, "PulseGrasp-Diagnose");
+        diagnoseThread = new Thread(() -> saveReport(diagnose(), requester), "PulseGrasp-Diagnose");
         diagnoseThread.setDaemon(true); // don't block server shutdown
         diagnoseThread.start();
         return true;
@@ -258,103 +243,28 @@ public class PulseGrasp {
         return serverThread != null ? serverThread.getId() : Thread.currentThread().getId();
     }
 
-    /**
-     * Publish the report: upload it and hand the share link to the player. Only when the upload
-     * does not go through (failed, or uploading is switched off) is the JSON written to disk, so
-     * a normal run leaves no file behind on the server.
-     */
-    private void publish(Report report, String uuid) {
+    private void saveReport(Report report, String uuid) {
         if (report == null) {
-            // the report never got built, so there is nothing to upload or save
             Bukkit.getLogger().warning(I18n.as("pulsegrasp.build.failed.log"));
             notifyPlayer(uuid, I18n.as("pulsegrasp.build.failed"));
             return;
         }
 
-        String url = null;
-        String error = null;
-        if (PulseGraspUploader.isEnabled()) {
-            try {
-                url = PulseGraspUploader.upload(report.json());
-            } catch (Throwable t) {
-                error = PulseGraspUploader.describeFailure(t);
-                // full detail (endpoint, payload size, stack trace) for the operator
-                Bukkit.getLogger().warning("[PulseGrasp] upload failed: url=" + PulseGraspUploader.uploadUrl()
-                        + " size=" + humanSize(report.json().getBytes(StandardCharsets.UTF_8).length) + " cause=" + t);
-            }
-        } else {
-            Bukkit.getLogger().info(I18n.as("pulsegrasp.upload.disabled.log"));
-        }
-
-        if (url != null) {
-            // the online report is the deliverable — nothing needs to stay on the server
-            Bukkit.getLogger().info(I18n.as("pulsegrasp.upload.done.log", url));
-            notifyUploadLink(uuid, url);
-            return;
-        }
-
-        // upload failed or is switched off, so the report has to survive locally
-        Path path = saveLocally(report);
-        if (path == null) {
-            // neither route worked — the report is gone, and only the console keeps the detail
-            Bukkit.getLogger().warning(I18n.as("pulsegrasp.save.failed.log"));
+        Path path = Path.of(report.fileName());
+        try {
+            Files.writeString(path, report.json());
+        } catch (IOException e) {
+            Bukkit.getLogger().log(Level.WARNING, I18n.as("pulsegrasp.save.failed.log"), e);
             notifyPlayer(uuid, I18n.as("pulsegrasp.save.failed"));
             return;
         }
 
         Bukkit.getLogger().info(I18n.as("pulsegrasp.done.log", path));
-        if (error != null) {
-            Bukkit.getLogger().warning(I18n.as("pulsegrasp.upload.failed.log", error));
-            notifyPlayer(uuid,
-                    I18n.as("pulsegrasp.upload.failed", error),
-                    I18n.as("pulsegrasp.done", path.toString()));
-        } else {
-            notifyPlayer(uuid, I18n.as("pulsegrasp.done", path.toString()));
-        }
+        notifyPlayer(uuid, I18n.as("pulsegrasp.done", path.toString()));
     }
 
-    /** Write the report to the working directory; null when the write itself fails. */
-    private static Path saveLocally(Report report) {
-        Path path = Paths.get(report.fileName());
-        try (FileWriter writer = new FileWriter(path.toFile())) {
-            writer.write(report.json());
-        } catch (IOException e) {
-            e.printStackTrace();
-            return null;
-        }
-        return path;
-    }
-
-    /** Human-readable size for the failure log. */
-    private static String humanSize(long bytes) {
-        if (bytes < 1024) {
-            return bytes + "B";
-        }
-        if (bytes < 1024 * 1024) {
-            return String.format("%.1fKB", bytes / 1024.0);
-        }
-        return String.format("%.2fMB", bytes / (1024.0 * 1024.0));
-    }
-
-    /** Send lines to the requesting player; no-op for console or offline players. */
-    private void notifyPlayer(String uuid, String... messages) {
-        withPlayer(uuid, player -> {
-            for (String message : messages) {
-                player.sendMessage(message);
-            }
-        });
-    }
-
-    /**
-     * Send the share link as a clickable component. Minecraft does not linkify plain text,
-     * so the URL needs an explicit OPEN_URL click event.
-     */
-    private void notifyUploadLink(String uuid, String url) {
-        withPlayer(uuid, player -> ChatComponentAPI.sendClickOpenURLChat(
-                player,
-                I18n.as("pulsegrasp.upload.done", url),
-                I18n.as("pulsegrasp.upload.hover"),
-                url));
+    private void notifyPlayer(String uuid, String message) {
+        withPlayer(uuid, player -> player.sendMessage(message));
     }
 
     /** Run the action with the requesting player on the server thread; no-op when absent. */
@@ -537,10 +447,6 @@ public class PulseGrasp {
         return packetProfiler;
     }
 
-    /**
-     * Build the report in memory. It is only written to disk if the upload does not go through,
-     * so the payload and the fallback file name are returned together.
-     */
     private Report diagnose() {
         long durationMs = System.currentTimeMillis() - graspStartMs;
         String timestamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd_HH-mm-ss"));
@@ -619,7 +525,6 @@ public class PulseGrasp {
         }
     }
 
-    /** A built report: the JSON payload plus the file name to fall back to. */
     private record Report(String json, String fileName) {
     }
 
