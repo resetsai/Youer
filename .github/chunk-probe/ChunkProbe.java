@@ -118,14 +118,24 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
         }
     }
 
+    private void checkNoWarpPlayer(java.util.UUID id) {
+        require(Bukkit.getPlayer(id) == null && Bukkit.getPlayerExact("WarpCI") == null
+                && Bukkit.getOnlinePlayers().stream().noneMatch(player -> player.getUniqueId().equals(id))
+                && world.getEntity(id) == null && warpWorld.getEntity(id) == null
+                && world.getPlayers().stream().noneMatch(player -> player.getUniqueId().equals(id)),
+                "Previous rejected player was still registered");
+    }
+
     @EventHandler public void spawn(org.spigotmc.event.player.PlayerSpawnLocationEvent event) {
         if (event.getPlayer().getName().equals("WarpCI")) {
             ++warpLogins;
             var id = event.getPlayer().getUniqueId();
-            require(Bukkit.getPlayer(id) == null && Bukkit.getPlayerExact("WarpCI") == null
-                    && world.getEntity(id) == null && warpWorld.getEntity(id) == null
-                    && world.getPlayers().stream().noneMatch(player -> player.getUniqueId().equals(id)),
-                    "Previous rejected player was still registered");
+            checkNoWarpPlayer(id);
+            if (warpLogins == 1) later(1, () -> {
+                checkNoWarpPlayer(id);
+                require(warpJoins == 0, "Rejected player reached join");
+                getLogger().info("CHUNK_PROBE LOGIN_CLEAN");
+            });
             event.setSpawnLocation(new Location(world, 136.5, -60, 136.5));
         }
         if (event.getPlayer().getName().equals("ChunkCI")) {
@@ -813,7 +823,10 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
     }
 
     private static void require(boolean valid, String why) {
-        if (!valid) throw new AssertionError(why);
+        if (!valid) {
+            System.err.println("CHUNK_PROBE FAIL " + why);
+            throw new AssertionError(why);
+        }
     }
 
     private void later(long delay, Runnable task) {

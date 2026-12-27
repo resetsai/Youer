@@ -522,7 +522,7 @@
          this.server.getCustomBossEvents().onPlayerDisconnect(p_11287_);
          UUID uuid = p_11287_.getUUID();
          ServerPlayer serverplayer = this.playersByUUID.get(uuid);
-@@ -376,13 +_,90 @@
+@@ -376,13 +_,95 @@
              this.advancements.remove(uuid);
          }
  
@@ -550,6 +550,8 @@
 +
 +    private void youer$rejectLogin(ServerPlayer player, ServerGamePacketListenerImpl connection) {
 +        player.supressTrackerForLogin = false;
++        this.youer$canPlayerLogin$entity.compareAndSet(player, null);
++        if (this.getPlayerForLogin$player == player) this.getPlayerForLogin$player = null;
 +        this.players.removeIf(current -> current == player);
 +        String name = player.getScoreboardName().toLowerCase(java.util.Locale.ROOT);
 +        if (this.playersByName.get(name) == player) this.playersByName.remove(name);
@@ -560,10 +562,13 @@
 +            this.advancements.remove(id);
 +        }
 +        try {
-+            ServerLevel owner = player.serverLevel();
-+            if (owner.getEntity(id) == player) owner.removePlayerImmediately(player, Entity.RemovalReason.DISCARDED);
 +            player.getAdvancements().stopListening();
-+            player.retireScheduler();
++            ServerLevel owner = player.serverLevel();
++            try {
++                if (owner.getEntity(id) == player) owner.removePlayerImmediately(player, Entity.RemovalReason.DISCARDED);
++            } finally {
++                player.retireScheduler();
++            }
 +        } finally {
 +            connection.youer$abortAdmission(false);
 +        }

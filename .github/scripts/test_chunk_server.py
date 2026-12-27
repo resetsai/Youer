@@ -51,6 +51,11 @@ def boot(root, phase, port, releases, migrate=False):
                                 match = re.search(rb"CHUNK_PROBE WARP_READY ([a-z0-9._:/-]+)", log.read_bytes())
                                 if match:
                                     rejected_login(port)
+                                    clean = time.monotonic() + 10
+                                    while b"CHUNK_PROBE LOGIN_CLEAN" not in log.read_bytes():
+                                        if process.poll() is not None or time.monotonic() > clean:
+                                            raise AssertionError("Rejected player cleanup did not complete")
+                                        time.sleep(0.05)
                                     warp(port, match[1].decode("ascii"))
                                     break
                                 time.sleep(0.1)
@@ -158,7 +163,7 @@ def boot(root, phase, port, releases, migrate=False):
             or (phase != "legacy" and "Moonrise chunk scheduler, region I/O and Starlight enabled" not in output)
             or (migrate and f"CHUNK_PROBE MIGRATION {phase}" not in output)
             or any(error in output for error in (
-                "CHUNK_PROBE FAIL", "Exception stopping the server", "Failed to save chunk",
+                "CHUNK_PROBE FAIL", "Could not pass event", "Exception stopping the server", "Failed to save chunk",
                 "Failed to save level", "Exception in server tick loop",
                 "Could not save data", "Mixin apply failed", "Exception when flushing regions", "Incomplete region flush", "Failed to save entity data", "Failed to save poi data",
             ))):

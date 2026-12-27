@@ -1203,7 +1203,7 @@
              InteractionResult interactionresult = this.player.gameMode.useItem(this.player, serverlevel, itemstack, interactionhand);
              if (interactionresult.shouldSwing()) {
                  this.player.swing(interactionhand, true);
-@@ -1178,24 +_,78 @@
+@@ -1178,24 +_,87 @@
  
      @Override
      public void onDisconnect(DisconnectionDetails p_350554_) {
@@ -1236,15 +1236,24 @@
 +        this.connection.setReadOnly();
 +        this.connection.send(new net.minecraft.network.protocol.common.ClientboundDisconnectPacket(reason),
 +                net.minecraft.network.PacketSendListener.thenRun(() -> this.connection.disconnect(details)));
-+        if (joined) {
-+            this.onDisconnect(details);
-+        } else {
-+            this.processedDisconnect = true;
-+            this.chatMessageChain.close();
-+            this.player.disconnect();
-+            super.onDisconnect(details, null);
++        try {
++            if (joined) {
++                this.onDisconnect(details);
++            } else {
++                this.processedDisconnect = true;
++                this.chatMessageChain.close();
++                try {
++                    this.player.disconnect();
++                    this.player.getBukkitEntity().disconnect(null);
++                } finally {
++                    this.cserver.getScoreboardManager().removePlayer(this.player.getBukkitEntity());
++                    this.player.getTextFilter().leave();
++                    super.onDisconnect(details, null);
++                }
++            }
++        } finally {
++            this.server.scheduleOnMain(this.connection::handleDisconnection);
 +        }
-+        this.server.scheduleOnMain(this.connection::handleDisconnection);
 +    }
 +
 +
