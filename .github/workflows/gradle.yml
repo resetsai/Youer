@@ -187,22 +187,27 @@ jobs:
         name: chunk-terrain
         path: terrain-results
 
-    - name: Profile Youer chunk generation and loading with JFR
+    - name: Profile six-player tracking and chunk workloads with JFR
       if: >-
         inputs.profile || (github.event_name == 'push' && contains(github.event.head_commit.message, 'Profile-Server: ephemeral'))
       timeout-minutes: 30
       run: |
         ./gradlew --no-configuration-cache -I .github/chunk-probe/probe.gradle :youer:chunkBenchmarkJar
+        python3 -u .github/scripts/check_players.py --accept-eula \
+          --youer projects/youer/build/libs/*-server.jar --fixtures projects/youer/build/benchmark \
+          --profile --drivers bukkit --servers youer
         python3 -u .github/scripts/benchmark_chunks.py --accept-eula \
           --youer projects/youer/build/libs/*-server.jar --fixtures projects/youer/build/benchmark \
           --profile --servers youer --rounds 5 --side 10 --support --direct
 
     - name: Preserve aggregated method and allocation samples
-      if: always() && hashFiles('profile-results.json') != ''
+      if: always() && (hashFiles('profile-results.json') != '' || hashFiles('players-profile.json') != '')
       uses: actions/upload-artifact@v6
       with:
         name: chunk-profile
-        path: profile-results.json
+        path: |
+          profile-results.json
+          players-profile.json
 
     - name: Compare worker and population settings
       if: >-

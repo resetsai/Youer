@@ -27,6 +27,7 @@ abstract class PlayerWorkload {
     private int start;
     private int windows;
     private long cpu, main, bytes, wall, gc, previous;
+    private jdk.jfr.Recording recording;
     private boolean moving, done;
     private int wait = 35;
 
@@ -81,7 +82,7 @@ abstract class PlayerWorkload {
         wall = previous = System.nanoTime();
     }
 
-    private void sample() {
+    private void sample() throws java.io.IOException {
         long now = System.nanoTime();
         elapsed[age - start - 1] = now - previous;
         previous = now;
@@ -109,6 +110,13 @@ abstract class PlayerWorkload {
         start = 0;
         if (windows == WINDOWS) {
             if (moving) {
+                if (recording != null) {
+                    try (var active = recording) {
+                        active.stop();
+                        active.dump(Path.of("players.jfr"));
+                    }
+                    recording = null;
+                }
                 for (int i = 0; i < CLIENTS; ++i) signal(i, token + "-pause");
                 exitStep = 1;
             } else {
@@ -178,6 +186,12 @@ abstract class PlayerWorkload {
             if (!clientsReady) {
                 if (age % 5 != 0 || !Files.exists(Path.of("clients.ready"))) return;
                 clientsReady = true;
+                if (Boolean.getBoolean("bench.profile")) {
+                    recording = new jdk.jfr.Recording();
+                    recording.enable("jdk.ExecutionSample").withPeriod(java.time.Duration.ofMillis(2)).withStackTrace();
+                    recording.enable("jdk.ObjectAllocationSample").with("throttle", "80/s").withStackTrace();
+                    recording.start();
+                }
                 System.out.println("PLAYER_BENCH WARMUP");
             }
             for (int i = 0; i < CLIENTS; ++i) {

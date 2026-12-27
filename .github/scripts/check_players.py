@@ -15,7 +15,7 @@ import threading
 import time
 import uuid
 
-from benchmark_chunks import install, run
+from benchmark_chunks import install, run, profile
 from chunk_client import read_int, session
 from test_chunk_server import write
 
@@ -73,6 +73,7 @@ max-tick-time=90000
         active, paired, loaded, centers = {}, set(), set(), set()
         location, next_move, steps, direction = None, 0, 0, 1
         approach, approach_time, before_walk = 0, 0, None
+        before_packet, after_walk, sampled_chunks = None, None, None
         phase, early, batches, corrections, removed = "spawn", 0, 0, 0, 0
         name = f"PerfClient{index}"
         pause, finish = (self.token + "-pause").encode(), (self.token + "-finish").encode()
@@ -91,10 +92,13 @@ max-tick-time=90000
                 # Vanilla can wait for an actual player section change before updating
                 # an existing stationary entity. Walk the same short round trip in every
                 # engine, before the correctness barrier and outside all sample windows.
-                if phase in ("home", "away", "returned") and approach < 21 and now >= approach_time:
+                if (phase in ("home", "away", "returned") and approach < 21 and now >= approach_time
+                        and (phase == "away" or footprint <= loaded)):
                     x, y, z = location
                     step = 0 if approach == 0 else (1 if approach <= 10 else -1)
                     if approach == 0 or (int(x + step) >> 4, int(z) >> 4) in loaded:
+                        if phase == "home" and approach == 0:
+                            before_packet = len(active)
                         if phase == "home" and approach == 1:
                             before_walk = len(active)
                         location = x + step, y, z
@@ -102,12 +106,16 @@ max-tick-time=90000
                         approach += 1
                         approach_time = now + 0.1
                 if approach == 21 and now >= approach_time:
+                    if phase == "home" and after_walk is None:
+                        after_walk = len(active)
                     if phase in ("home", "returned") and len(active) == len(expected) and footprint <= loaded:
                         confirm("ready" if phase == "home" else "returned")
                     if (phase == "away" and not active and not footprint.intersection(loaded)
                             and (int(center) >> 4, int(away[2]) >> 4) in loaded):
                         confirm("away")
                 moving = phase == "home" and self.move.is_set()
+                if moving and sampled_chunks is None:
+                    sampled_chunks = len(loaded)
                 if moving and now >= next_move:
                     x, y, z = location
                     if abs(x - center) == 11:
@@ -195,7 +203,8 @@ max-tick-time=90000
                     self.stop.wait(15)
                     return dict(client=index, stands=len(active), early=early, moves=steps, batches=batches,
                                 centers=len(centers), corrections=corrections, removed=removed,
-                                paired_again=len(paired), before_walk=before_walk)
+                                paired_again=len(paired), before_packet=before_packet, before_walk=before_walk,
+                                after_walk=after_walk, sampled_chunks=sampled_chunks)
                 self.progress[index] = (phase, len(active), removed, len(loaded), len(footprint - loaded), steps, approach)
         raise AssertionError(f"{name} stopped before final marker")
 
@@ -289,21 +298,29 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--accept-eula", required=True, action="store_true",
                         help="You must have agreed to https://aka.ms/MinecraftEULA")
-    for option in ("original", "youer", "fixtures"):
+    parser.add_argument("--original", type=Path)
+    parser.add_argument("--profile", action="store_true", help="Collect diagnostic profiles outside comparative runs")
+    parser.add_argument("--drivers", nargs="+", choices=tuple(SERVERS), default=tuple(SERVERS))
+    parser.add_argument("--reverse", action="store_true", help="Reverse the JVM order in each driver")
+    for option in ("youer", "fixtures"):
         parser.add_argument("--" + option, type=Path, required=True)
     parser.add_argument("--servers", choices=("youer", "original", "paper", "purpur", "neoforge"), nargs="+")
     parser.add_argument("--layout", choices=("dense", "spread"), nargs="+", default=("spread", "dense"))
     args = parser.parse_args()
-    args.profile, args.rounds, args.side = False, 0, 0
+    if not args.original and (not args.servers or "original" in args.servers):
+        parser.error("--original is required when the baseline is selected")
+    args.rounds, args.side = 0, 0
+    destination = Path("players-profile.json" if args.profile else "players-results.json")
     environment = dict(cpu=os.cpu_count(), platform=platform.platform(), commit=os.getenv("GITHUB_SHA"),
-                       players=CLIENTS, entities=CLIENTS * PER_CLIENT, distance=4, seed=417109)
+                       players=CLIENTS, profiled=args.profile, reverse=args.reverse, entities=CLIENTS * PER_CLIENT, distance=4, seed=417109)
     if Path("/proc/cpuinfo").exists():
         environment["model"] = next(line for line in Path("/proc/cpuinfo").read_text().splitlines() if line.startswith("model name"))
     print("PLAYERS ENV", environment, flush=True)
     results, failures = {}, []
     for layout in args.layout:
-        for driver, variants in SERVERS.items():
-            for flavor in variants:
+        for driver in args.drivers:
+            variants = SERVERS[driver]
+            for flavor in (reversed(variants) if args.reverse else variants):
                 if args.servers and flavor not in args.servers:
                     continue
                 label = f"{layout}/{driver}/{flavor}"
@@ -318,7 +335,14 @@ def main():
                                     "-Dbench.session=" + clients.token)
                         output = run(root, launch, flavor, "players", args, settings, clients=clients)
                         entry.update(summarize(output, clients.results))
+                        if args.profile:
+                            for values in entry["summary"].values():
+                                values["comparable"] = False
+                            entry["profile"] = profile(root / "players.jfr", require_worker=False)
                         early = sum(row["early"] for row in clients.results)
+                        print("PLAYERS APPROACH", label, "before_packet", [row["before_packet"] for row in clients.results],
+                              "after_walk", [row["after_walk"] for row in clients.results],
+                              "chunks", [row["sampled_chunks"] for row in clients.results], flush=True)
                         print("PLAYERS CHECK", label, "moves", [row["moves"] for row in clients.results],
                               "before_walk", [row["before_walk"] for row in clients.results],
                               "paired", sum(row["stands"] for row in clients.results),
@@ -334,7 +358,7 @@ def main():
                     print("PLAYERS ERROR", label, repr(error), flush=True)
                     failures.append(label)
                 finally:
-                    Path("players-results.json").write_text(json.dumps(dict(environment=environment, results=results), indent=2) + "\n")
+                    destination.write_text(json.dumps(dict(environment=environment, results=results), indent=2) + "\n")
     if failures:
         raise SystemExit(f"Incomplete or invalid runs: {failures}")
 

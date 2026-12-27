@@ -119,7 +119,7 @@ def parse(output):
     return rows
 
 
-def profile(path):
+def profile(path, require_worker=True):
     # The disposable recording only enables two events. Keep aggregated method names and counts.
     output = subprocess.check_output(["jfr", "print", "--json", "--stack-depth", "14",
                                       "--events", "jdk.ExecutionSample,jdk.ObjectAllocationSample", str(path)], timeout=120)
@@ -140,10 +140,12 @@ def profile(path):
         else:
             categories["allocation_bytes"][value["objectClass"]["name"]] += value["weight"]
             caller = next((name(f) for f in frames if name(f).startswith(
-                ("ca.spottedleaf.", "net.minecraft.", "net.neoforged.", "org.bukkit.", "com.mohistmc."))), None)
+                ("ca.spottedleaf.", "net.minecraft.", "net.neoforged.", "org.bukkit.", "com.mohistmc.", "org.spigotmc.", "io.papermc."))), None)
             if caller:
                 categories["allocation_site_bytes"][caller] += value["weight"]
-    if not categories.get("main_leaf") or not categories.get("worker_leaf"):
+                if (value.get("eventThread") or {}).get("javaName") == "Server thread":
+                    categories["main_allocation_site_bytes"][caller] += value["weight"]
+    if not categories.get("main_leaf") or (require_worker and not categories.get("worker_leaf")):
         raise RuntimeError(f"No usable profile in {path.name}")
     result = {}
     for key, counts in sorted(categories.items()):
