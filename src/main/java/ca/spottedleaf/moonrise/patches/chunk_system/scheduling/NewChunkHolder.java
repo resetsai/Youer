@@ -1391,7 +1391,7 @@ public final class NewChunkHolder {
         // Update progress listener for LevelLoadingScreen
         if (chunk != null) {
             final ChunkProgressListener progressListener = this.world.getChunkSource().chunkMap.progressListener;
-            if (progressListener != null) {
+            if (ChunkSystem.youer$notifyProgress(progressListener, status)) {
                 final ChunkStatus finalStatus = status;
                 this.scheduler.scheduleChunkTask(this.chunkX, this.chunkZ, () -> {
                     progressListener.onStatusChange(this.vanillaChunkHolder.getPos(), finalStatus);
@@ -1454,7 +1454,7 @@ public final class NewChunkHolder {
     }
 
     // note: must hold scheduling lock
-    private void onChunkGenComplete(final ChunkAccess newChunk, final ChunkStatus newStatus,
+    private void onChunkGenComplete(final ChunkAccess newChunk, ChunkStatus newStatus,
                                     final List<ChunkProgressionTask> scheduleList, final List<NewChunkHolder> changedLoadStatus) {
         if (!this.neighboursBlockingGenTask.isEmpty()) {
             throw new IllegalStateException("Cannot have neighbours blocking this gen task");
@@ -1524,12 +1524,28 @@ public final class NewChunkHolder {
         }
 
         this.currentChunk = newChunk;
-        this.currentGenStatus = newStatus;
-        final ChunkCompletion completion = new ChunkCompletion(newChunk, newStatus);
-        CHUNK_COMPLETION_ARRAY_HANDLE.setVolatile(this.chunkCompletions, newStatus.getIndex(), completion);
-        this.lastChunkCompletion = completion;
-
         final ChunkStatus requestedGenStatus = this.requestedGenStatus;
+        for (;;) {
+            this.currentGenStatus = newStatus;
+            final ChunkCompletion completion = new ChunkCompletion(newChunk, newStatus);
+            CHUNK_COMPLETION_ARRAY_HANDLE.setVolatile(this.chunkCompletions, newStatus.getIndex(), completion);
+            this.lastChunkCompletion = completion;
+
+            // Up to six consecutive saved stages have no work and no reads. They
+            // normally complete synchronously after constructing a task, grabbing
+            // the same lock again and pinning only this holder. Publish every step
+            // while locked, deferring consumers exactly as for a real completion.
+            if (requestedGenStatus == null || newStatus.isOrAfter(requestedGenStatus)
+                    || newStatus.isOrAfter(ChunkStatus.FEATURES) || !this.neighboursWaitingForUs.isEmpty()) break;
+            final ChunkStatus next = ((ChunkSystemChunkStatus)newStatus).moonrise$getNextStatus();
+            if (next == newStatus || !requestedGenStatus.isOrAfter(next)
+                    || !((ChunkSystemChunkStatus)next).moonrise$isEmptyLoadStatus()
+                    || !newChunk.getPersistedStatus().isOrAfter(next)
+                    || net.minecraft.world.level.chunk.status.ChunkPyramid.LOADING_PYRAMID.getStepTo(next)
+                            .getAccumulatedRadiusOf(ChunkStatus.EMPTY) != 0) break;
+            newStatus = next;
+            this.completeStatusConsumers(newStatus, newChunk);
+        }
 
         List<NewChunkHolder> needsScheduling = null;
         boolean recalculatePriority = false;

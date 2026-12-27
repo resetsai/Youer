@@ -107,6 +107,7 @@ def boot(root, phase, port, releases, migrate=False):
         required |= {"WATCH", "UNLIT", "REPAIR", "CANCEL", "NATIVE_LIGHT", "DRAIN_REPAIRS", "EDITED", "LOGIN_DENY", "LOGIN_ALLOW", "PLAYER_DENY", "PLAYER_ALLOW", "PLAYER_CHANGED"}
         required.add("EDGE_SEEDED")
     if phase == "read":
+        required.add("LOAD_STAGES")
         required |= {"READ", "DARK", "RELIT", "EDGE_RESTART"}
     print(f"NeoForge {phase}: {events} missing={sorted(required.difference(events))}")
     # Only the two deliberately injected I/O errors on these exact coordinates are expected.

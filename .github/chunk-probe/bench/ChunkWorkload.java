@@ -170,6 +170,7 @@ public abstract class ChunkWorkload {
         long beforeGC;
         long serverThread, cpuStart, mainStart, cpuUsed, mainUsed, allocatedStart, allocated;
         long firstTick = -1, callbacks;
+        int loadedAtCallbacks;
         volatile long finish;
 
         void submit() {
@@ -200,6 +201,7 @@ public abstract class ChunkWorkload {
                 if (!valid) errors.incrementAndGet();
                 if (left.decrementAndGet() == 0) {
                     callbacks = System.nanoTime();
+                    loadedAtCallbacks = perBatch[round + 1];
                     measure(callbacks);
                 }
             });
@@ -245,6 +247,7 @@ public abstract class ChunkWorkload {
                     else if (!marker(x, z, write)) ++missing;
                 }
             }
+            long releasedAt = System.nanoTime();
             int beforeRelease = perBatch[round + 1];
             for (int i = 0; i < unique; ++i) if (!release(x(round, i), z(i))) ++releaseErrors;
             int bad = callbackErrors + absent + missing + releaseErrors;
@@ -255,9 +258,10 @@ public abstract class ChunkWorkload {
                 report("warmup errors=%d", bad);
                 return;
             }
-            report("coverage phase=%s round=%d first_tick=%d release_tick=%d callbacks_ms=%.3f footprint_ms=%.3f before_release=%d",
+            report("coverage phase=%s round=%d first_tick=%d release_tick=%d callbacks_ms=%.3f footprint_ms=%.3f before_release=%d at_callbacks=%d release_ms=%.3f tail_ms=%.3f",
                     phase, round, firstTick, tick, ms(callbacks - start),
-                    fullAt[round + 1] == 0 ? -1 : ms(fullAt[round + 1] - start), beforeRelease);
+                    fullAt[round + 1] == 0 ? -1 : ms(fullAt[round + 1] - start), beforeRelease, loadedAtCallbacks,
+                    ms(releasedAt - start), ms(releasedAt - callbacks));
             Arrays.sort(latency);
             Arrays.sort(submitted);
             Arrays.sort(duplicate);

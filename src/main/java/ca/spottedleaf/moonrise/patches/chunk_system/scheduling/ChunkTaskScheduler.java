@@ -578,17 +578,17 @@ public final class ChunkTaskScheduler {
             }, priority);
             return;
         }
+        if (toStatus == ChunkStatus.FULL) {
+            this.scheduleTickingState(chunkX, chunkZ, FullChunkStatus.FULL, addTicket, priority, (Consumer)onComplete);
+            return;
+        }
+
         final int accessRadius = getAccessRadius(toStatus);
         if (this.chunkHolderManager.ticketLockArea.isHeldByCurrentThread(chunkX, chunkZ, accessRadius)) {
             throw new IllegalStateException("Cannot schedule chunk load during ticket level update");
         }
         if (this.schedulingLockArea.isHeldByCurrentThread(chunkX, chunkZ, accessRadius)) {
             throw new IllegalStateException("Cannot schedule chunk loading recursively");
-        }
-
-        if (toStatus == ChunkStatus.FULL) {
-            this.scheduleTickingState(chunkX, chunkZ, FullChunkStatus.FULL, addTicket, priority, (Consumer)onComplete);
-            return;
         }
 
         final int minLevel = ChunkTaskScheduler.getTicketLevel(toStatus);

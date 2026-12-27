@@ -9,6 +9,7 @@ import net.minecraft.world.level.chunk.storage.ChunkSerializer;
 import java.util.function.Supplier;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.chunk.status.ChunkStatus;
 import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
@@ -932,6 +933,33 @@ public final class ProbeMod {
                 + " state=" + expected + " actual=" + actual);
     }
 
+    private static void verifyLoadStages(ServerLevel level) {
+        final int x = 104, z = 82;
+        if (WRITE) {
+            level.getChunk(x, z);
+            return;
+        }
+        var scheduler = ((ca.spottedleaf.moonrise.patches.chunk_system.level.ChunkSystemServerLevel)(Object)level)
+                .moonrise$getChunkTaskScheduler();
+        var stages = java.util.List.of(ChunkStatus.STRUCTURE_REFERENCES, ChunkStatus.BIOMES, ChunkStatus.NOISE,
+                ChunkStatus.SURFACE, ChunkStatus.CARVERS, ChunkStatus.FEATURES, ChunkStatus.LIGHT, ChunkStatus.FULL);
+        var seen = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<ChunkStatus, Boolean>());
+        for (var status : stages) {
+            scheduler.scheduleChunkLoad(x, z, status, true, ca.spottedleaf.concurrentutil.util.Priority.NORMAL, chunk -> {
+                if (!level.getServer().isSameThread() || chunk == null || !chunk.getPersistedStatus().isOrAfter(ChunkStatus.FULL)
+                        || chunk.getPos().x != x || chunk.getPos().z != z || !seen.add(status)) {
+                    mark("FAIL saved load callback " + status);
+                    return;
+                }
+                if (seen.size() == stages.size()) {
+                    var holder = scheduler.chunkHolderManager.getChunkHolder(x, z);
+                    mark(holder != null && stages.stream().allMatch(step -> holder.getChunkIfPresentUnchecked(step) != null)
+                            ? "LOAD_STAGES" : "FAIL missing intermediate completion");
+                }
+            });
+        }
+    }
+
     private static void tickSections(ServerLevel level) {
         var config = level.paperConfig().environment;
         boolean snow = config.disableIceAndSnow, thunder = config.disableThunder;
@@ -1301,6 +1329,7 @@ public final class ProbeMod {
             case 12 -> mark(chunk.getInhabitedTime() == inhabited ? "EXPIRE" : "FAIL still ticking after expiry");
         }
         if (stage == 3) return;
+        if (stage == 0) verifyLoadStages(level);
         var manager = chunk.getAuxLightManager(TARGET);
         if (stage == 0) {
             if (Boolean.getBoolean("youer.probe.releases")) {

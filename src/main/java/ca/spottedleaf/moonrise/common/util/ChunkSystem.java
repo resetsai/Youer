@@ -82,10 +82,18 @@ public final class ChunkSystem {
 
     }
 
+    public static boolean youer$notifyProgress(final ChunkProgressListener listener, final ChunkStatus status) {
+        // The dedicated logger only counts FULL once spawn preparation has stopped.
+        // Never elide notifications to graphical, wrapped or custom listeners.
+        return listener != null && (status == ChunkStatus.FULL
+            || listener.getClass() != net.minecraft.server.level.progress.LoggerChunkProgressListener.class
+            || ((net.minecraft.server.level.progress.LoggerChunkProgressListener)listener).youer$isLogging());
+    }
+
     public static void onChunkHolderDelete(final ServerLevel level, final ChunkHolder holder) {
         // Update progress listener for LevelLoadingScreen
         final ChunkProgressListener progressListener = level.getChunkSource().chunkMap.progressListener;
-        if (progressListener != null) {
+        if (youer$notifyProgress(progressListener, null)) {
             ChunkSystem.scheduleChunkTask(level, holder.getPos().x, holder.getPos().z, () -> {
                 progressListener.onStatusChange(holder.getPos(), null);
             });
