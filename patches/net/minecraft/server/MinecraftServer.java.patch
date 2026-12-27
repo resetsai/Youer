@@ -598,12 +598,24 @@
          }
  
          return flag;
-@@ -582,24 +_,61 @@
+@@ -582,24 +_,73 @@
          this.stopServer();
      }
  
 +    // CraftBukkit start
 +    private boolean hasStopped = false;
++    private final java.util.concurrent.atomic.AtomicBoolean youer$stoppedEvent = new java.util.concurrent.atomic.AtomicBoolean();
++
++    private void youer$notifyStopped() {
++        if (!this.youer$stoppedEvent.compareAndSet(false, true)) return;
++        try {
++            net.neoforged.neoforge.server.ServerLifecycleHooks.handleServerStopped(this);
++        } catch (Throwable failure) {
++            this.abnormalExit = true;
++            LOGGER.error("Failed to deliver the NeoForge server stopped event", failure);
++        }
++    }
++
 +    private boolean hasLoggedStop = false; // Paper - Debugging
 +    public volatile boolean hasFullyShutdown = false; // Paper
 +    private final Object stopLock = new Object();
@@ -676,7 +688,7 @@
                  }
              }
          }
-@@ -633,8 +_,29 @@
+@@ -633,8 +_,32 @@
          try {
              this.storageSource.close();
          } catch (IOException ioexception) {
@@ -697,6 +709,9 @@
 +        }
 +        // Spigot end
 +        // Paper start - move final shutdown items here
++        // DedicatedServer.onServerExit terminates this JVM before runServer's finally block.
++        // Publish the event after all levels have closed, while logging and executors still work.
++        this.youer$notifyStopped();
 +        Util.shutdownExecutors();
 +        try {
 +            net.minecrell.terminalconsole.TerminalConsoleAppender.close(); // Paper - Use TerminalConsoleAppender
@@ -934,7 +949,7 @@
                  }
  
 -                this.onServerExit();
-+                net.neoforged.neoforge.server.ServerLifecycleHooks.handleServerStopped(this);
++                this.youer$notifyStopped();
              }
          }
      }
