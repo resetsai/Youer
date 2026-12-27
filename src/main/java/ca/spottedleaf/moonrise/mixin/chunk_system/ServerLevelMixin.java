@@ -673,8 +673,9 @@ abstract class ServerLevelMixin extends Level implements ChunkSystemServerLevel,
      */
     @Overwrite
     public boolean areEntitiesLoaded(final long chunkPos) {
-        // chunk loading guarantees entity loading
-        return this.moonrise$getAnyChunkIfLoaded(CoordinateUtils.getChunkX(chunkPos), CoordinateUtils.getChunkZ(chunkPos)) != null;
+        // A terrain or POI read alone does not make persistent entity slices available.
+        return com.mohistmc.youer.chunk.MoonriseBridge.entities((ChunkSystemServerLevel)(Object)this,
+                CoordinateUtils.getChunkX(chunkPos), CoordinateUtils.getChunkZ(chunkPos)) != null;
     }
 
     /**

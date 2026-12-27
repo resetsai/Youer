@@ -1,4 +1,4 @@
-// From Tuinity/Moonrise @ 2eae1b1f (GPL-3.0). See LICENCE/Moonrise.md.
+// Adapted for Youer on 2026-12-27 from Tuinity/Moonrise @ 2eae1b1f (GPL-3.0). See LICENCE/Moonrise.md.
 package ca.spottedleaf.moonrise.mixin.chunk_system;
 
 import ca.spottedleaf.moonrise.common.util.MoonriseConstants;
@@ -126,7 +126,7 @@ abstract class DistanceManagerMixin implements ChunkSystemDistanceManager {
      */
     @Overwrite
     public void addTicket(final long pos, final Ticket<?> ticket) {
-        this.moonrise$getChunkHolderManager().addTicketAtLevel((TicketType)ticket.getType(), pos, ticket.getTicketLevel(), ticket.key);
+        this.moonrise$getChunkHolderManager().youer$addTicket((TicketType)ticket.getType(), pos, ticket.getTicketLevel(), ticket.key, ticket.isForceTicks());
     }
 
     /**
@@ -144,7 +144,8 @@ abstract class DistanceManagerMixin implements ChunkSystemDistanceManager {
      */
     @Overwrite
     public SortedArraySet<Ticket<?>> getTickets(final long pos) {
-        throw new UnsupportedOperationException();
+        final SortedArraySet<Ticket<?>> copy = this.moonrise$getChunkHolderManager().youer$getTicketsCopy(pos);
+        return copy == null ? SortedArraySet.create(4) : copy;
     }
 
     /**
@@ -252,7 +253,9 @@ abstract class DistanceManagerMixin implements ChunkSystemDistanceManager {
      */
     @Overwrite
     public int getPlayerTicketLevel() {
-        throw new UnsupportedOperationException();
+        final int distance = ((ChunkSystemServerLevel)this.moonrise$getChunkMap().level)
+            .moonrise$getPlayerChunkLoader().getAPITickDistance();
+        return Math.max(0, net.minecraft.server.level.ChunkLevel.byStatus(net.minecraft.server.level.FullChunkStatus.ENTITY_TICKING) - distance);
     }
 
     /**
@@ -311,16 +314,7 @@ abstract class DistanceManagerMixin implements ChunkSystemDistanceManager {
      */
     @Overwrite
     public String getDebugStatus() {
-        return "No DistanceManager stats available";
-    }
-
-    /**
-     * @reason Remove old chunk system hooks
-     * @author Spottedleaf
-     */
-    @Overwrite
-    public void dumpTickets(final String file) {
-        throw new UnsupportedOperationException();
+        return this.moonrise$getChunkHolderManager().ticketedChunkCount() + " ticketed chunks";
     }
 
     /**
@@ -345,6 +339,6 @@ abstract class DistanceManagerMixin implements ChunkSystemDistanceManager {
      */
     @Overwrite
     public boolean hasTickets() {
-        throw new UnsupportedOperationException();
+        return this.moonrise$getChunkHolderManager().hasTickets();
     }
 }

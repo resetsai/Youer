@@ -4,7 +4,6 @@
   "package": "ca.spottedleaf.moonrise.neoforge.mixin",
   "compatibilityLevel": "JAVA_21",
   "server": [
-    "chunk_system.NeoForgeDistanceManagerMixin",
     "chunk_system.NeoForgeMinecraftServerMixin",
     "chunk_system.NeoForgeServerLevelMixin"
   ],

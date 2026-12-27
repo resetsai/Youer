@@ -438,6 +438,51 @@ public final class ChunkHolderManager {
         }
     }
 
+    // NeoForge forcing is a property of the live ticket. Keep just one ticking
+    // request per forced chunk, even when several mods hold it simultaneously.
+    private final it.unimi.dsi.fastutil.longs.LongOpenHashSet forcedChunks = new it.unimi.dsi.fastutil.longs.LongOpenHashSet();
+
+    public boolean hasTickets() {
+        return !this.tickets.isEmpty();
+    }
+
+    public int ticketedChunkCount() {
+        return this.tickets.size();
+    }
+
+    public boolean shouldForceTicks(final long key) {
+        return TickThread.isTickThread() ? this.forcedChunks.contains(key) : hasForceTicket(this.youer$getTicketsCopy(key));
+    }
+
+    private static boolean hasForceTicket(final SortedArraySet<Ticket<?>> live) {
+        if (live == null) return false;
+        for (final Ticket<?> ticket : live) {
+            if (ticket.isForceTicks()) return true;
+        }
+        return false;
+    }
+
+    private void updateForced(final long key, final SortedArraySet<Ticket<?>> live, final boolean adding) {
+        if (!TickThread.isTickThread()) {
+            // An off-thread request can be superseded before the owner processes it.
+            this.world.getServer().scheduleOnMain(() -> {
+                if (this.taskScheduler.hasShutdown()) return;
+                final var snapshot = this.youer$getTicketsCopy(key);
+                this.updateForced(key, snapshot, hasForceTicket(snapshot));
+            });
+            return;
+        }
+        final var ticks = (ca.spottedleaf.moonrise.patches.chunk_tick_iteration.ChunkTickServerLevel)this.world;
+        if (adding) {
+            if (this.forcedChunks.add(key)) {
+                ticks.moonrise$addPlayerTickingRequest(CoordinateUtils.getChunkX(key), CoordinateUtils.getChunkZ(key));
+            }
+        } else if (this.forcedChunks.contains(key) && !hasForceTicket(live)) {
+            this.forcedChunks.remove(key);
+            ticks.moonrise$removePlayerTickingRequest(CoordinateUtils.getChunkX(key), CoordinateUtils.getChunkZ(key));
+        }
+    }
+
     /** Snapshot a single position without walking or locking unrelated regions. */
     public SortedArraySet<Ticket<?>> youer$getTicketsCopy(final long key) {
         final ReentrantAreaLock.Node lock = this.ticketLockArea.lock(
@@ -572,6 +617,15 @@ public final class ChunkHolderManager {
     }
 
     <T> boolean addTicketAtLevel(final TicketType<T> type, final long chunk, final int level, final T identifier, final boolean lock) {
+        return this.addTicketAtLevel(type, chunk, level, identifier, lock, false);
+    }
+
+    public <T> boolean youer$addTicket(final TicketType<T> type, final long chunk, final int level, final T identifier, final boolean forceTicks) {
+        return this.addTicketAtLevel(type, chunk, level, identifier, true, forceTicks);
+    }
+
+    private <T> boolean addTicketAtLevel(final TicketType<T> type, final long chunk, final int level,
+                                        final T identifier, final boolean lock, final boolean forceTicks) {
         final long removeDelay = type.timeout <= 0 ? NO_TIMEOUT_MARKER : type.timeout;
         if (level > MAX_TICKET_LEVEL) {
             return false;
@@ -579,7 +633,7 @@ public final class ChunkHolderManager {
 
         final int chunkX = CoordinateUtils.getChunkX(chunk);
         final int chunkZ = CoordinateUtils.getChunkZ(chunk);
-        final Ticket<T> ticket = new Ticket<>(type, level, identifier);
+        final Ticket<T> ticket = new Ticket<>(type, level, identifier, forceTicks);
         ((ChunkSystemTicket<T>)(Object)ticket).moonrise$setRemoveDelay(removeDelay);
 
         final ReentrantAreaLock.Node ticketLock = lock ? this.ticketLockArea.lock(chunkX, chunkZ) : null;
@@ -594,6 +648,11 @@ public final class ChunkHolderManager {
 
             if (current != ticket) {
                 final long oldRemoveDelay = ((ChunkSystemTicket<T>)(Object)current).moonrise$getRemoveDelay();
+                if (current.isForceTicks() && !forceTicks) {
+                    // A normal refresh of the same (type, level, key) cannot revoke forcing.
+                    ((ChunkSystemTicket<T>)(Object)current).moonrise$setRemoveDelay(removeDelay);
+                    ((ChunkSystemSortedArraySet<Ticket<?>>)ticketsAtChunk).moonrise$replace(current);
+                }
                 if (removeDelay != oldRemoveDelay) {
                     if (oldRemoveDelay != NO_TIMEOUT_MARKER && removeDelay == NO_TIMEOUT_MARKER) {
                         this.removeExpireCount(chunkX, chunkZ);
@@ -612,6 +671,7 @@ public final class ChunkHolderManager {
                 this.updateTicketLevel(chunk, levelAfter);
             }
 
+            if (forceTicks) this.updateForced(chunk, ticketsAtChunk, true);
             return current == ticket;
         } finally {
             if (ticketLock != null) {
@@ -667,6 +727,7 @@ public final class ChunkHolderManager {
                 }
             }
 
+            if (ticket.isForceTicks()) this.updateForced(chunk, ticketsAtChunk, false);
             final long removeDelay = ((ChunkSystemTicket<T>)(Object)ticket).moonrise$getRemoveDelay();
             if (removeDelay != NO_TIMEOUT_MARKER) {
                 this.removeExpireCount(chunkX, chunkZ);
@@ -740,12 +801,7 @@ public final class ChunkHolderManager {
             try {
                 for (final LongIterator iterator2 = coordinates.iterator(); iterator2.hasNext();) {
                     final long coord = iterator2.nextLong();
-                    if (this.removeTicketAtLevel(ticketType, coord, ticketLevel, ticketIdentifier, false)) {
-                        this.world.getChunkSource().chunkMap.distanceManager.youer$pruneForced(
-                            coord, this.tickets.get(coord),
-                            (ca.spottedleaf.moonrise.patches.chunk_tick_iteration.ChunkTickServerLevel)this.world
-                        );
-                    }
+                    this.removeTicketAtLevel(ticketType, coord, ticketLevel, ticketIdentifier, false);
                 }
             } finally {
                 this.ticketLockArea.unlock(ticketLock);
@@ -825,9 +881,7 @@ public final class ChunkHolderManager {
                         continue;
                     }
 
-                    this.world.getChunkSource().chunkMap.distanceManager.youer$pruneForced(
-                        chunkKey, tickets, (ca.spottedleaf.moonrise.patches.chunk_tick_iteration.ChunkTickServerLevel)this.world
-                    );
+                    this.updateForced(chunkKey, tickets, false);
                     if (newExpireCount != 0) {
                         entry.setValue(newExpireCount);
                     } else {

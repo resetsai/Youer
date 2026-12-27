@@ -1,152 +1,69 @@
 --- a/net/minecraft/server/level/DistanceManager.java
 +++ b/net/minecraft/server/level/DistanceManager.java
-@@ -23,16 +_,20 @@
- import java.io.FileOutputStream;
- import java.io.IOException;
- import java.nio.charset.StandardCharsets;
-+import java.util.Collections;
-+import java.util.HashSet;
- import java.util.Iterator;
- import java.util.Set;
- import java.util.concurrent.CompletableFuture;
- import java.util.concurrent.Executor;
-+import java.util.concurrent.atomic.AtomicBoolean;
- import javax.annotation.Nullable;
- import net.minecraft.core.SectionPos;
- import net.minecraft.util.SortedArraySet;
- import net.minecraft.util.thread.ProcessorHandle;
- import net.minecraft.world.level.ChunkPos;
- import net.minecraft.world.level.chunk.LevelChunk;
-+import org.bukkit.plugin.Plugin;
- import org.slf4j.Logger;
- 
- public abstract class DistanceManager {
-@@ -45,7 +_,7 @@
-     private final DistanceManager.FixedPlayerDistanceChunkTracker naturalSpawnChunkCounter = new DistanceManager.FixedPlayerDistanceChunkTracker(8);
-     private final TickingTracker tickingTicketsTracker = new TickingTracker();
-     private final DistanceManager.PlayerTicketTracker playerTicketManager = new DistanceManager.PlayerTicketTracker(32);
--    final Set<ChunkHolder> chunksToUpdateFutures = Sets.newHashSet();
-+    final Set<ChunkHolder> chunksToUpdateFutures = Sets.newConcurrentHashSet();
-     final ChunkTaskPriorityQueueSorter ticketThrottler;
-     final ProcessorHandle<ChunkTaskPriorityQueueSorter.Message<Runnable>> ticketThrottlerInput;
-     final ProcessorHandle<ChunkTaskPriorityQueueSorter.Release> ticketThrottlerReleaser;
-@@ -54,6 +_,8 @@
-     private long ticketTickCounter;
-     public int simulationDistance = 10;
- 
-+    private final Long2ObjectOpenHashMap<SortedArraySet<Ticket<?>>> forcedTickets = new Long2ObjectOpenHashMap<>();
-+
-     protected DistanceManager(Executor p_140774_, Executor p_140775_) {
-         ProcessorHandle<Runnable> processorhandle = ProcessorHandle.of("player ticket throttler", p_140775_::execute);
-         ChunkTaskPriorityQueueSorter chunktaskpriorityqueuesorter = new ChunkTaskPriorityQueueSorter(ImmutableList.of(processorhandle), p_140774_, 4);
-@@ -144,6 +_,9 @@
-         }
+@@ -176,17 +_,58 @@
      }
  
-+    public AtomicBoolean removeTicketCB = new AtomicBoolean(false);
-+    public AtomicBoolean addTicketCB = new AtomicBoolean(false);
-+
-     void addTicket(long p_140785_, Ticket<?> p_140786_) {
-         SortedArraySet<Ticket<?>> sortedarrayset = this.getTickets(p_140785_);
-         int i = getTicketLevelAt(sortedarrayset);
-@@ -152,11 +_,25 @@
-         if (p_140786_.getTicketLevel() < i) {
-             this.ticketTracker.update(p_140785_, p_140786_.getTicketLevel(), true);
-         }
--    }
-+        if (p_140786_.isForceTicks()) {
-+             SortedArraySet<Ticket<?>> tickets = forcedTickets.computeIfAbsent(p_140785_, e -> SortedArraySet.create(4));
-+             tickets.addOrGet(ticket);
-+        }
-+        addTicketCB.set(p_140786_ == ticket);
++    private ca.spottedleaf.moonrise.patches.chunk_system.scheduling.ChunkHolderManager youer$holders() {
++        return ((ca.spottedleaf.moonrise.patches.chunk_system.level.chunk.ChunkSystemDistanceManager)(Object)this)
++                .moonrise$getChunkHolderManager();
 +    }
 +
-+    // CraftBukkit start
-+    boolean addTicketCB(long p_140785_, Ticket<?> p_140786_) {
-+        addTicket(p_140785_, p_140786_);
-+        return addTicketCB.getAndSet(false);
-+    }
-+    // CraftBukkit end
- 
-     void removeTicket(long p_140819_, Ticket<?> p_140820_) {
-         SortedArraySet<Ticket<?>> sortedarrayset = this.getTickets(p_140819_);
-+        boolean removed = false; // CraftBukkit
-         if (sortedarrayset.remove(p_140820_)) {
-+            removed = true; // CraftBukkit
-         }
- 
-         if (sortedarrayset.isEmpty()) {
-@@ -164,7 +_,22 @@
-         }
- 
-         this.ticketTracker.update(p_140819_, getTicketLevelAt(sortedarrayset), false);
--    }
-+
-+        if (p_140820_.isForceTicks()) {
-+             SortedArraySet<Ticket<?>> tickets = forcedTickets.get(p_140819_);
-+             if (tickets != null) {
-+                  tickets.remove(p_140820_);
-+             }
-+        }
-+        removeTicketCB.set(removed);
++    @SuppressWarnings({"rawtypes", "unchecked"})
++    boolean addTicketCB(long pos, Ticket<?> ticket) {
++        return youer$holders().youer$addTicket((TicketType)ticket.getType(), pos, ticket.getTicketLevel(), ticket.key, ticket.isForceTicks());
 +    }
 +
-+    // CraftBukkit start
-+    boolean removeTicketCB(long p_140819_, Ticket<?> p_140820_) {
-+        removeTicket(p_140819_, p_140820_);
-+        return removeTicketCB.getAndSet(false);
++    @SuppressWarnings({"rawtypes", "unchecked"})
++    boolean removeTicketCB(long pos, Ticket<?> ticket) {
++        return youer$holders().removeTicketAtLevel((TicketType)ticket.getType(), pos, ticket.getTicketLevel(), ticket.key);
 +    }
-+    // CraftBukkit end
- 
-     public <T> void addTicket(TicketType<T> p_140793_, ChunkPos p_140794_, int p_140795_, T p_140796_) {
-         this.addTicket(p_140794_.toLong(), new Ticket<>(p_140793_, p_140795_, p_140796_));
-@@ -176,17 +_,45 @@
-     }
- 
++
      public <T> void addRegionTicket(TicketType<T> p_140841_, ChunkPos p_140842_, int p_140843_, T p_140844_) {
 -        Ticket<T> ticket = new Ticket<>(p_140841_, ChunkLevel.byStatus(FullChunkStatus.FULL) - p_140843_, p_140844_);
-+        addRegionTicket(p_140841_, p_140842_, p_140843_, p_140844_, false);
-+    }
-+    public <T> void addRegionTicket(TicketType<T> p_140841_, ChunkPos p_140842_, int p_140843_, T p_140844_, boolean forceTicks) {
-+        // CraftBukkit start
-+        addRegionTicketAtDistance(p_140841_, p_140842_, p_140843_, p_140844_, forceTicks);
-+    }
-+
-+    public <T> boolean addRegionTicketAtDistance(TicketType<T> p_140841_, ChunkPos p_140842_, int p_140843_, T p_140844_) {
-+        return addRegionTicketAtDistance(p_140841_, p_140842_, p_140843_, p_140844_, false);
-+    }
-+
-+    public <T> boolean addRegionTicketAtDistance(TicketType<T> p_140841_, ChunkPos p_140842_, int p_140843_, T p_140844_, boolean forceTicks) {
-+        // CraftBukkit end
-+        Ticket<T> ticket = new Ticket<>(p_140841_, ChunkLevel.byStatus(FullChunkStatus.FULL) - p_140843_, p_140844_, forceTicks);
-         long i = p_140842_.toLong();
+-        long i = p_140842_.toLong();
 -        this.addTicket(i, ticket);
-+        boolean added = this.addTicketCB(i, ticket); // CraftBukkit
-         this.tickingTicketsTracker.addTicket(i, ticket);
-+        return added; // CraftBukkit
+-        this.tickingTicketsTracker.addTicket(i, ticket);
++        addRegionTicketAtDistance(p_140841_, p_140842_, p_140843_, p_140844_, false);
++    }
++
++    public <T> void addRegionTicket(TicketType<T> type, ChunkPos pos, int radius, T identifier, boolean forceTicks) {
++        addRegionTicketAtDistance(type, pos, radius, identifier, forceTicks);
++    }
++
++    public <T> boolean addRegionTicketAtDistance(TicketType<T> type, ChunkPos pos, int radius, T identifier) {
++        return addRegionTicketAtDistance(type, pos, radius, identifier, false);
++    }
++
++    public <T> boolean addRegionTicketAtDistance(TicketType<T> type, ChunkPos pos, int radius, T identifier, boolean forceTicks) {
++        return youer$holders().youer$addTicket(type, pos.toLong(), ChunkLevel.byStatus(FullChunkStatus.FULL) - radius, identifier, forceTicks);
      }
  
      public <T> void removeRegionTicket(TicketType<T> p_140850_, ChunkPos p_140851_, int p_140852_, T p_140853_) {
 -        Ticket<T> ticket = new Ticket<>(p_140850_, ChunkLevel.byStatus(FullChunkStatus.FULL) - p_140852_, p_140853_);
-+        removeRegionTicket(p_140850_, p_140851_, p_140852_, p_140853_, false);
-+    }
-+    public <T> void removeRegionTicket(TicketType<T> p_140850_, ChunkPos p_140851_, int p_140852_, T p_140853_, boolean forceTicks) {
-+        // CraftBukkit start
-+        removeRegionTicketAtDistance(p_140850_, p_140851_, p_140852_, p_140853_, forceTicks);
-+    }
-+
-+    public <T> boolean removeRegionTicketAtDistance(TicketType<T> p_140850_, ChunkPos p_140851_, int p_140852_, T p_140853_) {
-+        return removeRegionTicketAtDistance(p_140850_, p_140851_, p_140852_, p_140853_, false);
-+    }
-+
-+    public <T> boolean removeRegionTicketAtDistance(TicketType<T> p_140850_, ChunkPos p_140851_, int p_140852_, T p_140853_, boolean forceTicks) {
-+        // CraftBukkit end
-+        Ticket<T> ticket = new Ticket<>(p_140850_, ChunkLevel.byStatus(FullChunkStatus.FULL) - p_140852_, p_140853_, forceTicks);
-         long i = p_140851_.toLong();
+-        long i = p_140851_.toLong();
 -        this.removeTicket(i, ticket);
-+        boolean removed = this.removeTicketCB(i, ticket); // CraftBukkit
-         this.tickingTicketsTracker.removeTicket(i, ticket);
-+        return removed; // CraftBukkit
+-        this.tickingTicketsTracker.removeTicket(i, ticket);
++        removeRegionTicketAtDistance(p_140850_, p_140851_, p_140852_, p_140853_, false);
++    }
++
++    public <T> void removeRegionTicket(TicketType<T> type, ChunkPos pos, int radius, T identifier, boolean forceTicks) {
++        removeRegionTicketAtDistance(type, pos, radius, identifier, forceTicks);
++    }
++
++    public <T> boolean removeRegionTicketAtDistance(TicketType<T> type, ChunkPos pos, int radius, T identifier) {
++        return removeRegionTicketAtDistance(type, pos, radius, identifier, false);
++    }
++
++    public <T> boolean removeRegionTicketAtDistance(TicketType<T> type, ChunkPos pos, int radius, T identifier, boolean forceTicks) {
++        return youer$holders().removeTicketAtLevel(type, pos.toLong(), ChunkLevel.byStatus(FullChunkStatus.FULL) - radius, identifier);
++    }
++
++    public <T> void removeAllTicketsFor(TicketType<T> type, int level, T key) {
++        youer$holders().removeAllTicketsFor(type, level, key);
++    }
++
++    public boolean shouldForceTicks(long pos) {
++        return youer$holders().shouldForceTicks(pos);
      }
  
      private SortedArraySet<Ticket<?>> getTickets(long p_140858_) {
@@ -162,57 +79,11 @@
              this.playersPerChunk.remove(i);
              this.naturalSpawnChunkCounter.update(i, Integer.MAX_VALUE, false);
              this.playerTicketManager.update(i, Integer.MAX_VALUE, false);
-@@ -269,6 +_,24 @@
+@@ -269,6 +_,6 @@
          return this.ticketThrottler.getDebugStatus();
      }
  
-+    // Called with this section's ticket lock after expiry or bulk removal.
-+    public void youer$pruneForced(long key, @javax.annotation.Nullable SortedArraySet<Ticket<?>> live,
-+                                  ca.spottedleaf.moonrise.patches.chunk_tick_iteration.ChunkTickServerLevel world) {
-+        var forced = this.forcedTickets.get(key);
-+        if (forced == null) return;
-+        int before = forced.size();
-+        forced.removeIf(ticket -> live == null || !live.contains(ticket));
-+        if (forced.isEmpty()) this.forcedTickets.remove(key);
-+        for (int i = forced.size(); i < before; ++i) {
-+            world.moonrise$removePlayerTickingRequest(ChunkPos.getX(key), ChunkPos.getZ(key));
-+        }
-+    }
-+
-+    public boolean shouldForceTicks(long chunkPos) {
-+         SortedArraySet<Ticket<?>> tickets = forcedTickets.get(chunkPos);
-+         return tickets != null && !tickets.isEmpty();
-+    }
-+
      private void dumpTickets(String p_143208_) {
          try (FileOutputStream fileoutputstream = new FileOutputStream(new File(p_143208_))) {
-             for (Entry<SortedArraySet<Ticket<?>>> entry : this.tickets.long2ObjectEntrySet()) {
-@@ -322,7 +_,28 @@
-         return !this.tickets.isEmpty();
-     }
- 
-+    // CraftBukkit start
-+    public <T> void removeAllTicketsFor(TicketType<T> ticketType, int ticketLevel, T ticketIdentifier) {
-+        Ticket<T> target = new Ticket<>(ticketType, ticketLevel, ticketIdentifier);
-+
-+        for (java.util.Iterator<Entry<SortedArraySet<Ticket<?>>>> iterator = this.tickets.long2ObjectEntrySet().fastIterator(); iterator.hasNext();) {
-+            Entry<SortedArraySet<Ticket<?>>> entry = iterator.next();
-+            SortedArraySet<Ticket<?>> tickets = entry.getValue();
-+            if (tickets.remove(target)) {
-+                // copied from removeTicket
-+                this.ticketTracker.update(entry.getLongKey(), getTicketLevelAt(tickets), false);
-+                this.tickingTicketsTracker.removeTicket(entry.getLongKey(), target);
-+                // can't use entry after it's removed
-+
-+                if (tickets.isEmpty()) {
-+                    iterator.remove();
-+                }
-+            }
-+        }
-+    }
-+    // CraftBukkit end
-+
-     public class ChunkTicketTracker extends ChunkTracker {
-         private static final int MAX_LEVEL = ChunkLevel.MAX_LEVEL + 1;
- 
-         public ChunkTicketTracker() {
+-            for (Entry<SortedArraySet<Ticket<?>>> entry : this.tickets.long2ObjectEntrySet()) {
++            for (Entry<SortedArraySet<Ticket<?>>> entry : youer$holders().getTicketsCopy().long2ObjectEntrySet()) {

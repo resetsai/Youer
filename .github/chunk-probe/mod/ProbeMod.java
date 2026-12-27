@@ -497,8 +497,27 @@ public final class ProbeMod {
         switch (forceTick++) {
             case 0 -> {
                 inhabited = chunk.getInhabitedTime();
-                source.addRegionTicket(forced, TARGET, 2, -1337, true);
-                source.addRegionTicket(forced, TARGET, 2, -1337, true);
+                var distance = source.chunkMap.distanceManager;
+                if (!distance.addRegionTicketAtDistance(forced, TARGET, 2, -1337, true)
+                        || distance.addRegionTicketAtDistance(forced, TARGET, 2, -1337, true)
+                        || distance.addRegionTicketAtDistance(forced, TARGET, 2, -1337, false)) {
+                    mark("FAIL duplicate region ticket");
+                }
+                source.addRegionTicket(forced, TARGET, 2, -1336, true);
+                source.addRegionTicket(forced, TARGET, 2, -1335, true);
+                if (!distance.removeRegionTicketAtDistance(forced, TARGET, 2, -1336, true)
+                        || distance.removeRegionTicketAtDistance(forced, TARGET, 2, -1336, true)) {
+                    mark("FAIL explicit ticket removal");
+                }
+                distance.removeAllTicketsFor(forced, 31, -1335);
+                var scheduler = ((ca.spottedleaf.moonrise.patches.chunk_system.level.ChunkSystemServerLevel)(Object)level)
+                        .moonrise$getChunkTaskScheduler();
+                var tickets = scheduler.chunkHolderManager.youer$getTicketsCopy(TARGET.toLong());
+                if (tickets == null || !distance.hasTickets() || !distance.shouldForceTicks(TARGET.toLong())
+                        || tickets.stream().filter(t -> t.getType() == forced && t.isForceTicks()).count() != 1
+                        || !level.areEntitiesLoaded(TARGET.toLong())) {
+                    mark("FAIL live forced ticket state");
+                } else mark("FORCE");
             }
             case 2 -> {
                 if (!source.chunkMap.distanceManager.shouldForceTicks(TARGET.toLong())) mark("FAIL missing forced ticket");
