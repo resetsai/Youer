@@ -554,6 +554,35 @@ public final class ProbeMod {
         }
     }
 
+    private void checkDetector() {
+        var detector = new net.minecraft.util.ThreadingDetector("probe-section");
+        for (int i = 0; i < 10_000; ++i) {
+            detector.checkAndLock();
+            detector.checkAndUnlock();
+        }
+        // Generation may acquire a section, then hand the work to an executor.
+        detector.checkAndLock();
+        java.util.concurrent.CompletableFuture.runAsync(detector::checkAndUnlock)
+            .orTimeout(10, java.util.concurrent.TimeUnit.SECONDS).join();
+        detector.checkAndLock();
+        net.minecraft.ReportedException failure;
+        try {
+            java.util.concurrent.CompletableFuture.runAsync(detector::checkAndLock)
+                .orTimeout(10, java.util.concurrent.TimeUnit.SECONDS).join();
+            throw new AssertionError("Overlapping access accepted");
+        } catch (java.util.concurrent.CompletionException problem) {
+            if (!(problem.getCause() instanceof net.minecraft.ReportedException reported)) throw problem;
+            failure = reported;
+        }
+        try {
+            detector.checkAndUnlock();
+            throw new AssertionError("Conflict was not visible on release");
+        } catch (net.minecraft.ReportedException reported) {
+            if (reported != failure) throw new AssertionError("Different reports for the same overlap");
+        }
+        mark("DETECTOR");
+    }
+
     private void referenceLists() {
         var list = new ca.spottedleaf.moonrise.common.list.ReferenceList<String>();
         String[] keys = new String[12];
@@ -854,6 +883,7 @@ public final class ProbeMod {
             verifySnapshot(level, chunk);
             verifyPalette(level);
             referenceLists();
+            checkDetector();
             storage(level);
             checkLightSave(level);
             checkFluids(level);

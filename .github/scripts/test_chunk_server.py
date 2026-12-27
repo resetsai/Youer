@@ -72,7 +72,7 @@ def boot(root, phase, port, releases, migrate=False):
                 "lithium" in line.lower() and any(word in line for word in ("Loaded", "WARN", "ERROR", "disabled"))):
             print(line[:300])
     events = [line.split("CHUNK_PROBE MOD ")[1].strip() for line in markers if "CHUNK_PROBE MOD " in line]
-    required = {"INIT", "LOAD", "LIGHT", "TICKET", "SAVE", "UNLOAD", "PREGEN", "EXPIRE", "EARLY", "IO", "PALETTE", "SEEDS", "CLOSED", "RECOVERY", "LIST", "FORCE", "OWNERS", "SNAPSHOT", "PENDING_LIGHT", "DETACHED", "REENTRANT_SAVE", "TICKET_RECOVER", "FLUID"}
+    required = {"INIT", "LOAD", "LIGHT", "TICKET", "SAVE", "UNLOAD", "PREGEN", "EXPIRE", "EARLY", "IO", "PALETTE", "SEEDS", "CLOSED", "RECOVERY", "LIST", "FORCE", "OWNERS", "SNAPSHOT", "PENDING_LIGHT", "DETACHED", "REENTRANT_SAVE", "TICKET_RECOVER", "FLUID", "DETECTOR"}
     if phase == "legacy":
         required.clear()
     elif migrate:

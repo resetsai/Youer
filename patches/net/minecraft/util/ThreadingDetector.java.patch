@@ -1,0 +1,113 @@
+--- a/net/minecraft/util/ThreadingDetector.java
++++ b/net/minecraft/util/ThreadingDetector.java
+@@ -4,7 +_,6 @@
+ import java.util.Arrays;
+ import java.util.Objects;
+-import java.util.concurrent.Semaphore;
+-import java.util.concurrent.locks.Lock;
+-import java.util.concurrent.locks.ReentrantLock;
++import java.lang.invoke.MethodHandles;
++import java.lang.invoke.VarHandle;
+ import java.util.stream.Collectors;
+ import java.util.stream.Stream;
+@@ -18,10 +_,36 @@
+     private static final Logger LOGGER = LogUtils.getLogger();
+     private final String name;
+-    private final Semaphore lock = new Semaphore(1);
+-    private final Lock stackTraceLock = new ReentrantLock();
+-    @Nullable
+-    private volatile Thread threadThatFailedToAcquire;
+-    @Nullable
+-    private volatile ReportedException fullException;
++    // One word per detector. The normal section path needs no synchronizer
++    // objects, wait queues, stack walks or allocation.
++    private static final VarHandle STATE;
++    static {
++        try {
++            STATE = MethodHandles.lookup().findVarHandle(ThreadingDetector.class, "youer$state", Object.class);
++        } catch (ReflectiveOperationException error) {
++            throw new ExceptionInInitializerError(error);
++        }
++    }
++
++    // null -> acquiring thread -> null, or a terminal failure shared by all
++    // participants. Some asynchronous generators hand release to another thread.
++    private volatile Object youer$state;
++
++    private static final class Conflict {
++        private final Thread holder;
++        private final Thread contender;
++        private ReportedException failure;
++
++        Conflict(Thread holder, Thread contender) {
++            this.holder = holder;
++            this.contender = contender;
++        }
++
++        synchronized ReportedException report(String name) {
++            if (this.failure == null) {
++                this.failure = makeThreadingException(name, Thread.currentThread() == this.contender ? this.holder : this.contender);
++            }
++            return this.failure;
++        }
++    }
+ 
+     public ThreadingDetector(String p_199415_) {
+@@ -30,42 +_,18 @@
+ 
+     public void checkAndLock() {
+-        boolean flag = false;
+-
+-        try {
+-            this.stackTraceLock.lock();
+-            if (!this.lock.tryAcquire()) {
+-                this.threadThatFailedToAcquire = Thread.currentThread();
+-                flag = true;
+-                this.stackTraceLock.unlock();
+-
+-                try {
+-                    this.lock.acquire();
+-                } catch (InterruptedException interruptedexception) {
+-                    Thread.currentThread().interrupt();
+-                }
+-
+-                throw this.fullException;
+-            }
+-        } finally {
+-            if (!flag) {
+-                this.stackTraceLock.unlock();
+-            }
+-        }
+-    }
+-
+-    public void checkAndUnlock() {
+-        try {
+-            this.stackTraceLock.lock();
+-            Thread thread = this.threadThatFailedToAcquire;
+-            if (thread != null) {
+-                ReportedException reportedexception = makeThreadingException(this.name, thread);
+-                this.fullException = reportedexception;
+-                this.lock.release();
+-                throw reportedexception;
+-            }
+-
+-            this.lock.release();
+-        } finally {
+-            this.stackTraceLock.unlock();
+-        }
++        final Thread current = Thread.currentThread();
++        Object observed;
++        while ((observed = STATE.compareAndExchange(this, null, current)) != null) {
++            if (observed instanceof Conflict conflict) throw conflict.report(this.name);
++            Conflict failure = new Conflict((Thread)observed, current);
++            // Retry if the first access already finished before we registered.
++            if (STATE.compareAndSet(this, observed, failure)) throw failure.report(this.name);
++        }
++    }
++
++    public void checkAndUnlock() {
++        Object observed = this.youer$state;
++        if (observed instanceof Thread && STATE.compareAndSet(this, observed, null)) return;
++        if (this.youer$state instanceof Conflict conflict) throw conflict.report(this.name);
++        throw new IllegalStateException("Unbalanced release of " + this.name);
+     }
