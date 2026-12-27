@@ -202,7 +202,7 @@ displayName="CI conflict fixture {name}"
     print("CHUNK_PROBE PASS conflict (8 rejected before startup, jars unmodified)")
 
 
-def main():def main():
+def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--accept-eula", required=True, action="store_true",
                         help="You must have agreed to https://aka.ms/MinecraftEULA")
