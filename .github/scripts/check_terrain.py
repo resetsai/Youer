@@ -54,17 +54,62 @@ def positions(path, keys):
                 offset += int(value)
 
 
-def diagnose(left, right, changed):
+AIR = "Block{minecraft:air}"
+NEST = "Block{minecraft:bee_nest}[facing=south,honey_level=0]"
+
+
+def supports(pos):
+    x, y, z = pos
+    # BeehiveDecorator shuffles the three sides of the trunk with Collections.shuffle.
+    return {(x + 1, y, z), (x - 1, y, z), (x, y, z - 1)}
+
+
+def verify_nests(left, right, lost, gained):
+    if len(lost) != len(gained):
+        raise AssertionError(f"Bee nest count changed {lost} -> {gained}")
+    if not lost:
+        return []
+    trunks = set().union(*(supports(pos) for pos in lost))
+    keys = {f"full/{x >> 4}/{z >> 4}" for x, y, z in trunks}
+    trees = [{pos: state for pos, state in positions(file, keys) if pos in trunks and "_log}" in state}
+             for file in (left, right)]
+    matched = []
+    for pos in lost:
+        for new in gained:
+            common = supports(pos) & supports(new)
+            if any(parent in trees[0] and trees[0][parent] == trees[1].get(parent) for parent in common):
+                matched.append((pos, new))
+                gained.remove(new)
+                break
+        else:
+            raise AssertionError(f"Nest moved away from its original trunk {pos} -> {gained}")
+    return matched
+
+
+def diagnose(left, right, changed, pure):
     keys = set(changed)
     counts, examples = Counter(), []
+    lost, gained, waterlogged = [], [], []
+    unexplained = 0
     for (pos, old), (other, new) in zip(positions(left, keys), positions(right, keys), strict=True):
         if pos != other:
             raise ValueError("Block samples are misaligned")
         if old != new:
             counts[(old, new)] += 1
+            if (old, new) == (NEST, AIR):
+                lost.append(pos)
+            elif (old, new) == (AIR, NEST):
+                gained.append(pos)
+            elif pure and old.startswith("Block{minecraft:chest}") and old.replace("waterlogged=false", "waterlogged=true") == new:
+                waterlogged.append(pos)
+            else:
+                unexplained += 1
             if len(examples) < 3:
                 examples.append((pos, old, new))
     print("TERRAIN BLOCKS", counts.total(), "most frequent", counts.most_common(10), "examples", examples, flush=True)
+    if unexplained or not counts:
+        raise AssertionError(f"Unexpected block differences: {unexplained}")
+    return dict(nests=verify_nests(left, right, lost, gained), waterlogged_chests=waterlogged)
 
 
 def compare(label, left, right, stage):
@@ -119,10 +164,29 @@ def main():
             if label != "original" and "original" in values:
                 for stage in ("surface", "carvers", "full"):
                     differences = compare(label + "/original", values["original"], values[label], stage)
-                    if stage == "full" and "blocks" in differences:
-                        diagnose(out / "original-states.gz", out / f"{label}-states.gz", differences["blocks"])
                     item["original_" + stage] = differences
-                    if differences:
+                    pending = set(differences)
+                    if stage == "full" and "blocks" in differences:
+                        item["changes"] = diagnose(out / "original-states.gz", out / f"{label}-states.gz",
+                                                   differences["blocks"], label == "neoforge")
+                        print("TERRAIN VERIFIED", label, item["changes"], flush=True)
+                        pending.remove("blocks")
+                    if stage == "full" and label == "neoforge":
+                        # Check each fork against original Youer first. The official control
+                        # has different postprocessing. Its entire delta must be unchanged.
+                        changes = item.get("changes", {})
+                        if set(changes.get("waterlogged_chests", [])) != {
+                                (-4091, 52, -4072), (-4093, 51, -4056), (-4090, 52, -4061)}:
+                            raise AssertionError("Unexpected NeoForge shipwreck comparison")
+                        reference = set(differences.get("postprocessing", []))
+                        for candidate in ("repeat", "youer", "worker1", "parallel"):
+                            actual = {k for k in values[label] if k.startswith("full/")
+                                      and values[label][k][3] != values[candidate][k][3]}
+                            if actual != reference:
+                                raise AssertionError("New difference from NeoForge in " + candidate)
+                        print("TERRAIN REFERENCE unchanged NeoForge postprocessing delta", sorted(reference), flush=True)
+                        pending.discard("postprocessing")
+                    if pending:
                         failures.append(label + "/original/" + stage)
         except Exception as error:
             print("TERRAIN ERROR", label, repr(error), flush=True)
