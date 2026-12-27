@@ -135,6 +135,15 @@ public final class ProbeMod {
         }
     }
 
+    private static Runnable onRandomTick;
+    private static final Supplier<Block> TICKER = BLOCKS.register("ticker", () ->
+            new Block(BlockBehaviour.Properties.of().randomTicks()) {
+                @Override public void randomTick(BlockState state, ServerLevel level, BlockPos pos, net.minecraft.util.RandomSource random) {
+                    var action = onRandomTick;
+                    onRandomTick = null;
+                    if (action != null) action.run();
+                }
+            });
     private int stage;
     private int forceTick;
     private long inhabited;
@@ -833,6 +842,76 @@ public final class ProbeMod {
         } else mark("OWNERS");
     }
 
+    private static int randomPositionState(ServerLevel level) {
+        // The two consecutive low nibbles uniquely identify the low six
+        // generator bits. The period is 32, greater than the height in sections.
+        int a = level.getBlockRandomPos(0, 0, 0, 15).getX();
+        int b = level.getBlockRandomPos(0, 0, 0, 15).getX();
+        for (int low = 0; low < 4; ++low) {
+            int state = ((a << 2 | low) * 3 + 63) & 63;
+            if (state >> 2 == b) return state;
+        }
+        throw new AssertionError("Unexpected random position generator");
+    }
+
+    private static void assertTickDraws(ServerLevel level, LevelChunk chunk, int draws) {
+        int expected = randomPositionState(level);
+        level.tickChunk(chunk, 1);
+        for (int i = 0; i < draws + 2; ++i) expected = (expected * 3 + 63) & 63;
+        int actual = randomPositionState(level);
+        if (actual != expected) throw new AssertionError("Incorrect number of section draws, expected " + draws
+                + " state=" + expected + " actual=" + actual);
+    }
+
+    private static void tickSections(ServerLevel level) {
+        var config = level.paperConfig().environment;
+        boolean snow = config.disableIceAndSnow, thunder = config.disableThunder;
+        config.disableIceAndSnow = config.disableThunder = true;
+        try {
+            var a = new LevelChunk(level, new ChunkPos(-304, 201));
+            var b = new LevelChunk(level, new ChunkPos(-303, 201));
+            var first = a.getSections()[1];
+            var high = a.getSections()[15];
+            var water = net.minecraft.world.level.block.Blocks.WATER.defaultBlockState();
+            var air = net.minecraft.world.level.block.Blocks.AIR.defaultBlockState();
+            var ticker = TICKER.get().defaultBlockState();
+            assertTickDraws(level, a, 0);
+            assertTickDraws(level, a, 0);
+            first.setBlockState(0, 0, 0, water);
+            assertTickDraws(level, a, 1);
+            first.setBlockState(0, 0, 0, air);
+            assertTickDraws(level, a, 0);
+            first.getStates().set(0, 0, 0, ticker);
+            first.recalcBlockCounts();
+            assertTickDraws(level, a, 1);
+            first.setBlockState(0, 0, 0, air);
+            assertTickDraws(level, a, 0);
+
+            // The same idle object can be visible in two slots. A mutation
+            // must be observed by both chunks, even after direct replacement.
+            assertTickDraws(level, b, 0);
+            b.getSections()[5] = first;
+            assertTickDraws(level, b, 0);
+            first.setBlockState(0, 0, 0, water, false);
+            assertTickDraws(level, a, 1);
+            assertTickDraws(level, b, 1);
+            first.setBlockState(0, 0, 0, air);
+            assertTickDraws(level, b, 0);
+            assertTickDraws(level, a, 0);
+            var active = b.getSections()[2];
+            for (int i = 0; i < 4096; ++i) active.setBlockState(i & 15, i >> 8, i >> 4 & 15, ticker, false);
+            a.getSections()[1] = active;
+            onRandomTick = () -> high.setBlockState(0, 0, 0, water);
+            assertTickDraws(level, a, 2);
+            if (onRandomTick != null) throw new AssertionError("Skipped replacement or same-tick activation");
+            mark("TICK_DRAWS");
+        } finally {
+            onRandomTick = null;
+            config.disableIceAndSnow = snow;
+            config.disableThunder = thunder;
+        }
+    }
+
     private static void dynamicFluid(ServerLevel level, BlockPos at) {
         var valve = VALVE.get().defaultBlockState();
         var fluid = WIDE.get();
@@ -1162,6 +1241,7 @@ public final class ProbeMod {
             verifyStructureSeeds(level);
             verifySnapshot(level, chunk);
             verifyPalette(level);
+            tickSections(level);
             referenceLists();
             checkDetector();
             storage(level);
