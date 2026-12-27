@@ -117,12 +117,12 @@ def parse(output):
     return rows
 
 
-def run(root, launch, flavor, phase, args):
+def run(root, launch, flavor, phase, args, settings=()):
     # All downloads finished. The server sees localhost only through Java's resolver.
     cmd = ["java", "-Xms4G", "-Xmx4G", "-XX:ActiveProcessorCount=4", "-XX:+UseG1GC",
            "-Djava.awt.headless=true", "-Dterminal.jline=false", "-Dterminal.ansi=false",
            "-Dyouer.moonrise=true", "-Duser.language=en", "-Duser.country=US",
-           "-Dbench.phase=" + phase, f"-Dbench.rounds={args.rounds}", f"-Dbench.side={args.side}",
+           *settings, "-Dbench.phase=" + phase, f"-Dbench.rounds={args.rounds}", f"-Dbench.side={args.side}",
            "-Djdk.net.hosts.file=" + str(root / "hosts"), *launch, "nogui"]
     log = root / (phase + ".log")
     with log.open("wb") as stream:
@@ -144,6 +144,8 @@ def run(root, launch, flavor, phase, args):
     for line in output.splitlines():
         if "CHUNK_BENCH " in line:
             print(line.split("CHUNK_BENCH ", 1)[1][:440])
+        if "worker threads," in line and "I/O threads" in line:
+            print(line[:200])
     if (process.returncode or not rows or rows[-1]["kind"] != "done"
             or (flavor == "youer" and ENABLED not in output)
             or any(error in output for error in ("Exception stopping the server", "Failed to save chunk",
@@ -168,7 +170,9 @@ def summarize(rows):
         return round(statistics.median(r[field] for r in rows if r["kind"] == kind), 3)
     return {"chunks_s": median("batch", "rate"), "latency95_ms": median("batch", "p95_ms"),
             "tick_gap_max_ms": max(r["gapmax_ms"] for r in rows if r["kind"] == "batch"),
-            "pinned_tick95_ms": median("tick", "p95_ms"), "hot_ns": median("hot", "ns_per_op")}
+            "pinned_tick95_ms": median("tick", "p95_ms"), "hot_ns": median("hot", "ns_per_op"),
+            "hot_bytes": median("hot", "bytes_per_op"), "cores": median("batch", "cores"),
+            "cpu_bound_rate": median("batch", "cpu_bound_rate")}
 
 
 def main():
@@ -183,6 +187,7 @@ def main():
     parser.add_argument("--drivers", choices=("bukkit", "neo"), nargs="+", default=("bukkit", "neo"))
     parser.add_argument("--side", type=int, default=10, choices=range(5, 17))
     parser.add_argument("--rounds", type=int, default=5, choices=range(3, 21))
+    parser.add_argument("--tune", action="store_true", help="Compare worker counts using the same server binary")
     args = parser.parse_args()
     metadata = dict(platform=platform.platform(), cpu_count=os.cpu_count(), seed=417109,
                     commit=os.getenv("GITHUB_SHA"), rounds=args.rounds, side=args.side,
@@ -193,12 +198,18 @@ def main():
     results = {"environment": metadata, "results": {}}
     failures = []
     for driver in args.drivers:
-        for flavor in args.servers:
+        candidates = [(flavor, "", ()) for flavor in args.servers]
+        if args.tune:
+            candidates = [("youer", "/default", ())]
+            for workers, parallel in ((1, False), (3, False), (3, True), (4, True)):
+                settings = (f"-DMoonrise.WorkerThreadCount={workers}", f"-Dyouer.parallelPopulation={str(parallel).lower()}")
+                candidates.append(("youer", f"/{workers}-worker-parallel-{parallel}", settings))
+        for flavor, suffix, settings in candidates:
             if (driver == "bukkit" and flavor == "neoforge") or (driver == "neo" and flavor in ("paper", "purpur")):
                 continue
             if flavor in ("original", "fixed") and getattr(args, flavor) is None:
                 continue
-            label = f"{driver}/{flavor}"
+            label = f"{driver}/{flavor}{suffix}"
             print("BENCH START", label, flush=True)
             result = results["results"][label] = {}
             try:
@@ -206,7 +217,7 @@ def main():
                     root = Path(directory) / "server"
                     launch, result["jar_sha256"] = install(root, flavor, driver, args)
                     for phase in ("write", "read"):
-                        rows = run(root, launch, flavor, phase, args)
+                        rows = run(root, launch, flavor, phase, args, settings)
                         result[phase] = {"summary": summarize(rows), "raw": rows}
                         print("BENCH RESULT", label, phase, result[phase]["summary"], flush=True)
                         if rows[-1]["errors"] and flavor != "original":
@@ -216,7 +227,7 @@ def main():
                 print("BENCH ERROR", label, repr(error), flush=True)
                 failures.append(label)
             finally:
-                Path("benchmark-results.json").write_text(json.dumps(results, indent=2) + "\n")
+                Path("tuning-results.json" if args.tune else "benchmark-results.json").write_text(json.dumps(results, indent=2) + "\n")
     if failures:
         raise SystemExit(f"Incomplete or invalid runs: {failures}")
 

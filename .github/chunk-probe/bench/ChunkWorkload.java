@@ -8,6 +8,10 @@ import java.util.function.Consumer;
 
 /** Shared by the Bukkit and NeoForge drivers. No game-specific code or dependencies. */
 public abstract class ChunkWorkload {
+    private static final com.sun.management.OperatingSystemMXBean CPU =
+            (com.sun.management.OperatingSystemMXBean) ManagementFactory.getOperatingSystemMXBean();
+    private static final com.sun.management.ThreadMXBean THREADS =
+            (com.sun.management.ThreadMXBean) ManagementFactory.getThreadMXBean();
     private static final int SIDE = Integer.getInteger("bench.side", 10);
     private static final int ROUNDS = Integer.getInteger("bench.rounds", 5);
     private static final int HOT = 100_000;
@@ -60,10 +64,14 @@ public abstract class ChunkWorkload {
         final long[] latency = new long[total];
         long start;
         long beforeGC;
+        long serverThread, cpuStart, mainStart, cpuUsed, mainUsed;
         volatile long finish;
 
         void submit() {
             beforeGC = gcMillis();
+            serverThread = Thread.currentThread().threadId();
+            mainStart = THREADS.getCurrentThreadCpuTime();
+            cpuStart = CPU.getProcessCpuTime();
             start = System.nanoTime();
             for (int i = 0; i < unique; ++i) prepare(x(round, i), z(i));
             publish();
@@ -79,7 +87,11 @@ public abstract class ChunkWorkload {
                 long time = System.nanoTime();
                 latency[index] = time - sent;
                 if (!valid) errors.incrementAndGet();
-                if (left.decrementAndGet() == 0) finish = time;
+                if (left.decrementAndGet() == 0) {
+                    cpuUsed = CPU.getProcessCpuTime() - cpuStart;
+                    mainUsed = THREADS.getThreadCpuTime(serverThread) - mainStart;
+                    finish = time;
+                }
             });
         }
 
@@ -104,10 +116,14 @@ public abstract class ChunkWorkload {
             }
             Arrays.sort(latency);
             Arrays.sort(ticks, 0, tickSamples);
-            report("batch phase=%s round=%d unique=%d total=%d errors=%d elapsed_ms=%.3f rate=%.3f p50_ms=%.3f p95_ms=%.3f p99_ms=%.3f ticks=%d gap95_ms=%.3f gapmax_ms=%.3f gc_ms=%d",
+            // Work bound for this observed CPU cost and the current vCPU allotment.
+            // It is local to this workload. GC and JVM compilation are included.
+            double lowerBound = Math.max(mainUsed, (double)cpuUsed / Runtime.getRuntime().availableProcessors());
+            report("batch phase=%s round=%d unique=%d total=%d errors=%d elapsed_ms=%.3f rate=%.3f p50_ms=%.3f p95_ms=%.3f p99_ms=%.3f ticks=%d gap95_ms=%.3f gapmax_ms=%.3f gc_ms=%d cpu_ms=%.3f main_ms=%.3f cores=%.3f cpu_bound_rate=%.3f",
                     phase, round, unique, total, bad, ms(finish - start), unique * 1e9 / (finish - start),
                     quantile(latency, total, 50), quantile(latency, total, 95), quantile(latency, total, 99),
-                    tickSamples, quantile(ticks, tickSamples, 95), quantile(ticks, tickSamples, 100), gcMillis() - beforeGC);
+                    tickSamples, quantile(ticks, tickSamples, 95), quantile(ticks, tickSamples, 100), gcMillis() - beforeGC,
+                    ms(cpuUsed), ms(mainUsed), (double)cpuUsed / (finish - start), unique * 1e9 / Math.max(1, lowerBound));
         }
     }
 
@@ -149,14 +165,17 @@ public abstract class ChunkWorkload {
             int pass = round++ - ROUNDS - 2;
             if (pass < ROUNDS) {
                 int errors = 0;
+                long bytes = THREADS.getCurrentThreadAllocatedBytes();
                 long start = System.nanoTime();
                 for (int i = 0; i < HOT; ++i) {
                     int target = i & (PIN - 1);
                     if (!hot(x(ROUNDS - 1, target), z(target))) ++errors;
                 }
                 long elapsed = System.nanoTime() - start;
+                long allocated = THREADS.getCurrentThreadAllocatedBytes() - bytes;
                 failures += errors;
-                if (pass >= 0) report("hot phase=%s round=%d calls=%d errors=%d ns_per_op=%.3f", phase, pass, HOT, errors, (double)elapsed / HOT);
+                if (pass >= 0) report("hot phase=%s round=%d calls=%d errors=%d ns_per_op=%.3f bytes_per_op=%.2f",
+                        phase, pass, HOT, errors, (double)elapsed / HOT, (double)allocated / HOT);
                 remainingWait = 2;
                 return;
             }
