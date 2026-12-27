@@ -201,7 +201,7 @@
 +                }
 +            }
  
-@@ -348,15 +_,26 @@
+@@ -348,15 +_,33 @@
                  );
                  this.lastSpawnState = naturalspawner$spawnstate;
                  profilerfiller.popPush("spawnAndTick");
@@ -209,12 +209,20 @@
 +                boolean flag1 = this.level.getGameRules().getBoolean(GameRules.RULE_DOMOBSPAWNING) && !this.level.players().isEmpty(); // CraftBukkit
                  Util.shuffle(list, this.level.random);
 +                // Paper start - PlayerNaturallySpawnCreaturesEvent
-+                int chunkRange = level.spigotConfig.mobSpawnRange;
-+                chunkRange = (chunkRange > level.spigotConfig.viewDistance) ? (byte) level.spigotConfig.viewDistance : chunkRange;
-+                chunkRange = Math.min(chunkRange, 8);
-+                for (ServerPlayer entityPlayer : this.level.players()) {
-+                    entityPlayer.playerNaturallySpawnedEvent = new com.destroystokyo.paper.event.entity.PlayerNaturallySpawnCreaturesEvent(entityPlayer.getBukkitEntity(), (byte) chunkRange);
-+                    entityPlayer.playerNaturallySpawnedEvent.callEvent();
++                final int chunkRange = Math.min(8, Math.min(level.spigotConfig.viewDistance, level.spigotConfig.mobSpawnRange));
++                final boolean hasListeners = com.destroystokyo.paper.event.entity.PlayerNaturallySpawnCreaturesEvent
++                        .getHandlerList().getRegisteredListeners().length != 0;
++                for (ServerPlayer player : this.level.players()) {
++                    int radius = chunkRange;
++                    if (hasListeners) {
++                        var event = new com.destroystokyo.paper.event.entity.PlayerNaturallySpawnCreaturesEvent(player.getBukkitEntity(), (byte)chunkRange);
++                        player.playerNaturallySpawnedEvent = event;
++                        event.callEvent();
++                        radius = event.isCancelled() ? 0 : event.getSpawnRadius();
++                    } else {
++                        player.playerNaturallySpawnedEvent = null;
++                    }
++                    player.youerSpawnRadiusSquared = (radius << 4) * (radius << 4);
 +                }
 +                // Paper end - PlayerNaturallySpawnCreaturesEvent
                  int k = this.level.getGameRules().getInt(GameRules.RULE_RANDOMTICKING);
@@ -226,8 +234,7 @@
                      LevelChunk levelchunk1 = serverchunkcache$chunkandholder.chunk;
                      ChunkPos chunkpos = levelchunk1.getPos();
 -                    if (this.level.isNaturalSpawningAllowed(chunkpos) && this.chunkMap.anyPlayerCloseEnoughForSpawning(chunkpos)) {
-+                    this.chunkMap.reducedRange.set(true); // Youer
-+                    if ((this.level.isNaturalSpawningAllowed(chunkpos) && this.chunkMap.anyPlayerCloseEnoughForSpawning(chunkpos)) || this.distanceManager.shouldForceTicks(chunkpos.toLong())) {
++                    if ((this.level.isNaturalSpawningAllowed(chunkpos) && this.chunkMap.anyPlayerCloseEnoughForSpawning(chunkpos, true)) || this.distanceManager.shouldForceTicks(chunkpos.toLong())) {
                          levelchunk1.incrementInhabitedTime(j);
                          if (flag1 && (this.spawnEnemies || this.spawnFriendlies) && this.level.getWorldBorder().isWithinBounds(chunkpos)) {
                              NaturalSpawner.spawnForChunk(this.level, levelchunk1, naturalspawner$spawnstate, this.spawnFriendlies, this.spawnEnemies, flag);

@@ -1,4 +1,4 @@
-// From Tuinity/Moonrise @ 2eae1b1f (GPL-3.0). See LICENCE/Moonrise.md.
+// Adapted for Youer on 2026-12-27 from Tuinity/Moonrise @ 2eae1b1f (GPL-3.0). See LICENCE/Moonrise.md.
 package ca.spottedleaf.moonrise.patches.chunk_system.player;
 
 import ca.spottedleaf.concurrentutil.util.ConcurrentUtil;
@@ -444,6 +444,11 @@ public final class RegionizedPlayerChunkLoader {
             ((ChunkSystemChunkHolder)((ChunkSystemServerLevel)this.world).moonrise$getChunkTaskScheduler().chunkHolderManager
                 .getChunkHolder(chunkX, chunkZ).vanillaChunkHolder).moonrise$removeReceivedChunk(this.player);
             this.player.connection.send(new ClientboundForgetLevelChunkPacket(new ChunkPos(chunkX, chunkZ)));
+            if (io.papermc.paper.event.packet.PlayerChunkUnloadEvent.getHandlerList().getRegisteredListeners().length != 0) {
+                new io.papermc.paper.event.packet.PlayerChunkUnloadEvent(
+                        new org.bukkit.craftbukkit.CraftChunk(this.world, chunkX, chunkZ), this.player.getBukkitEntity()
+                ).callEvent();
+            }
         }
 
         private final SingleUserAreaMap<PlayerChunkLoaderData> broadcastMap = new SingleUserAreaMap<>(this) {

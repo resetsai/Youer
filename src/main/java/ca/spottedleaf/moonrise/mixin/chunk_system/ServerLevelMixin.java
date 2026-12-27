@@ -1,4 +1,4 @@
-// From Tuinity/Moonrise @ 2eae1b1f (GPL-3.0). See LICENCE/Moonrise.md.
+// Adapted for Youer on 2026-12-27 from Tuinity/Moonrise @ 2eae1b1f (GPL-3.0). See LICENCE/Moonrise.md.
 package ca.spottedleaf.moonrise.mixin.chunk_system;
 
 import ca.spottedleaf.concurrentutil.util.Priority;
@@ -30,7 +30,6 @@ import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ChunkHolder;
 import net.minecraft.server.level.ChunkMap;
-import net.minecraft.server.level.DistanceManager;
 import net.minecraft.server.level.ServerChunkCache;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.progress.ChunkProgressListener;
@@ -440,24 +439,6 @@ abstract class ServerLevelMixin extends Level implements ChunkSystemServerLevel,
     @Override
     public LevelChunk getChunk(final int x, final int z) {
         return (LevelChunk)this.chunkSource.getChunk(x, z, ChunkStatus.FULL, true);
-    }
-
-    /**
-     * @reason Entities are guaranteed to be ticking in the new chunk system
-     * @author Spottedleaf
-     */
-    @Redirect(
-            method = {
-                    "method_31420",
-                    "*(Lnet/minecraft/world/TickRateManager;Lnet/minecraft/util/profiling/ProfilerFiller;Lnet/minecraft/world/entity/Entity;)V"
-            },
-            at = @At(
-                    value = "INVOKE",
-                    target = "Lnet/minecraft/server/level/DistanceManager;inEntityTickingRange(J)Z"
-            )
-    )
-    private boolean shortCircuitTickCheck(final DistanceManager instance, final long chunk) {
-        return true;
     }
 
     /**

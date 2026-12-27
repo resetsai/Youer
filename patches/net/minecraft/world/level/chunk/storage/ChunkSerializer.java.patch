@@ -71,9 +71,9 @@
          }
  
 +        // CraftBukkit start - load chunk persistent data from nbt
-+        CompoundTag persistentBase = p_188234_.getCompound("ChunkBukkitValues");
-+        if (persistentBase != null) {
-+            chunkaccess.persistentDataContainer.putAll(persistentBase);
++        if (p_188234_.contains("ChunkBukkitValues", net.minecraft.nbt.Tag.TAG_COMPOUND)) {
++            chunkaccess.persistentDataContainer.putAll(p_188234_.getCompound("ChunkBukkitValues"));
++            chunkaccess.persistentDataContainer.dirty(false);
 +        }
 +        // CraftBukkit end
 +

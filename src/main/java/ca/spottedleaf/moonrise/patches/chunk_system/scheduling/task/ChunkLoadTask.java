@@ -1,4 +1,4 @@
-// From Tuinity/Moonrise @ 2eae1b1f (GPL-3.0). See LICENCE/Moonrise.md.
+// Adapted for Youer on 2026-12-27 from Tuinity/Moonrise @ 2eae1b1f (GPL-3.0). See LICENCE/Moonrise.md.
 package ca.spottedleaf.moonrise.patches.chunk_system.scheduling.task;
 
 import ca.spottedleaf.concurrentutil.collection.MultiThreadedQueue;
@@ -326,8 +326,8 @@ public final class ChunkLoadTask extends ChunkProgressionTask {
         @Override
         protected TaskResult<CompoundTag, Throwable> runOffMain(final CompoundTag data, final Throwable throwable) {
             if (throwable != null) {
-                LOGGER.error("Failed to load chunk data for task: " + this.toString() + ", chunk data will be lost", throwable);
-                return new TaskResult<>(null, null);
+                // A failed read must never become an empty terrain generation request.
+                return new TaskResult<>(null, throwable);
             }
 
             if (data == null) {
@@ -336,12 +336,12 @@ public final class ChunkLoadTask extends ChunkProgressionTask {
 
             try {
                 // run converters
-                final CompoundTag converted = this.world.getChunkSource().chunkMap.upgradeChunkTag(data);
+                final CompoundTag converted = this.world.getChunkSource().chunkMap.upgradeChunkTag(data, new ChunkPos(this.chunkX, this.chunkZ));
 
                 return new TaskResult<>(converted, null);
             } catch (final Throwable thr2) {
-                LOGGER.error("Failed to parse chunk data for task: " + this.toString() + ", chunk data will be lost", thr2);
-                return new TaskResult<>(null, null);
+                // A failed read must never become an empty terrain generation request.
+                return new TaskResult<>(null, thr2);
             }
         }
 
@@ -352,8 +352,8 @@ public final class ChunkLoadTask extends ChunkProgressionTask {
                 );
                 return new TaskResult<>(deserialized, null);
             } catch (final Throwable thr2) {
-                LOGGER.error("Failed to parse chunk data for task: " + this.toString() + ", chunk data will be lost", thr2);
-                return new TaskResult<>(this.getEmptyChunk(), null);
+                // A failed read must never become an empty terrain generation request.
+                return new TaskResult<>(null, thr2);
             }
         }
 

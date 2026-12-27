@@ -530,7 +530,8 @@ abstract class ChunkMapMixin extends ChunkStorage implements ChunkSystemChunkMap
         MoonriseRegionFileIO.scheduleSave(
                 this.level, pos.x, pos.z, tag,
                 MoonriseRegionFileIO.RegionFileType.CHUNK_DATA);
-        return null;
+        // The write is visible to subsequent reads. flushWorker is the disk barrier.
+        return CompletableFuture.completedFuture(null);
     }
 
     @Override

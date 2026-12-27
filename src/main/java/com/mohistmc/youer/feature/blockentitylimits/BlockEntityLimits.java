@@ -158,6 +158,13 @@ public final class BlockEntityLimits {
      */
     public static void forEachLoadedChunk(World world, Consumer<LevelChunk> action) {
         ServerLevel serverLevel = WorldAPI.getServerLevel(world);
+        if ((Object)serverLevel instanceof ca.spottedleaf.moonrise.patches.chunk_system.level.ChunkSystemServerLevel level) {
+            var loaded = level.moonrise$getLoadedChunks();
+            for (int i = 0, size = loaded.size(); i < size; ++i) {
+                action.accept(loaded.getUnchecked(i).chunk());
+            }
+            return;
+        }
         for (ChunkHolder holder : serverLevel.getChunkSource().chunkMap.updatingChunkMap.values()) {
             LevelChunk chunk = holder.getFullChunkNow();
             if (chunk != null) {

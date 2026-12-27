@@ -1,4 +1,4 @@
-// From Tuinity/Moonrise @ 2eae1b1f (GPL-3.0). See LICENCE/Moonrise.md.
+// Adapted for Youer on 2026-12-27 from Tuinity/Moonrise @ 2eae1b1f (GPL-3.0). See LICENCE/Moonrise.md.
 package ca.spottedleaf.moonrise.patches.chunk_system.scheduling;
 
 import ca.spottedleaf.concurrentutil.completable.CallbackCompletable;
@@ -899,7 +899,7 @@ public final class NewChunkHolder {
         final ChunkEntitySlices entityChunk = state.entityChunk();
         final PoiChunk poiChunk = state.poiChunk();
 
-        final boolean shouldLevelChunkNotSave = ChunkSystemFeatures.forceNoSave(chunk);
+        final boolean shouldLevelChunkNotSave = this.world.youerNoSave || ChunkSystemFeatures.forceNoSave(chunk);
 
         // unload chunk data
         if (chunk != null) {
@@ -921,7 +921,7 @@ public final class NewChunkHolder {
 
         // unload entity data
         if (entityChunk != null) {
-            this.saveEntities(entityChunk, true);
+            if (!this.world.youerNoSave) this.saveEntities(entityChunk, true);
             // yes this is a hack to pass the compound tag through...
             final CompoundTag lastEntityUnload = this.lastEntityUnload;
             this.lastEntityUnload = null;
@@ -1714,12 +1714,12 @@ public final class NewChunkHolder {
             }
         }
 
-        final boolean forceNoSaveChunk = ChunkSystemFeatures.forceNoSave(chunk);
+        final boolean forceNoSaveChunk = this.world.youerNoSave || ChunkSystemFeatures.forceNoSave(chunk);
 
         // can only synchronously save worldgen chunks during shutdown
         boolean canSaveChunk = !forceNoSaveChunk && (chunk != null && ((shutdown || chunk instanceof LevelChunk) && chunk.isUnsaved()));
         boolean canSavePOI = !forceNoSaveChunk && (poi != null && poi.isDirty());
-        boolean canSaveEntities = entities != null;
+        boolean canSaveEntities = !this.world.youerNoSave && entities != null;
 
         if (canSaveChunk) {
             canSaveChunk = this.saveChunk(chunk, false);
@@ -1859,7 +1859,8 @@ public final class NewChunkHolder {
                 try {
                     mergeFrom = MoonriseRegionFileIO.loadData(this.world, this.chunkX, this.chunkZ, MoonriseRegionFileIO.RegionFileType.ENTITY_DATA, Priority.BLOCKING);
                 } catch (final Exception ex) {
-                    LOGGER.error("Cannot merge transient entities for chunk (" + this.chunkX + "," + this.chunkZ + ") in world '" + WorldUtil.getWorldName(this.world) + "', data on disk will be replaced", ex);
+                    LOGGER.error("Cannot merge transient entities for chunk (" + this.chunkX + "," + this.chunkZ + ") in world '" + WorldUtil.getWorldName(this.world) + "', preserving existing data", ex);
+                    return false;
                 }
             }
 

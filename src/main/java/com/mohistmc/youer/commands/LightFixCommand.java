@@ -1,5 +1,8 @@
 package com.mohistmc.youer.commands;
 
+import ca.spottedleaf.moonrise.patches.chunk_system.level.ChunkSystemServerLevel;
+import ca.spottedleaf.moonrise.patches.starlight.chunk.StarlightChunk;
+import ca.spottedleaf.moonrise.patches.starlight.light.StarLightLightingProvider;
 import com.mohistmc.youer.util.I18n;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -71,6 +74,21 @@ public class LightFixCommand extends BukkitCommand {
             ThreadedLevelLightEngine lightEngine = nmsLevel.getChunkSource().getLightEngine();
             int worldChunks = 0;
             Set<ChunkPos> fixedPositions = new HashSet<>();
+
+            if ((Object)nmsLevel instanceof ChunkSystemServerLevel moon) {
+                var loaded = moon.moonrise$getLoadedChunks();
+                for (int i = 0; i < loaded.size(); ++i) {
+                    fixedPositions.add(loaded.getUnchecked(i).chunk().getPos());
+                }
+                // The radius-aware scheduler pins all targets and broadcasts to actual tracking players.
+                CompletableFuture<Integer> done = new CompletableFuture<>();
+                worldChunks = ((StarLightLightingProvider)(Object)lightEngine).starlight$serverRelightChunks(
+                        fixedPositions, null, done::complete);
+                if (worldChunks > 0) allFutures.add(done);
+                totalChunks += worldChunks;
+                sender.sendMessage(I18n.as("lightfix.queued", worldChunks, world.getName()));
+                continue;
+            }
 
             var chunkMap = nmsLevel.getChunkSource().chunkMap;
             var chunks = new ArrayList<>(chunkMap.visibleChunkMap.long2ObjectEntrySet());
@@ -166,21 +184,46 @@ public class LightFixCommand extends BukkitCommand {
                 if (levelChunk == null) continue;
                 ChunkPos chunkPos = levelChunk.getPos();
 
-                for (int sectionY = minSection; sectionY <= maxSection; sectionY++) {
-                    SectionPos sp = SectionPos.of(chunkPos, sectionY);
-                    lightEngine.queueSectionData(LightLayer.BLOCK, sp, new DataLayer());
-                    lightEngine.queueSectionData(LightLayer.SKY, sp, new DataLayer());
+                if (!((Object)nmsLevel instanceof ChunkSystemServerLevel)) {
+                    for (int sectionY = minSection; sectionY <= maxSection; sectionY++) {
+                        SectionPos sp = SectionPos.of(chunkPos, sectionY);
+                        lightEngine.queueSectionData(LightLayer.BLOCK, sp, new DataLayer());
+                        lightEngine.queueSectionData(LightLayer.SKY, sp, new DataLayer());
+                    }
                 }
                 corruptedPositions.add(chunkPos);
                 corruptedChunks.add(levelChunk);
             }
         }
 
-        for (LevelChunk chunk : corruptedChunks) {
-            CompletableFuture<ChunkAccess> f = lightEngine
-                .initializeLight(chunk, true)
-                .thenCompose(c -> lightEngine.lightChunk(c, true));
-            futures.add(f);
+        if ((Object)nmsLevel instanceof ChunkSystemServerLevel moon) {
+            // Serialize this diagnostic with lighting work. The server thread never writes worker-owned arrays.
+            CompletableFuture<Void> finished = new CompletableFuture<>();
+            futures.add(finished);
+            moon.moonrise$getChunkTaskScheduler().radiusAwareScheduler.queueInfiniteRadiusTask(() -> {
+                try {
+                    for (LevelChunk chunk : corruptedChunks) {
+                        StarlightChunk data = (StarlightChunk)(Object)chunk;
+                        for (var layer : data.starlight$getBlockNibbles()) {
+                            layer.setZero();
+                            layer.updateVisible();
+                        }
+                        for (var layer : data.starlight$getSkyNibbles()) {
+                            layer.setZero();
+                            layer.updateVisible();
+                        }
+                    }
+                    finished.complete(null);
+                } catch (Throwable failure) {
+                    finished.completeExceptionally(failure);
+                }
+            });
+        } else {
+            for (LevelChunk chunk : corruptedChunks) {
+                CompletableFuture<ChunkAccess> f = lightEngine.initializeLight(chunk, true)
+                        .thenCompose(c -> lightEngine.lightChunk(c, true));
+                futures.add(f);
+            }
         }
 
         final int totalChunks = corruptedChunks.size();

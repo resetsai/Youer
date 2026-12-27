@@ -8,13 +8,12 @@
  import com.mojang.logging.LogUtils;
  import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
  import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
-@@ -36,7 +_,9 @@
+@@ -36,7 +_,8 @@
  import java.util.concurrent.CancellationException;
  import java.util.concurrent.CompletableFuture;
  import java.util.concurrent.CompletionException;
 +import java.util.concurrent.ConcurrentLinkedQueue;
  import java.util.concurrent.Executor;
-+import java.util.concurrent.atomic.AtomicBoolean;
  import java.util.concurrent.atomic.AtomicInteger;
  import java.util.function.BooleanSupplier;
  import java.util.function.Consumer;
@@ -131,12 +130,12 @@
          p_294215_.connection.chunkSender.dropChunk(p_294215_, p_294758_);
      }
  
-@@ -907,19 +_,46 @@
+@@ -907,19 +_,31 @@
      }
  
      private CompletableFuture<Optional<CompoundTag>> readChunk(ChunkPos p_214964_) {
-+        this.pos = p_214964_;
-         return this.read(p_214964_).thenApplyAsync(p_214907_ -> p_214907_.map(this::upgradeChunkTag), Util.backgroundExecutor());
+-        return this.read(p_214964_).thenApplyAsync(p_214907_ -> p_214907_.map(this::upgradeChunkTag), Util.backgroundExecutor());
++        return this.read(p_214964_).thenApplyAsync(tag -> tag.map(data -> this.upgradeChunkTag(data, p_214964_)), Util.backgroundExecutor());
      }
  
 +    // CraftBukkit start
@@ -147,78 +146,41 @@
 +
 +    // CraftBukkit start
      private CompoundTag upgradeChunkTag(CompoundTag p_214948_) {
-+        this.generatoraccess = level;
          return this.upgradeChunkTag(this.level.dimension(), this.overworldDataStorage, p_214948_, this.generator().getTypeNameForDataFixer());
      }
 +    // CraftBukkit end
  
-+    AtomicBoolean reducedRange = new AtomicBoolean(false);
      public boolean anyPlayerCloseEnoughForSpawning(ChunkPos p_183880_) {
-+        int chunkRange = level.spigotConfig.mobSpawnRange;
-+        chunkRange = (chunkRange > level.spigotConfig.viewDistance) ? (byte) level.spigotConfig.viewDistance : chunkRange;
-+        chunkRange = (chunkRange > 8) ? 8 : chunkRange;
-+        final int finalChunkRange = chunkRange; // Paper for lambda below
-+        //double blockRange = (reducedRange) ? Math.pow(chunkRange << 4, 2) : 16384.0D; // Paper - use from event
-+        double blockRange = 16384.0D; // Paper
-+        // Spigot end
++        return this.anyPlayerCloseEnoughForSpawning(p_183880_, false);
++    }
++
++    public boolean anyPlayerCloseEnoughForSpawning(ChunkPos p_183880_, boolean reducedRange) {
          if (!this.distanceManager.hasPlayersNearby(p_183880_.toLong())) {
              return false;
          } else {
              for (ServerPlayer serverplayer : this.playerMap.getAllPlayers()) {
 -                if (this.playerIsCloseEnoughForSpawning(serverplayer, p_183880_)) {
-+                // Paper start - PlayerNaturallySpawnCreaturesEvent
-+                com.destroystokyo.paper.event.entity.PlayerNaturallySpawnCreaturesEvent event;
-+                blockRange = 16384.0D;
-+                if (reducedRange.getAndSet(false)) {
-+                    event = serverplayer.playerNaturallySpawnedEvent;
-+                    if (event == null || event.isCancelled()) return false;
-+                    blockRange = (double) ((event.getSpawnRadius() << 4) * (event.getSpawnRadius() << 4));
-+                }
-+                // Paper end - PlayerNaturallySpawnCreaturesEvent
-+                if (this.playerIsCloseEnoughForSpawning(serverplayer, p_183880_, blockRange)) {
++                if (this.youer$canSpawnNear(serverplayer, p_183880_, reducedRange)) {
                      return true;
                  }
              }
-@@ -928,6 +_,11 @@
-         }
-     }
- 
-+    boolean anyPlayerCloseEnoughForSpawning(ChunkPos p_183880_, boolean reducedRange) {
-+        this.reducedRange.set(reducedRange);
-+        return this.anyPlayerCloseEnoughForSpawning(p_183880_);
-+    }
-+
-     public List<ServerPlayer> getPlayersCloseForSpawning(ChunkPos p_183889_) {
-         long i = p_183889_.toLong();
-         if (!this.distanceManager.hasPlayersNearby(i)) {
-@@ -936,7 +_,7 @@
-             Builder<ServerPlayer> builder = ImmutableList.builder();
- 
-             for (ServerPlayer serverplayer : this.playerMap.getAllPlayers()) {
--                if (this.playerIsCloseEnoughForSpawning(serverplayer, p_183889_)) {
-+                if (this.playerIsCloseEnoughForSpawning(serverplayer, p_183889_, 16384.0D)) { // Spigot
-                     builder.add(serverplayer);
-                 }
-             }
-@@ -945,13 +_,19 @@
+@@ -945,13 +_,17 @@
          }
      }
  
 -    private boolean playerIsCloseEnoughForSpawning(ServerPlayer p_183752_, ChunkPos p_183753_) {
-+    private double playerIsCloseEnoughForSpawning$range = 16384.0D;
-+    private boolean playerIsCloseEnoughForSpawning(ServerPlayer p_183752_, ChunkPos p_183753_) { // Spigot
++    public boolean playerIsCloseEnoughForSpawning(ServerPlayer p_183752_, ChunkPos p_183753_) {
++        return this.youer$canSpawnNear(p_183752_, p_183753_, false);
++    }
++
++    public boolean youer$canSpawnNear(ServerPlayer p_183752_, ChunkPos p_183753_, boolean reducedRange) {
          if (p_183752_.isSpectator()) {
              return false;
          } else {
              double d0 = euclideanDistanceSquared(p_183753_, p_183752_);
 -            return d0 < 16384.0;
-+            return d0 < playerIsCloseEnoughForSpawning$range; // Spigot
++            return d0 < (reducedRange ? p_183752_.youerSpawnRadiusSquared : 16384.0);
          }
-+    }
-+
-+    private boolean playerIsCloseEnoughForSpawning(ServerPlayer p_183752_, ChunkPos p_183753_, double range) { // Spigot
-+        playerIsCloseEnoughForSpawning$range = range;
-+        return playerIsCloseEnoughForSpawning(p_183752_, p_183753_);
      }
  
      private boolean skipPlayer(ServerPlayer p_140330_) {

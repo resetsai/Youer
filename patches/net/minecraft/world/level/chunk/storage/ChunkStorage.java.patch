@@ -13,24 +13,24 @@
  import net.minecraft.world.level.chunk.ChunkGenerator;
  import net.minecraft.world.level.levelgen.structure.LegacyStructureDataHandler;
  import net.minecraft.world.level.storage.DimensionDataStorage;
-@@ -38,6 +_,49 @@
+@@ -38,9 +_,50 @@
          return this.worker.isOldChunkAround(p_223452_, p_223453_);
      }
  
 +    // CraftBukkit start
 +    private boolean check(net.minecraft.server.level.ServerChunkCache cps, int x, int z) {
 +        ChunkPos pos = new ChunkPos(x, z);
-+        if (cps != null) {
-+            com.google.common.base.Preconditions.checkState(org.bukkit.Bukkit.isPrimaryThread(), "primary thread");
-+            if (cps.hasChunk(x, z)) {
-+                return true;
-+            }
++        if (cps != null && org.bukkit.Bukkit.isPrimaryThread() && cps.hasChunk(x, z)) {
++            return true;
 +        }
 +
 +        CompoundTag nbt;
 +        try {
 +            nbt = read(pos).get().orElse(null);
-+        } catch (InterruptedException | java.util.concurrent.ExecutionException ex) {
++        } catch (InterruptedException ex) {
++            Thread.currentThread().interrupt();
++            throw new RuntimeException(ex);
++        } catch (java.util.concurrent.ExecutionException ex) {
 +            throw new RuntimeException(ex);
 +        }
 +        if (nbt != null) {
@@ -48,21 +48,22 @@
 +        return false;
 +    }
 +    // CraftBukkit end
-+    public ChunkPos pos; // CraftBukkit
-+    public @Nullable LevelAccessor generatoraccess; // CraftBukkit
-+
-+    public CompoundTag upgradeChunkTagCB(ResourceKey<Level> p_188289_,
-+                                       Supplier<DimensionDataStorage> p_188290_,
-+                                       CompoundTag p_188291_,
-+                                       Optional<ResourceKey<MapCodec<? extends ChunkGenerator>>> p_188292_, ChunkPos pos, @Nullable LevelAccessor generatoraccess) {
-+        this.pos = pos;
-+        this.generatoraccess = generatoraccess;
-+        return this.upgradeChunkTag(p_188289_, p_188290_, p_188291_, p_188292_);
-+    }
++    // Keep conversion context on the calling thread, including concurrent DFU jobs.
 +
      public CompoundTag upgradeChunkTag(
          ResourceKey<Level> p_188289_,
          Supplier<DimensionDataStorage> p_188290_,
+         CompoundTag p_188291_,
+         Optional<ResourceKey<MapCodec<? extends ChunkGenerator>>> p_188292_
+     ) {
++        return this.upgradeChunkTagCB(p_188289_, p_188290_, p_188291_, p_188292_, null, null);
++    }
++
++    public CompoundTag upgradeChunkTagCB(ResourceKey<Level> p_188289_,
++                                        Supplier<DimensionDataStorage> p_188290_,
++                                        CompoundTag p_188291_,
++                                        Optional<ResourceKey<MapCodec<? extends ChunkGenerator>>> p_188292_,
++                                        @Nullable ChunkPos pos, @Nullable LevelAccessor generatoraccess) {
 @@ -49,6 +_,19 @@
              return p_188291_;
          } else {
@@ -83,14 +84,13 @@
                  if (i < 1493) {
                      p_188291_ = DataFixTypes.CHUNK.update(this.fixerUpper, p_188291_, i, 1493);
                      if (p_188291_.getCompound("Level").getBoolean("hasLegacyStructureData")) {
-@@ -57,8 +_,22 @@
+@@ -57,8 +_,21 @@
                      }
                  }
  
 +                // Spigot start - SPIGOT-6806: Quick and dirty way to prevent below zero generation in old chunks, by setting the status to heightmap instead of empty
 +                boolean stopBelowZero = false;
 +                boolean belowZeroGenerationInExistingChunks = (generatoraccess != null) ? ((ServerLevel)generatoraccess).spigotConfig.belowZeroGenerationInExistingChunks : org.spigotmc.SpigotConfig.belowZeroGenerationInExistingChunks;
-+                generatoraccess = null;
 +                if (i <= 2730 && !belowZeroGenerationInExistingChunks) {
 +                    stopBelowZero = "full".equals(p_188291_.getCompound("Level").getString("Status"));
 +                }

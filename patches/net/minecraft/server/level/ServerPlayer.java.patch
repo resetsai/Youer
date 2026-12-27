@@ -238,7 +238,7 @@
          @Override
          public void dataChanged(AbstractContainerMenu p_143462_, int p_143463_, int p_143464_) {
          }
-@@ -276,6 +_,41 @@
+@@ -276,6 +_,42 @@
      public final Object object;
      private int containerCounter;
      public boolean wonGame;
@@ -272,6 +272,7 @@
 +    public long loginTime; // Paper - Replace OfflinePlayer#getLastPlayed
 +    public @Nullable String clientBrandName = null; // Paper - Brand support
 +    public PlayerQuitEvent.QuitReason quitReason = null; // Paper - Add API for quit reason; there are a lot of changes to do if we change all methods leading to the event
++    public int youerSpawnRadiusSquared = 16384;
 +    public PlayerNaturallySpawnCreaturesEvent playerNaturallySpawnedEvent; // Paper - PlayerNaturallySpawnCreaturesEvent
 +    public boolean purpurClient = false; // Purpur
 +    private boolean tpsBar = false; // Purpur
