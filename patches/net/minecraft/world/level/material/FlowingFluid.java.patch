@@ -1,5 +1,9 @@
 --- a/net/minecraft/world/level/material/FlowingFluid.java
 +++ b/net/minecraft/world/level/material/FlowingFluid.java
+@@ -4,3 +_,2 @@
+ import com.mojang.datafixers.util.Pair;
+-import it.unimi.dsi.fastutil.objects.Object2ByteLinkedOpenHashMap;
+ import it.unimi.dsi.fastutil.shorts.Short2BooleanMap;
 @@ -29,6 +_,12 @@
  import net.minecraft.world.phys.Vec3;
  import net.minecraft.world.phys.shapes.Shapes;
@@ -13,6 +17,21 @@
  
  public abstract class FlowingFluid extends Fluid {
      public static final BooleanProperty FALLING = BlockStateProperties.FALLING;
+@@ -35,12 +_,4 @@
+     public static final IntegerProperty LEVEL = BlockStateProperties.LEVEL_FLOWING;
+-    private static final int CACHE_SIZE = 200;
+-    private static final ThreadLocal<Object2ByteLinkedOpenHashMap<Block.BlockStatePairKey>> OCCLUSION_CACHE = ThreadLocal.withInitial(() -> {
+-        Object2ByteLinkedOpenHashMap<Block.BlockStatePairKey> object2bytelinkedopenhashmap = new Object2ByteLinkedOpenHashMap<Block.BlockStatePairKey>(200) {
+-            @Override
+-            protected void rehash(int p_76102_) {
+-            }
+-        };
+-        object2bytelinkedopenhashmap.defaultReturnValue((byte)127);
+-        return object2bytelinkedopenhashmap;
+-    });
++    private static final Direction[] youer$horizontal = com.google.common.collect.Iterables.toArray(Direction.Plane.HORIZONTAL, Direction.class);
++    private static final ThreadLocal<FaceCache> youer$faces = ThreadLocal.withInitial(FaceCache::new);
+     private final Map<FluidState, VoxelShape> shapes = Maps.newIdentityHashMap();
 @@ -124,6 +_,11 @@
              if (this.canSpreadTo(
                  p_255851_, p_76012_, blockstate, Direction.DOWN, blockpos, blockstate1, p_255851_.getFluidState(blockpos), fluidstate.getType()
@@ -37,6 +56,11 @@
                      this.spreadTo(p_256644_, blockpos, blockstate, direction, fluidstate);
                  }
              }
+@@ -161,3 +_,3 @@
+ 
+-        for (Direction direction : Direction.Plane.HORIZONTAL) {
++        for (Direction direction : youer$horizontal) {
+             BlockPos blockpos = p_76037_.relative(direction);
 @@ -164,7 +_,7 @@
              BlockState blockstate = p_256464_.getBlockState(blockpos);
              FluidState fluidstate = blockstate.getFluidState();
@@ -55,37 +79,79 @@
              BlockState blockstate1 = p_256464_.getBlockState(p_76037_.below());
              FluidState fluidstate1 = blockstate1.getFluidState();
              if (blockstate1.isSolid() || this.isSourceBlockOfThisType(fluidstate1)) {
-@@ -196,3 +_,23 @@
-+    // Keep the 200-entry LRU and dynamic shape bypass. Reuse its immutable query
-+    // keys when consecutive fluid cells present identical faces.
-+    private static final class FaceKeys {
-+        private final BlockState[] from = new BlockState[6];
-+        private final BlockState[] to = new BlockState[6];
-+        private final Block.BlockStatePairKey[] keys = new Block.BlockStatePairKey[6];
+@@ -194,36 +_,40 @@
+     }
+ 
+-    private boolean canPassThroughWall(Direction p_76062_, BlockGetter p_76063_, BlockPos p_76064_, BlockState p_76065_, BlockPos p_76066_, BlockState p_76067_) {
+-        Object2ByteLinkedOpenHashMap<Block.BlockStatePairKey> object2bytelinkedopenhashmap;
+-        if (!p_76065_.getBlock().hasDynamicShape() && !p_76067_.getBlock().hasDynamicShape()) {
+-            object2bytelinkedopenhashmap = OCCLUSION_CACHE.get();
+-        } else {
+-            object2bytelinkedopenhashmap = null;
+-        }
+-
+-        Block.BlockStatePairKey block$blockstatepairkey;
+-        if (object2bytelinkedopenhashmap != null) {
+-            block$blockstatepairkey = new Block.BlockStatePairKey(p_76065_, p_76067_, p_76062_);
+-            byte b0 = object2bytelinkedopenhashmap.getAndMoveToFirst(block$blockstatepairkey);
+-            if (b0 != 127) {
+-                return b0 != 0;
+-            }
+-        } else {
+-            block$blockstatepairkey = null;
+-        }
+-
+-        VoxelShape voxelshape1 = p_76065_.getCollisionShape(p_76063_, p_76064_);
+-        VoxelShape voxelshape = p_76067_.getCollisionShape(p_76063_, p_76066_);
+-        boolean flag = !Shapes.mergedFaceOccludes(voxelshape1, voxelshape, p_76062_);
+-        if (object2bytelinkedopenhashmap != null) {
+-            if (object2bytelinkedopenhashmap.size() == 200) {
+-                object2bytelinkedopenhashmap.removeLastByte();
+-            }
+-
+-            object2bytelinkedopenhashmap.putAndMoveToFirst(block$blockstatepairkey, (byte)(flag ? 1 : 0));
+-        }
+-
+-        return flag;
+-    }
++    // Store the two identities and direction in each slot. A collision only
++    // replaces the entry. Neither a hash nor a shape from a dynamic block
++    // is sufficient to decide whether fluid can pass through this face.
++    private static final class FaceCache {
++        private static final int SIZE = 1024;
++        private final BlockState[] from = new BlockState[SIZE];
++        private final BlockState[] to = new BlockState[SIZE];
++        private final byte[] results = new byte[SIZE];
 +
-+        Block.BlockStatePairKey get(BlockState a, BlockState b, Direction face) {
-+            int index = face.ordinal();
-+            if (from[index] != a || to[index] != b) {
-+                keys[index] = new Block.BlockStatePairKey(a, b, face);
-+                from[index] = a;
-+                to[index] = b;
++        boolean test(Direction face, BlockGetter level, BlockPos pos, BlockState a, BlockPos other, BlockState b) {
++            int pair = 31 * System.identityHashCode(a) + System.identityHashCode(b);
++            int direction = face.ordinal();
++            int index = ((pair ^ (pair >>> 16)) * 7 + direction) & (SIZE - 1);
++            int result = results[index];
++            if (from[index] == a && to[index] == b && (result >>> 1) == direction) {
++                return (result & 1) != 0;
 +            }
-+            return keys[index];
++
++            boolean open = youer$testFace(face, level, pos, a, other, b);
++            from[index] = a;
++            to[index] = b;
++            results[index] = (byte)((direction << 1) | (open ? 1 : 0));
++            return open;
 +        }
 +    }
 +
-+    private static final ThreadLocal<FaceKeys> youer$faceKeys = ThreadLocal.withInitial(FaceKeys::new);
++    private static boolean youer$testFace(Direction face, BlockGetter level, BlockPos pos, BlockState a, BlockPos other, BlockState b) {
++        return !Shapes.mergedFaceOccludes(a.getCollisionShape(level, pos), b.getCollisionShape(level, other), face);
++    }
 +
-     private boolean canPassThroughWall(Direction p_76062_, BlockGetter p_76063_, BlockPos p_76064_, BlockState p_76065_, BlockPos p_76066_, BlockState p_76067_) {
-         Object2ByteLinkedOpenHashMap<Block.BlockStatePairKey> object2bytelinkedopenhashmap;
-         if (!p_76065_.getBlock().hasDynamicShape() && !p_76067_.getBlock().hasDynamicShape()) {
-@@ -204,5 +_,5 @@
-         Block.BlockStatePairKey block$blockstatepairkey;
-         if (object2bytelinkedopenhashmap != null) {
--            block$blockstatepairkey = new Block.BlockStatePairKey(p_76065_, p_76067_, p_76062_);
-+            block$blockstatepairkey = youer$faceKeys.get().get(p_76065_, p_76067_, p_76062_);
-             byte b0 = object2bytelinkedopenhashmap.getAndMoveToFirst(block$blockstatepairkey);
-             if (b0 != 127) {
++    private boolean canPassThroughWall(Direction p_76062_, BlockGetter p_76063_, BlockPos p_76064_, BlockState p_76065_, BlockPos p_76066_, BlockState p_76067_) {
++        if (p_76065_.getBlock().hasDynamicShape() || p_76067_.getBlock().hasDynamicShape()) {
++            return youer$testFace(p_76062_, p_76063_, p_76064_, p_76065_, p_76066_, p_76067_);
++        }
++        return youer$faces.get().test(p_76062_, p_76063_, p_76064_, p_76065_, p_76066_, p_76067_);
++    }
+ 
+     public abstract Fluid getFlowing();
 @@ -238,6 +_,15 @@
          return this.getSource().defaultFluidState().setValue(FALLING, Boolean.valueOf(p_76069_));
      }
@@ -118,6 +184,11 @@
      protected abstract void beforeDestroyingBlock(LevelAccessor p_76002_, BlockPos p_76003_, BlockState p_76004_);
  
      private static short getCacheKey(BlockPos p_76059_, BlockPos p_76060_) {
+@@ -274,3 +_,3 @@
+ 
+-        for (Direction direction : Direction.Plane.HORIZONTAL) {
++        for (Direction direction : youer$horizontal) {
+             if (direction != p_76030_) {
 @@ -278,7 +_,9 @@
                  short short1 = getCacheKey(p_76032_, blockpos);
 -                Pair<BlockState, FluidState> pair = p_76033_.computeIfAbsent(short1, p_284932_ -> {
@@ -132,6 +203,11 @@
 +                }
                  BlockState blockstate = pair.getFirst();
                  FluidState fluidstate = pair.getSecond();
+@@ -339,3 +_,3 @@
+ 
+-        for (Direction direction : Direction.Plane.HORIZONTAL) {
++        for (Direction direction : youer$horizontal) {
+             BlockPos blockpos = p_76021_.relative(direction);
 @@ -351,22 +_,41 @@
      protected Map<Direction, FluidState> getSpread(Level p_256191_, BlockPos p_76081_, BlockState p_76082_) {
          int i = 1000;
@@ -147,7 +223,8 @@
 +        FluidState fa = null, fb = null, fc = null;
 +        short ka = 0, kb = 0, kc = 0;
  
-         for (Direction direction : Direction.Plane.HORIZONTAL) {
+-        for (Direction direction : Direction.Plane.HORIZONTAL) {
++        for (Direction direction : youer$horizontal) {
              BlockPos blockpos = p_76081_.relative(direction);
              short short1 = getCacheKey(p_76081_, blockpos);
 -            Pair<BlockState, FluidState> pair = short2objectmap.computeIfAbsent(short1, p_284929_ -> {

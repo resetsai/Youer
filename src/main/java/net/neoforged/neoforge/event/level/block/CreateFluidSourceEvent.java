@@ -9,6 +9,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.material.FluidState;
+import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.common.extensions.IFluidStateExtension;
 import net.neoforged.neoforge.event.level.BlockEvent;
 
@@ -18,13 +19,32 @@ import net.neoforged.neoforge.event.level.BlockEvent;
  * This can be used to manipulate if fluids are allowed to create sources dynamically.
  */
 public class CreateFluidSourceEvent extends BlockEvent {
+    private static volatile boolean observed;
     private final boolean vanillaResult;
     private boolean canConvert;
 
     public CreateFluidSourceEvent(Level level, BlockPos pos, BlockState state) {
+        this(level, pos, state, state.getFluidState().canConvertToSource(level, pos));
+    }
+
+    private CreateFluidSourceEvent(Level level, BlockPos pos, BlockState state, boolean result) {
         super(level, pos, state);
-        this.vanillaResult = state.getFluidState().canConvertToSource(level, pos);
-        this.canConvert = this.vanillaResult;
+        this.vanillaResult = result;
+        this.canConvert = result;
+    }
+
+    @org.jetbrains.annotations.ApiStatus.Internal
+    public static void youer$listenerRegistered() {
+        observed = true;
+    }
+
+    @org.jetbrains.annotations.ApiStatus.Internal
+    public static boolean youer$check(Level level, BlockPos pos, BlockState state) {
+        // This is a mod hook itself. Call it once, even without subscribers,
+        // and allow the hook to register a subscriber for the current check.
+        boolean result = state.getFluidState().canConvertToSource(level, pos);
+        if (!observed) return result;
+        return NeoForge.EVENT_BUS.post(new CreateFluidSourceEvent(level, pos, state, result)).canConvert();
     }
 
     @Override

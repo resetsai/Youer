@@ -24,6 +24,8 @@ import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.level.ChunkDataEvent;
 import net.neoforged.neoforge.event.level.ChunkEvent;
 import net.neoforged.neoforge.event.level.ChunkTicketLevelUpdatedEvent;
+import net.neoforged.neoforge.event.level.block.CreateFluidSourceEvent;
+import net.neoforged.neoforge.event.EventHooks;
 import net.neoforged.neoforge.event.tick.LevelTickEvent;
 import net.neoforged.neoforge.registries.DeferredRegister;
 import net.neoforged.neoforge.registries.NeoForgeRegistries;
@@ -96,13 +98,6 @@ public final class ProbeMod {
         bus.addListener(this::read);
         bus.addListener(this::save);
         bus.addListener(this::ticket);
-        bus.addListener((net.neoforged.neoforge.event.level.block.CreateFluidSourceEvent event) -> {
-            var pos = event.getPos();
-            if (fluidMode != 0 && pos.getZ() == 344 && pos.getY() == 131 && Math.abs(pos.getX() + 177) == 1) {
-                ++fluidChecks;
-                if (fluidMode == 1) event.setCanConvert(false);
-            }
-        });
         bus.addListener((net.neoforged.neoforge.event.entity.EntityTravelToDimensionEvent event) -> {
             if (event.getDimension().equals(Level.OVERWORLD) && event.getEntity().getTags().contains("probe-deny-travel")) {
                 event.setCanceled(true);
@@ -742,6 +737,18 @@ public final class ProbeMod {
 
     private int fluidMode, fluidChecks;
 
+    public final class FluidListener {
+        @net.neoforged.bus.api.SubscribeEvent
+        public void onSource(CreateFluidSourceEvent event) {
+            var pos = event.getPos();
+            if (fluidMode != 0 && pos.getZ() == 344 && pos.getY() == 131 && Math.abs(pos.getX() + 177) == 1) {
+                ++fluidChecks;
+                if (fluidMode == 1) event.setCanConvert(false);
+                if (fluidMode == 3) event.setCanConvert(!event.getVanillaResult());
+            }
+        }
+    }
+
     private void checkFluids(ServerLevel level) {
         // Put two sources across a chunk boundary. Force a single synchronous
         // fluid tick per case to keep other scheduled updates out of the assertions.
@@ -749,7 +756,23 @@ public final class ProbeMod {
         var water = net.minecraft.world.level.block.Blocks.WATER.defaultBlockState();
         var stone = net.minecraft.world.level.block.Blocks.STONE.defaultBlockState();
         var air = net.minecraft.world.level.block.Blocks.AIR.defaultBlockState();
+        var lava = net.minecraft.world.level.block.Blocks.LAVA.defaultBlockState();
+        var annotated = new FluidListener();
+        java.util.function.Consumer<CreateFluidSourceEvent> lambda = annotated::onSource;
+        if (!EventHooks.canCreateFluidSource(level, at.west(), water)
+                || EventHooks.canCreateFluidSource(level, at.east(), lava)) {
+            throw new AssertionError("Wrong baseline before subscriber registration");
+        }
+        if (WRITE) NeoForge.EVENT_BUS.register(annotated);
+        else NeoForge.EVENT_BUS.addListener(lambda);
         try {
+            fluidMode = 3;
+            if (EventHooks.canCreateFluidSource(level, at.west(), water)
+                    || !EventHooks.canCreateFluidSource(level, at.east(), lava) || fluidChecks != 2) {
+                throw new AssertionError("Dynamically registered subscriber did not see both vanilla results");
+            }
+            fluidChecks = 0;
+            fluidMode = 0;
             for (var pos : java.util.List.of(at.below(), at.west().below(), at.east().below(), at.north(), at.south())) {
                 level.setBlock(pos, stone, 18);
             }
@@ -775,13 +798,21 @@ public final class ProbeMod {
             level.setBlock(above, water, 18);
             level.getFluidState(above).tick(level, above);
             if (!level.getBlockState(above.below()).isAir()) throw new AssertionError("Ignored downward flow veto");
-            mark("FLUID");
         } finally {
+            NeoForge.EVENT_BUS.unregister(WRITE ? annotated : lambda);
             fluidMode = 0;
             System.clearProperty("youer.probe.liquid");
             for (var pos : java.util.List.of(at, at.west(), at.east(), at.below(), at.west().below(), at.east().below(),
                     at.north(), at.south(), at.above(7))) level.setBlock(pos, air, 18);
         }
+        fluidMode = 3;
+        int previous = fluidChecks;
+        if (!EventHooks.canCreateFluidSource(level, at.west(), water)
+                || EventHooks.canCreateFluidSource(level, at.east(), lava) || previous != fluidChecks) {
+            throw new AssertionError("Removed subscriber still active");
+        }
+        fluidMode = 0;
+        mark("FLUID");
     }
 
     private void checkLightSave(ServerLevel level) {

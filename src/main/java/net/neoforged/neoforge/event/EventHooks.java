@@ -756,7 +756,7 @@ public class EventHooks {
      * By default, a fluid can create a source if it returns true to {@link IFluidStateExtension#canConvertToSource(Level, BlockPos)}
      */
     public static boolean canCreateFluidSource(Level level, BlockPos pos, BlockState state) {
-        return NeoForge.EVENT_BUS.post(new CreateFluidSourceEvent(level, pos, state)).canConvert();
+        return CreateFluidSourceEvent.youer$check(level, pos, state);
     }
 
     public static Optional<PortalShape> onTrySpawnPortal(LevelAccessor level, BlockPos pos, Optional<PortalShape> size) {
