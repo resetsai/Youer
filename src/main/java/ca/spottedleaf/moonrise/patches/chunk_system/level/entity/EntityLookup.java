@@ -413,6 +413,8 @@ public abstract class EntityLookup implements LevelEntityGetter<Entity> {
             return false;
         }
 
+        final Entity.PendingTransfer transfer = Entity.PendingTransfer.find(entity);
+        if (transfer != null && !transfer.claim(entity)) return false;
         if (!this.screenEntity(entity, fromDisk, event) || entity.isRemoved() || entity.level() != this.world) {
             return false;
         }
@@ -424,6 +426,9 @@ public abstract class EntityLookup implements LevelEntityGetter<Entity> {
         final int sectionZ = pos.getZ() >> 4;
         if (pos != before) this.checkThread(sectionX, sectionZ, "Cannot move entity off-main thread during join");
 
+        // Resolve the target while the source can still be kept alive on failure.
+        final ChunkEntitySlices destination = transfer == null ? null : this.getOrCreateChunk(sectionX, sectionZ);
+        if (destination != null && destination.isPreventingStatusUpdates()) return false;
         Entity currentlyMapped = this.entityById.putIfAbsent((long)entity.getId(), entity);
         if (currentlyMapped != null) {
             LOGGER.warn("Entity id already exists: " + entity.getId() + ", mapped to " + currentlyMapped + ", can't add " + entity);
@@ -438,19 +443,15 @@ public abstract class EntityLookup implements LevelEntityGetter<Entity> {
             return false;
         }
 
-        if (this.world instanceof net.minecraft.server.level.ServerLevel level) {
-            final Entity.PendingTransfer transfer = level.youer$incoming;
-            if (transfer != null && transfer.replacement == entity) {
-                // Both identifiers are reserved, but the new entity is still inaccessible.
-                boolean committed = false;
-                try {
-                    committed = transfer.detach(level);
-                    if (!committed) return false;
-                } finally {
-                    if (!committed) {
-                        this.entityById.remove((long)entity.getId(), entity);
-                        this.entityByUUID.remove(entity.getUUID(), entity);
-                    }
+        if (transfer != null) {
+            boolean committed = false;
+            try {
+                committed = transfer.detach((net.minecraft.server.level.ServerLevel)this.world);
+                if (!committed) return false;
+            } finally {
+                if (!committed) {
+                    this.entityById.remove((long)entity.getId(), entity);
+                    this.entityByUUID.remove(entity.getUUID(), entity);
                 }
             }
         }
@@ -458,7 +459,7 @@ public abstract class EntityLookup implements LevelEntityGetter<Entity> {
         ((ChunkSystemEntity)entity).moonrise$setSectionX(sectionX);
         ((ChunkSystemEntity)entity).moonrise$setSectionY(sectionY);
         ((ChunkSystemEntity)entity).moonrise$setSectionZ(sectionZ);
-        final ChunkEntitySlices slices = this.getOrCreateChunk(sectionX, sectionZ);
+        final ChunkEntitySlices slices = destination != null ? destination : this.getOrCreateChunk(sectionX, sectionZ);
         if (!slices.addEntity(entity, sectionY)) {
             LOGGER.warn("Entity " + entity + " added to world '" + WorldUtil.getWorldName(this.world) + "', but was already contained in entity chunk (" + sectionX + "," + sectionZ + ")");
         }
@@ -1084,12 +1085,16 @@ public abstract class EntityLookup implements LevelEntityGetter<Entity> {
             final Visibility tickingState = EntityLookup.getEntityStatus(entity);
 
             EntityLookup.this.removeEntity(entity);
-
-            EntityLookup.this.entityStatusChange(entity, null, tickingState, Visibility.HIDDEN, false, false, reason.shouldDestroy());
-
-            EntityLookup.this.removeEntityCallback(entity);
-
-            this.entity.setLevelCallback(NoOpCallback.INSTANCE);
+            if (reason == Entity.RemovalReason.CHANGED_DIMENSION) Entity.PendingTransfer.removed(entity);
+            try {
+                EntityLookup.this.entityStatusChange(entity, null, tickingState, Visibility.HIDDEN, false, false, reason.shouldDestroy());
+            } finally {
+                try {
+                    EntityLookup.this.removeEntityCallback(entity);
+                } finally {
+                    this.entity.setLevelCallback(NoOpCallback.INSTANCE);
+                }
+            }
         }
     }
 

@@ -107,7 +107,19 @@ public final class ProbeMod {
                 mark("DENY_TRAVEL");
             }
         });
+        bus.addListener((net.neoforged.neoforge.event.entity.EntityLeaveLevelEvent event) -> {
+            if (event.getEntity().getRemovalReason() == net.minecraft.world.entity.Entity.RemovalReason.CHANGED_DIMENSION
+                    && event.getEntity().getTags().contains("probe-fail-leave")) {
+                mark("LEAVE");
+                throw new IllegalStateException("injected fixture leave failure");
+            }
+        });
         bus.addListener((net.neoforged.neoforge.event.entity.EntityJoinLevelEvent event) -> {
+            if (event.getLevel() instanceof ServerLevel level && level.dimension().equals(Level.OVERWORLD)
+                    && event.getEntity().removeTag("probe-join-twice")) {
+                mark(level.addFreshEntity(event.getEntity()) ? "FAIL recursive entity add" : "REJOIN");
+                event.setCanceled(true);
+            }
             if (event.getLevel() instanceof ServerLevel level && level.dimension().equals(Level.OVERWORLD)
                     && event.getEntity().getTags().contains("probe-deny-join")) {
                 event.setCanceled(true);

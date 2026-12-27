@@ -1463,7 +1463,7 @@
      public Entity changeDimension(DimensionTransition p_350951_) {
 +        if (!net.neoforged.neoforge.common.CommonHooks.onTravelToDimension(this, p_350951_.newLevel().dimension())) return null;
 +        // Paper start - Fix item duplication and teleport issues
-+        if (!this.isAlive() || !this.valid || !this.youer$canTransfer(p_350951_.newLevel())) {
++        if (!this.isAlive() || !this.valid || PendingTransfer.find(this) != null || !this.youer$canTransfer(p_350951_.newLevel())) {
 +            return null;
 +        }
 +        // Paper end - Fix item duplication and teleport issues
@@ -1492,45 +1492,77 @@
 +                    }
                  }
  
-@@ -2595,8 +_,56 @@
+@@ -2595,8 +_,88 @@
  
 +    private boolean youer$canTransfer(ServerLevel destination) {
-+        return this.level() instanceof ServerLevel source && !source.youer$unloaded && !destination.youer$unloaded
++        return this.level() instanceof ServerLevel source && source.getServer() == destination.getServer()
++                && !source.youer$unloaded && !destination.youer$unloaded
 +                && ((ca.spottedleaf.moonrise.patches.chunk_system.level.ChunkSystemLevel)(Object)source)
 +                        .moonrise$getEntityLookup().canRemoveEntity(this);
 +    }
 +
-+    // Keep ownership on the source until the destination has accepted the join.
-+    // A transfer is scoped to one synchronous add call, including nested additions.
++    // Reserve both destination keys before dropping the source. Keep a stack
++    // for nested events without adding a field to every entity in the world.
 +    public static final class PendingTransfer {
-+        private final Entity source;
-+        public final Entity replacement;
++        private final Entity source, replacement;
 +        private final boolean dimensionChange;
-+        private boolean detached;
++        private final PendingTransfer previous;
++        private boolean claimed, detached;
 +
-+        private PendingTransfer(Entity source, Entity replacement, boolean dimensionChange) {
++        private PendingTransfer(Entity source, Entity replacement, boolean dimensionChange, PendingTransfer previous) {
 +            this.source = source;
 +            this.replacement = replacement;
 +            this.dimensionChange = dimensionChange;
++            this.previous = previous;
++        }
++
++        public static PendingTransfer find(Entity entity) {
++            if (!(entity.level() instanceof ServerLevel level)) return null;
++            for (PendingTransfer t = level.getServer().youer$transfer; t != null; t = t.previous) {
++                if (t.replacement == entity || t.source == entity) return t;
++            }
++            return null;
++        }
++
++        private static boolean uncommitted(Entity entity) {
++            PendingTransfer t = find(entity);
++            return t != null && t.replacement == entity && !t.detached;
++        }
++
++        public boolean claim(Entity entity) {
++            if (entity != this.replacement || this.claimed) return false;
++            return this.claimed = true;
++        }
++
++        public static void removed(Entity entity) {
++            PendingTransfer t = find(entity);
++            if (t != null && t.source == entity && t.claimed) t.detached = true;
 +        }
 +
 +        public boolean detach(ServerLevel destination) {
 +            if (this.detached || this.source.isRemoved() || !this.source.youer$canTransfer(destination)) return false;
-+            if (this.dimensionChange) this.source.removeAfterChangingDimensions();
-+            else this.source.setRemoved(RemovalReason.CHANGED_DIMENSION);
-+            return this.detached = this.source.getRemovalReason() == RemovalReason.CHANGED_DIMENSION;
++            try {
++                if (this.dimensionChange) this.source.removeAfterChangingDimensions();
++                else this.source.setRemoved(RemovalReason.CHANGED_DIMENSION);
++            } catch (RuntimeException failure) {
++                if (!this.detached) throw failure;
++                // The old UUID and section have already been released. Finish the
++                // reserved destination instead of losing both copies.
++                LOGGER.error("Transfer listener failed after removing source {}", this.source.getUUID(), failure);
++            }
++            return this.detached && !this.replacement.isRemoved();
 +        }
 +    }
 +
 +    private boolean youer$transfer(ServerLevel destination, Entity replacement, boolean dimensionChange) {
-+        PendingTransfer previous = destination.youer$incoming;
-+        PendingTransfer transfer = new PendingTransfer(this, replacement, dimensionChange);
-+        destination.youer$incoming = transfer;
++        var server = destination.getServer();
++        PendingTransfer transfer = new PendingTransfer(this, replacement, dimensionChange, server.youer$transfer);
++        server.youer$transfer = transfer;
 +        try {
 +            destination.addDuringTeleport(replacement);
 +            return transfer.detached && replacement.isAddedToLevel() && !replacement.isRemoved();
 +        } finally {
-+            destination.youer$incoming = previous;
++            server.youer$transfer = transfer.previous;
 +            if (!transfer.detached && this.bukkitEntity != null && this.bukkitEntity.getHandleRaw() == replacement) {
 +                replacement.bukkitEntity = null;
 +                this.bukkitEntity.setHandle(this);
@@ -1581,7 +1613,7 @@
      public boolean teleportTo(
          ServerLevel p_265257_, double p_265407_, double p_265727_, double p_265410_, Set<RelativeMovement> p_265083_, float p_265573_, float p_265094_
      ) {
-+        if (p_265257_ != this.level() && (this.isRemoved() || !this.youer$canTransfer(p_265257_)
++        if (p_265257_ != this.level() && (this.isRemoved() || PendingTransfer.find(this) != null || !this.youer$canTransfer(p_265257_)
 +                || !net.neoforged.neoforge.common.CommonHooks.onTravelToDimension(this, p_265257_.dimension()))) return false;
 @@ -2727,7 +_,6 @@
              entity.moveTo(p_265407_, p_265727_, p_265410_, p_265573_, f);
@@ -1844,7 +1876,7 @@
 +            case CHANGED_DIMENSION -> null; // dimension change is not a real removal, no event
 +            default -> null;
 +        };
-+        if (!AsyncCatcher.catchAsync()) {
++        if (!AsyncCatcher.catchAsync() && !PendingTransfer.uncommitted(this)) {
 +            CraftEventFactory.callEntityRemoveEvent(this, youerRemoveCause);
 +        }
 +        this.removeReason = null;
@@ -1852,7 +1884,7 @@
          if (this.removalReason == null) {
              this.removalReason = p_146876_;
          }
-@@ -3420,14 +_,41 @@
+@@ -3420,14 +_,40 @@
              this.stopRiding();
          }
  
@@ -1886,8 +1918,7 @@
 +     * Invoked only when the entity is truly removed from the server, never to be added to any world.
 +     */
 +    public final void retireScheduler() {
-+        if (this.level() instanceof ServerLevel level && level.youer$incoming != null
-+                && level.youer$incoming.replacement == this && !level.youer$incoming.detached) return;
++        if (PendingTransfer.uncommitted(this)) return;
 +        // we need to force create the bukkit entity so that the scheduler can be retired...
 +        this.getBukkitEntity().taskScheduler.retire();
 +    }

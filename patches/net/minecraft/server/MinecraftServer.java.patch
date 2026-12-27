@@ -171,7 +171,7 @@
      @Nullable
      private KeyPair keyPair;
      @Nullable
-@@ -254,18 +_,47 @@
+@@ -254,18 +_,49 @@
      public final Executor executor;
      @Nullable
      private String serverId;
@@ -208,6 +208,8 @@
 +    public final io.papermc.paper.configuration.PaperConfigurations paperConfigurations; // Paper - add paper configuration files
 +    public boolean isIteratingOverLevels = false; // Paper - Throw exception on world create while being ticked
 +    public boolean lagging = false; // Purpur
++    // Tick-thread transfer stack. A destination join may synchronously trigger another transfer.
++    public net.minecraft.world.entity.Entity.PendingTransfer youer$transfer;
 +    public volatile Thread shutdownThread; // Paper
 +    public volatile boolean abnormalExit = false; // Paper
 +    public static final long SERVER_INIT = System.nanoTime(); // Paper - Lag compensation

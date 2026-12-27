@@ -104,6 +104,10 @@ def boot(root, phase, port, releases, migrate=False):
         for label in ("FLUID_CANCEL", "FLUID_EDIT", "FLOW_CANCEL"):
             if output.count("CHUNK_PROBE " + label) != 1:
                 errors.append(f"Expected exactly one {label} callback")
+        if releases and (events.count("REJOIN") != 1 or events.count("LEAVE") != 1
+                         or output.count("Transfer listener failed after removing source ") != 1
+                         or "injected fixture leave failure" not in output):
+            errors.append("Unexpected nested join or failed transfer cleanup")
         if releases and events.count("DENY_JOIN") != 2:
             errors.append("Expected plugin and command join vetoes")
         if events.count("LOAD") != 1 or events.count("UNLOAD") != 1 or events.count("READ") != int(phase == "read"):

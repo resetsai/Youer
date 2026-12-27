@@ -250,7 +250,7 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
         scheduler.execute(this, failed, retired, 21);
         var destination = new Location(world, 136.5, 90, 136.5, 72.0F, -24.0F);
         var uuid = actor.getUniqueId();
-        for (String tag : new String[]{"probe-deny-travel", "probe-deny-join", "probe-discard-join"}) {
+        for (String tag : new String[]{"probe-deny-travel", "probe-deny-join", "probe-discard-join", "probe-join-twice"}) {
             actor.addScoreboardTag(tag);
             require(!actor.teleport(destination) && actor.isValid() && actor.getWorld() == extra
                     && extra.getEntity(uuid) == actor && world.getEntity(uuid) == null, "Failed veto " + tag);
@@ -261,9 +261,11 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
             }
             actor.removeScoreboardTag(tag);
         }
+        actor.addScoreboardTag("probe-fail-leave");
         require(actor.teleport(destination) && actor.isValid() && world.getEntity(uuid) == actor
                 && extra.getEntity(uuid) == null && actor.getLocation().getYaw() == destination.getYaw()
                 && actor.getLocation().getPitch() == destination.getPitch(), "Task owner transfer failed");
+        actor.removeScoreboardTag("probe-fail-leave");
         var stale = orphan.teleportAsync(new Location(world, write ? -7424.5 : -8456.5, 90, 16384.5));
         require(!stale.isDone(), "Expected an in-flight transfer");
         stale.whenComplete((success, error) -> {
