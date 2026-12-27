@@ -7,7 +7,6 @@ import ca.spottedleaf.moonrise.patches.chunk_system.io.MoonriseRegionFileIO;
 import ca.spottedleaf.moonrise.patches.chunk_system.level.ChunkSystemChunkMap;
 import ca.spottedleaf.moonrise.patches.chunk_system.level.ChunkSystemServerLevel;
 import ca.spottedleaf.moonrise.patches.chunk_system.level.chunk.ChunkSystemChunkHolder;
-import ca.spottedleaf.moonrise.patches.chunk_system.player.RegionizedPlayerChunkLoader;
 import ca.spottedleaf.moonrise.patches.chunk_system.scheduling.NewChunkHolder;
 import com.mojang.datafixers.DataFixer;
 import it.unimi.dsi.fastutil.longs.Long2ObjectLinkedOpenHashMap;
@@ -556,20 +555,6 @@ abstract class ChunkMapMixin extends ChunkStorage implements ChunkSystemChunkMap
     private void avoidUpdateChunkTrackingInUpdate(final ChunkMap instance, final ServerPlayer serverPlayer) {
         ChunkSystem.addPlayerToDistanceMaps(this.level, serverPlayer);
     }
-
-    /**
-     * @reason updateChunkTracking is not needed, the player chunk loader has its own tick hook elsewhere
-     * @author Spottedleaf
-     * @see RegionizedPlayerChunkLoader#tick()
-     */
-    @Redirect(
-            method = "tick()V",
-            at = @At(
-                    value = "INVOKE",
-                    target = "Lnet/minecraft/server/level/ChunkMap;updateChunkTracking(Lnet/minecraft/server/level/ServerPlayer;)V"
-            )
-    )
-    private void skipChunkTrackingInTick(final ChunkMap instance, final ServerPlayer serverPlayer) {}
 
     /**
      * @reason New player chunk loader handles this, and redirect to the distance map remove

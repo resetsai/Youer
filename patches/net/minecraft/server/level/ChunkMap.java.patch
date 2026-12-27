@@ -61,15 +61,10 @@
          this.mainThreadExecutor = p_214841_;
          ProcessorMailbox<Runnable> processormailbox1 = ProcessorMailbox.create(p_214840_, "worldgen");
          ProcessorHandle<Runnable> processorhandle = ProcessorHandle.of("main", p_214841_::tell);
-@@ -204,6 +_,17 @@
+@@ -204,6 +_,12 @@
          this.worldGenContext = new WorldGenContext(p_214836_, p_214843_, p_214839_, this.lightEngine, this.mainThreadMailbox);
      }
  
-+    // Only the server thread changes holder membership. Completion can race promotion,
-+    // so readiness is checked when taking the tick snapshot, never by a future callback.
-+    final ca.spottedleaf.moonrise.common.list.ReferenceList<ChunkHolder> youerTickingHolders =
-+        new ca.spottedleaf.moonrise.common.list.ReferenceList<>();
-+
 +    // Paper start
 +    public int getMobCountNear(final ServerPlayer player, final net.minecraft.world.entity.MobCategory mobCategory) {
 +        return -1;
@@ -188,7 +183,7 @@
      }
  
      private boolean skipPlayer(ServerPlayer p_140330_) {
-@@ -986,10 +_,56 @@
+@@ -986,12 +_,41 @@
          p_140374_.setLastSectionPos(sectionpos);
      }
  
@@ -224,10 +219,6 @@
 +        }
 +    }
 +
-+    private Int2ObjectMap<ChunkMap.TrackedEntity> snapshotEntityMap() {
-+        return new Int2ObjectOpenHashMap<>(this.entityMap);
-+    }
-+
 +    private boolean isCurrentlyTracked(ChunkMap.TrackedEntity trackedEntity) {
 +        return !trackedEntity.entity.isRemoved()
 +            && trackedEntity.entity.moonrise$getTrackedEntity() == trackedEntity;
@@ -235,18 +226,13 @@
 +
      public void move(ServerPlayer p_140185_) {
 -        for (ChunkMap.TrackedEntity chunkmap$trackedentity : this.entityMap.values()) {
-+        if (!((Object)this.level instanceof ChunkSystemServerLevel))
-+        for (ChunkMap.TrackedEntity chunkmap$trackedentity : this.snapshotEntityMap().values()) {
-+            if (!this.isCurrentlyTracked(chunkmap$trackedentity)) {
-+                continue;
-+            }
-+
-             if (chunkmap$trackedentity.entity == p_140185_) {
+-            if (chunkmap$trackedentity.entity == p_140185_) {
 -                chunkmap$trackedentity.updatePlayers(this.level.players());
-+                chunkmap$trackedentity.updatePlayers(Lists.newArrayList(this.level.players()));
-             } else {
-                 chunkmap$trackedentity.updatePlayer(p_140185_);
-             }
+-            } else {
+-                chunkmap$trackedentity.updatePlayer(p_140185_);
+-            }
+-        }
+-
 @@ -1000,8 +_,10 @@
          boolean flag = this.playerMap.ignored(p_140185_);
          boolean flag1 = this.skipPlayer(p_140185_);
@@ -324,54 +310,40 @@
              chunkmap$trackedentity1.broadcastRemoved();
          }
      }
-@@ -1116,13 +_,24 @@
- 
-+        if ((Object)this.level instanceof ChunkSystemServerLevel moon) {
-+            this.youer$tickTrackers((ServerEntityLookup)moon.moonrise$getEntityLookup());
-+            return;
-+        }
-+
-         List<ServerPlayer> list = Lists.newArrayList();
-         List<ServerPlayer> list1 = this.level.players();
+@@ -1112,33 +_,3 @@
+     protected void tick() {
+-        for (ServerPlayer serverplayer : this.playerMap.getAllPlayers()) {
+-            this.updateChunkTracking(serverplayer);
+-        }
+-
+-        List<ServerPlayer> list = Lists.newArrayList();
+-        List<ServerPlayer> list1 = this.level.players();
 -
 -        for (ChunkMap.TrackedEntity chunkmap$trackedentity : this.entityMap.values()) {
-+        Int2ObjectMap<ChunkMap.TrackedEntity> entityMapSnapshot = new Int2ObjectOpenHashMap<>(this.entityMap);
-+        for (ChunkMap.TrackedEntity chunkmap$trackedentity : entityMapSnapshot.values()) {
-+            if (!this.isCurrentlyTracked(chunkmap$trackedentity)) {
-+                continue;
-+            }
-             SectionPos sectionpos = chunkmap$trackedentity.lastSectionPos;
-             SectionPos sectionpos1 = SectionPos.of(chunkmap$trackedentity.entity);
-             boolean flag = !Objects.equals(sectionpos, sectionpos1);
-             if (flag) {
-                 chunkmap$trackedentity.updatePlayers(list1);
-+                if (!this.isCurrentlyTracked(chunkmap$trackedentity)) {
-+                    continue;
-+                }
-                 Entity entity = chunkmap$trackedentity.entity;
-                 if (entity instanceof ServerPlayer) {
-                     list.add((ServerPlayer)entity);
-@@ -1131,14 +_,19 @@
-                 chunkmap$trackedentity.lastSectionPos = sectionpos1;
-             }
- 
-+            if (!this.isCurrentlyTracked(chunkmap$trackedentity)) {
-+                continue;
-+            }
-             if (flag || this.distanceManager.inEntityTickingRange(sectionpos1.chunk().toLong())) {
-                 chunkmap$trackedentity.serverEntity.sendChanges();
-             }
-         }
- 
-         if (!list.isEmpty()) {
+-            SectionPos sectionpos = chunkmap$trackedentity.lastSectionPos;
+-            SectionPos sectionpos1 = SectionPos.of(chunkmap$trackedentity.entity);
+-            boolean flag = !Objects.equals(sectionpos, sectionpos1);
+-            if (flag) {
+-                chunkmap$trackedentity.updatePlayers(list1);
+-                Entity entity = chunkmap$trackedentity.entity;
+-                if (entity instanceof ServerPlayer) {
+-                    list.add((ServerPlayer)entity);
+-                }
+-
+-                chunkmap$trackedentity.lastSectionPos = sectionpos1;
+-            }
+-
+-            if (flag || this.distanceManager.inEntityTickingRange(sectionpos1.chunk().toLong())) {
+-                chunkmap$trackedentity.serverEntity.sendChanges();
+-            }
+-        }
+-
+-        if (!list.isEmpty()) {
 -            for (ChunkMap.TrackedEntity chunkmap$trackedentity1 : this.entityMap.values()) {
 -                chunkmap$trackedentity1.updatePlayers(list);
-+            for (ChunkMap.TrackedEntity chunkmap$trackedentity1 : this.entityMap.values().toArray(new ChunkMap.TrackedEntity[0])) {
-+                if (this.isCurrentlyTracked(chunkmap$trackedentity1)) {
-+                    chunkmap$trackedentity1.updatePlayers(list);
-+                }
-             }
-         }
+-            }
+-        }
++        this.youer$tickTrackers((ServerEntityLookup)((ChunkSystemServerLevel)(Object)this.level).moonrise$getEntityLookup());
      }
 @@ -1199,7 +_,21 @@
          });

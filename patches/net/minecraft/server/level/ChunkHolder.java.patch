@@ -1,35 +1,16 @@
 --- a/net/minecraft/server/level/ChunkHolder.java
 +++ b/net/minecraft/server/level/ChunkHolder.java
-@@ -71,6 +_,35 @@
+@@ -71,6 +_,16 @@
          this.changedBlocksPerSection = new ShortSet[p_142988_.getSectionsCount()];
      }
  
-+    private ServerChunkCache.ChunkAndHolder youerTickEntry;
-+
-+    ServerChunkCache.ChunkAndHolder youerTickEntry(LevelChunk chunk) {
-+        ServerChunkCache.ChunkAndHolder entry = this.youerTickEntry;
-+        if (entry == null || entry.chunk() != chunk) {
-+            this.youerTickEntry = entry = new ServerChunkCache.ChunkAndHolder(chunk, this);
-+        }
-+        return entry;
-+    }
-+
 +    // CraftBukkit start
 +    public @org.jspecify.annotations.Nullable LevelChunk getFullChunkNow() {
-+        if ((Object)this instanceof ca.spottedleaf.moonrise.patches.chunk_system.level.chunk.ChunkSystemChunkHolder holder) return holder.moonrise$getFullChunk();
-+        // Note: We use the oldTicketLevel for isLoaded checks.
-+        // Youer - C2ME noops ChunkHolder#setLevel so oldTicketLevel never reaches FULL; fall back to the
-+        // full-chunk future (C2ME implements it against its own status system) in that case
-+        if (!ChunkLevel.fullStatus(this.oldTicketLevel).isOrAfter(FullChunkStatus.FULL)) {
-+            return this.getFullChunkFuture().getNow(UNLOADED_LEVEL_CHUNK).orElse(null);
-+        }
-+        return this.getFullChunkNowUnchecked();
++        return ((ca.spottedleaf.moonrise.patches.chunk_system.level.chunk.ChunkSystemChunkHolder)(Object)this).moonrise$getFullChunk();
 +    }
-+    // CraftBukkit end
 +
 +    public LevelChunk getFullChunkNowUnchecked() {
-+        if ((Object)this instanceof ca.spottedleaf.moonrise.patches.chunk_system.level.chunk.ChunkSystemChunkHolder holder) return holder.moonrise$getFullChunk();
-+        return (LevelChunk) this.getChunkIfPresentUnchecked(ChunkStatus.FULL);
++        return this.getFullChunkNow();
 +    }
 +    // CraftBukkit end
 +
@@ -44,29 +25,3 @@
              if (this.changedBlocksPerSection[i] == null) {
                  this.hasChangedSections = true;
                  this.changedBlocksPerSection[i] = new ShortOpenHashSet();
-@@ -262,6 +_,7 @@
-         FullChunkStatus fullchunkstatus1 = ChunkLevel.fullStatus(this.ticketLevel);
-         boolean flag = fullchunkstatus.isOrAfter(FullChunkStatus.FULL);
-         boolean flag1 = fullchunkstatus1.isOrAfter(FullChunkStatus.FULL);
-+
-         this.wasAccessibleSinceLastSave |= flag1;
-         if (!flag && flag1) {
-             this.fullChunkFuture = p_143004_.prepareAccessibleChunk(this);
-@@ -277,14 +_,17 @@
-         boolean flag2 = fullchunkstatus.isOrAfter(FullChunkStatus.BLOCK_TICKING);
-         boolean flag3 = fullchunkstatus1.isOrAfter(FullChunkStatus.BLOCK_TICKING);
-         if (!flag2 && flag3) {
-             this.tickingChunkFuture = p_143004_.prepareTickingChunk(this);
-+            p_143004_.youerTickingHolders.add(this);
-             this.scheduleFullChunkPromotion(p_143004_, this.tickingChunkFuture, p_143005_, FullChunkStatus.BLOCK_TICKING);
-             this.addSaveDependency(this.tickingChunkFuture);
-         }
- 
-         if (flag2 && !flag3) {
-             this.tickingChunkFuture.complete(UNLOADED_LEVEL_CHUNK);
-             this.tickingChunkFuture = UNLOADED_LEVEL_CHUNK_FUTURE;
-+            p_143004_.youerTickingHolders.remove(this);
-+            this.youerTickEntry = null;
-         }
- 
-         boolean flag4 = fullchunkstatus.isOrAfter(FullChunkStatus.ENTITY_TICKING);

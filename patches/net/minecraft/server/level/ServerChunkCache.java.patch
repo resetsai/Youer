@@ -1,12 +1,9 @@
 --- a/net/minecraft/server/level/ServerChunkCache.java
 +++ b/net/minecraft/server/level/ServerChunkCache.java
-@@ -65,6 +_,26 @@
+@@ -65,6 +_,23 @@
      @VisibleForDebug
      private NaturalSpawner.SpawnState lastSpawnState;
  
-+    private static final boolean VERIFY_TICKING_CHUNKS = Boolean.getBoolean("youer.verifyChunkTicks");
-+    private final boolean useHolderIndex = !Boolean.getBoolean("youer.legacyChunkIteration")
-+        && !net.neoforged.fml.ModList.get().isLoaded("c2me");
 +    private TickBuffer<ChunkAndHolder> tickBuffer = new TickBuffer<>();
 +
 +    private static final class TickBuffer<E> extends it.unimi.dsi.fastutil.objects.ObjectArrayList<E> {
@@ -27,20 +24,13 @@
      public ServerChunkCache(
          ServerLevel p_214982_,
          LevelStorageSource.LevelStorageAccess p_214983_,
-@@ -106,6 +_,55 @@
+@@ -106,6 +_,27 @@
          this.clearCache();
      }
  
 +    // CraftBukkit start - properly implement isChunkLoaded
 +    public boolean isChunkLoaded(int chunkX, int chunkZ) {
-+        if ((Object)this instanceof ca.spottedleaf.moonrise.patches.chunk_system.world.ChunkSystemServerChunkCache cache) {
-+            return cache.moonrise$getFullChunkIfLoaded(chunkX, chunkZ) != null;
-+        }
-+        ChunkHolder chunk = this.chunkMap.getUpdatingChunkIfPresent(ChunkPos.asLong(chunkX, chunkZ));
-+        if (chunk == null) {
-+            return false;
-+        }
-+        return chunk.getFullChunkNow() != null;
++        return this.getChunkAtIfLoadedImmediately(chunkX, chunkZ) != null;
 +    }
 +
 +    public void setChunkGenerator(ChunkGenerator chunkGenerator) {
@@ -48,75 +38,20 @@
 +    }
 +    // CraftBukkit end
 +
-+    // "real" get chunk if loaded
-+    // Note: Partially copied from the getChunkAt method below
-+    // Youer - Fawe need this
++    // FAWE compatibility
 +    @Nullable
 +    public LevelChunk getChunkAtIfCachedImmediately(int x, int z) {
-+        if ((Object)this instanceof ca.spottedleaf.moonrise.patches.chunk_system.world.ChunkSystemServerChunkCache cache) {
-+            return cache.moonrise$getFullChunkIfLoaded(x, z);
-+        }
-+        long k = ChunkPos.asLong(x, z);
-+
-+        // Note: Bypass cache since we need to check ticket level, and to make this MT-Safe
-+
-+        ChunkHolder playerChunk = this.getVisibleChunkIfPresent(k);
-+        if (playerChunk == null) {
-+            return null;
-+        }
-+
-+        return playerChunk.getFullChunkNowUnchecked();
++        return this.getChunkAtIfLoadedImmediately(x, z);
 +    }
 +
 +    @Nullable
 +    public LevelChunk getChunkAtIfLoadedImmediately(int x, int z) {
-+        if ((Object)this instanceof ca.spottedleaf.moonrise.patches.chunk_system.world.ChunkSystemServerChunkCache cache) {
-+            return cache.moonrise$getFullChunkIfLoaded(x, z);
-+        }
-+        ChunkHolder chunk = this.chunkMap.getUpdatingChunkIfPresent(ChunkPos.asLong(x, z));
-+        if (chunk == null) {
-+            return null;
-+        }
-+        return chunk.getFullChunkNow();
++        return ((ca.spottedleaf.moonrise.patches.chunk_system.world.ChunkSystemServerChunkCache)(Object)this).moonrise$getFullChunkIfLoaded(x, z);
 +    }
 +
      public ThreadedLevelLightEngine getLightEngine() {
          return this.lightEngine;
      }
-@@ -150,6 +_,10 @@
-                 }
-             }
- 
-+            ChunkHolder chunkholder = this.getVisibleChunkIfPresent(i);
-+            if (chunkholder != null && chunkholder.currentlyLoading != null)
-+                return chunkholder.currentlyLoading; // Neo: If the requested chunk is loading, bypass the future chain to prevent a deadlock.
-+
-             profilerfiller.incrementCounter("getChunkCacheMiss");
-             CompletableFuture<ChunkResult<ChunkAccess>> completablefuture = this.getChunkFutureMainThread(p_8360_, p_8361_, p_330876_, p_8363_);
-             this.mainThreadProcessor.managedBlock(completablefuture::isDone);
-@@ -184,6 +_,7 @@
-             if (chunkholder == null) {
-                 return null;
-             } else {
-+                if (chunkholder.currentlyLoading != null) return chunkholder.currentlyLoading; // Forge: If the requested chunk is loading, bypass the future chain to prevent a deadlock.
-                 ChunkAccess chunkaccess1 = chunkholder.getChunkIfPresent(ChunkStatus.FULL);
-                 if (chunkaccess1 != null) {
-                     this.storeInCache(i, chunkaccess1, ChunkStatus.FULL);
-@@ -250,8 +_,12 @@
-     @Override
-     public boolean hasChunk(int p_8429_, int p_8430_) {
-         ChunkHolder chunkholder = this.getVisibleChunkIfPresent(new ChunkPos(p_8429_, p_8430_).toLong());
--        int i = ChunkLevel.byStatus(ChunkStatus.FULL);
--        return !this.chunkAbsent(chunkholder, i);
-+        if (chunkholder == null) return false;
-+        // Non-blocking check: the chunk is truly loaded at FULL only if the FULL chunk is
-+        // available in memory or currently being post-loaded (currentlyLoading).
-+        // Ticket-level checks can race and return true for chunks that are not yet at FULL,
-+        // causing re-entrant chunk loads that deadlock inside ChunkTaskPriorityQueueSorter.
-+        return chunkholder.getChunkIfPresent(ChunkStatus.FULL) != null || chunkholder.currentlyLoading != null;
-     }
- 
-     @Nullable
 @@ -282,6 +_,12 @@
          }
      }
@@ -130,24 +65,15 @@
      public boolean isPositionTicking(long p_143240_) {
          ChunkHolder chunkholder = this.getVisibleChunkIfPresent(p_143240_);
          if (chunkholder == null) {
-@@ -303,6 +_,34 @@
+@@ -303,6 +_,25 @@
          this.chunkMap.close();
      }
  
 +    public void close(boolean save) throws IOException {
-+        net.neoforged.neoforge.server.command.GenerateCommand.cancelFor(this);
-+        this.youerRequests.close();
-+        if ((Object)this.level instanceof ca.spottedleaf.moonrise.patches.chunk_system.level.ChunkSystemServerLevel world) {
-+            world.moonrise$setMarkedClosing(true);
-+            var scheduler = world.moonrise$getChunkTaskScheduler();
-+            if (!scheduler.hasShutdown()) scheduler.chunkHolderManager.close(save && !this.level.youerNoSave, true);
-+            return;
-+        }
-+        if (save) {
-+            this.save(true);
-+        }
-+        this.lightEngine.close();
-+        this.chunkMap.close();
++        var world = (ca.spottedleaf.moonrise.patches.chunk_system.level.ChunkSystemServerLevel)(Object)this.level;
++        world.moonrise$setMarkedClosing(true);
++        var scheduler = world.moonrise$getChunkTaskScheduler();
++        if (!scheduler.hasShutdown()) scheduler.chunkHolderManager.close(save && !this.level.youerNoSave, true);
 +    }
 +
 +    // CraftBukkit start - modelled on below
@@ -165,7 +91,7 @@
      @Override
      public void tick(BooleanSupplier p_201913_, boolean p_201914_) {
          this.level.getProfiler().push("purge");
-@@ -331,12 +_,36 @@
+@@ -331,12 +_,11 @@
              ProfilerFiller profilerfiller = this.level.getProfiler();
              profilerfiller.push("pollingChunks");
              profilerfiller.push("filteringLoadedChunks");
@@ -181,34 +107,9 @@
 +            TickBuffer<ChunkAndHolder> list = this.tickBuffer;
 +            this.tickBuffer = null;
 +            if (list == null) list = new TickBuffer<>();
-+            if ((Object)this.level instanceof ca.spottedleaf.moonrise.patches.chunk_tick_iteration.ChunkTickServerLevel world) {
-+                var ticking = world.moonrise$getPlayerTickingChunks();
-+                list.snapshot(ticking.getRawData(), ticking.size());
-+            } else if (this.useHolderIndex) {
-+                var holders = this.chunkMap.youerTickingHolders;
-+                int size = holders.size();
-+                list.ensureCapacity(size);
-+                for (int index = 0; index < size; ++index) {
-+                    ChunkHolder holder = holders.getUnchecked(index);
-+                    LevelChunk chunk = holder.getTickingChunk();
-+                    if (chunk != null) list.add(holder.youerTickEntry(chunk));
-+                }
-+                if (VERIFY_TICKING_CHUNKS) {
-+                    int expected = 0;
-+                    for (ChunkHolder holder : this.chunkMap.getChunks()) {
-+                        if (holder.getTickingChunk() == null) continue;
-+                        if (!holders.contains(holder)) throw new IllegalStateException("Missing ticking chunk " + holder.getPos());
-+                        ++expected;
-+                    }
-+                    if (expected != list.size()) throw new IllegalStateException("Stale ticking holder");
-+                }
-+            } else {
-+                // A replacement holder implementation can bypass vanilla updateFutures.
-+                for (ChunkHolder holder : this.chunkMap.getChunks()) {
-+                    LevelChunk chunk = holder.getTickingChunk();
-+                    if (chunk != null) list.add(new ChunkAndHolder(chunk, holder));
-+                }
-+            }
++            var world = (ca.spottedleaf.moonrise.patches.chunk_tick_iteration.ChunkTickServerLevel)(Object)this.level;
++            var ticking = world.moonrise$getPlayerTickingChunks();
++            list.snapshot(ticking.getRawData(), ticking.size());
  
 @@ -348,15 +_,33 @@
                  );
@@ -258,22 +159,13 @@
              profilerfiller.pop();
              profilerfiller.pop();
          }
-@@ -415,6 +_,20 @@
+@@ -415,6 +_,11 @@
          return this.chunkMap.size();
      }
  
 +    /** 统计实体运转级别（ENTITY_TICKING）的活跃区块数 */
 +    public int getActiveChunksCount() {
-+        if ((Object)this.level instanceof ca.spottedleaf.moonrise.patches.chunk_system.level.ChunkSystemServerLevel world) {
-+            return world.moonrise$getEntityTickingChunks().size();
-+        }
-+        int count = 0;
-+        for (ChunkHolder chunkholder : this.chunkMap.getChunks()) {
-+            if (ChunkLevel.fullStatus(chunkholder.getTicketLevel()).isOrAfter(FullChunkStatus.ENTITY_TICKING)) {
-+                count++;
-+            }
-+        }
-+        return count;
++        return ((ca.spottedleaf.moonrise.patches.chunk_system.level.ChunkSystemServerLevel)(Object)this.level).moonrise$getEntityTickingChunks().size();
 +    }
 +
      public void blockChanged(BlockPos p_8451_) {
