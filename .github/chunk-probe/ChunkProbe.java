@@ -37,6 +37,54 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
     private ArmorStand stand;
     private boolean moved;
     private boolean badThread;
+    private boolean joined, reached, firstSent, lastSent, firstDropped, ticking, sawSpawnCheck;
+
+    @EventHandler public void spawn(org.spigotmc.event.player.PlayerSpawnLocationEvent event) {
+        if (event.getPlayer().getName().equals("ChunkCI")) {
+            event.setSpawnLocation(new Location(world, 511.5, -60, 80.5));
+        }
+    }
+
+    @EventHandler public void join(org.bukkit.event.player.PlayerJoinEvent event) {
+        if (!event.getPlayer().getName().equals("ChunkCI")) return;
+        joined = true;
+        Chunk origin = world.getChunkAt(31, 5);
+        long before = origin.getInhabitedTime();
+        later(25, () -> ticking = origin.getInhabitedTime() > before);
+    }
+
+    @EventHandler public void denySpawning(com.destroystokyo.paper.event.entity.PlayerNaturallySpawnCreaturesEvent event) {
+        if (!event.getPlayer().getName().equals("ChunkCI")) return;
+        sawSpawnCheck = true;
+        event.setCancelled(true);
+    }
+
+    @EventHandler public void move(org.bukkit.event.player.PlayerMoveEvent event) {
+        if (event.getPlayer().getName().equals("ChunkCI") && event.getTo() != null
+                && event.getTo().getBlockX() >= 624) reached = true;
+    }
+
+    @EventHandler public void send(io.papermc.paper.event.packet.PlayerChunkLoadEvent event) {
+        if (!event.getPlayer().getName().equals("ChunkCI") || event.getChunk().getZ() != 5) return;
+        firstSent |= event.getChunk().getX() == 31;
+        lastSent |= event.getChunk().getX() == 39;
+    }
+
+    @EventHandler public void drop(io.papermc.paper.event.packet.PlayerChunkUnloadEvent event) {
+        if (event.getPlayer().getName().equals("ChunkCI") && event.getChunk().getX() == 31
+                && event.getChunk().getZ() == 5) firstDropped = true;
+    }
+
+    @EventHandler public void quit(org.bukkit.event.player.PlayerQuitEvent event) {
+        if (!event.getPlayer().getName().equals("ChunkCI")) return;
+        later(10, () -> {
+            require(joined && reached && firstSent && lastSent && firstDropped,
+                    "Player lifecycle join=" + joined + " reached=" + reached + " packets=" + firstSent + "/" + lastSent + "/" + firstDropped);
+            require(sawSpawnCheck && ticking, "Cancelled spawning incorrectly stopped inhabited-time updates");
+            getLogger().info("CHUNK_PROBE PLAYER");
+            complete();
+        });
+    }
 
     private boolean target(Chunk chunk) {
         if (world == null || !world.equals(chunk.getWorld()) || chunk.getX() != 63 || chunk.getZ() != 64) return false;
@@ -186,10 +234,15 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
                     + " entityLoads=" + entityLoads + " entityUnloads=" + entityUnloads + " teleports=" + teleports);
             require(!badThread, "An event was delivered off the main thread");
             require(loads == 1 && unloads == 1 && entityLoads == 1 && entityUnloads == 1, "Unbalanced chunk events");
-            done = true;
-            getLogger().info("CHUNK_PROBE PASS " + phase);
-            Bukkit.shutdown();
+            if (write) getLogger().info("CHUNK_PROBE LOGIN_READY");
+            else complete();
         });
+    }
+
+    private void complete() {
+        done = true;
+        getLogger().info("CHUNK_PROBE PASS " + phase);
+        Bukkit.shutdown();
     }
 
     private static void require(boolean valid, String why) {

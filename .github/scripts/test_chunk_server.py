@@ -7,6 +7,9 @@ import signal
 import socket
 import subprocess
 import tempfile
+import time
+
+from chunk_client import walk
 
 
 def write(root, name, contents):
@@ -15,7 +18,8 @@ def write(root, name, contents):
     target.write_text(contents, encoding="utf-8")
 
 
-def boot(root, phase):
+def boot(root, phase, port):
+    client_error = None
     log = root / (phase + ".log")
     with log.open("wb") as stream:
         process = subprocess.Popen([
@@ -27,7 +31,21 @@ def boot(root, phase):
         ], cwd=root, stdin=subprocess.PIPE, stdout=stream, stderr=subprocess.STDOUT,
            start_new_session=True)
         try:
-            process.wait(timeout=270)
+            if phase == "write":
+                deadline = time.monotonic() + 160
+                while process.poll() is None and time.monotonic() < deadline:
+                    if b"CHUNK_PROBE LOGIN_READY" in log.read_bytes():
+                        try:
+                            walk(port)
+                        except Exception as error:
+                            client_error = repr(error)
+                            print("CHUNK_CLIENT FAIL", client_error, flush=True)
+                            if process.poll() is None:
+                                process.stdin.write(b"stop\n")
+                                process.stdin.flush()
+                        break
+                    time.sleep(0.25)
+            process.wait(timeout=100 if phase == "write" else 270)
         except subprocess.TimeoutExpired:
             os.killpg(process.pid, signal.SIGQUIT)
             try:
@@ -46,6 +64,7 @@ def boot(root, phase):
         required |= {"READ", "DARK"}
     print(f"NeoForge {phase}: {events} missing={sorted(required.difference(events))}")
     if (process.returncode != 0 or f"CHUNK_PROBE PASS {phase}" not in output
+            or client_error is not None or (phase == "write" and "CHUNK_PROBE PLAYER" not in output)
             or required.difference(events) or any(event.startswith("FAIL") for event in events)
             or "Moonrise chunk scheduler, region I/O and Starlight enabled" not in output
             or any(error in output for error in (
@@ -80,8 +99,12 @@ def main():
         shutil.copyfile(args.plugin, root / "plugins/ChunkProbe.jar")
         write(root, "eula.txt", "eula=true\n")
         write(root, "hosts", f"127.0.0.1 localhost {socket.gethostname()}\n::1 localhost\n")
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            port = sock.getsockname()[1]
         write(root, "server.properties", """server-ip=127.0.0.1
-server-port=0
+server-port=%d
+network-compression-threshold=-1
 online-mode=false
 enforce-secure-profile=false
 enable-query=false
@@ -97,17 +120,17 @@ level-seed=42
 level-name=async-ci
 spawn-monsters=false
 spawn-animals=false
-""")
+""" % port)
         write(root, "config/neoforge-server.toml", "advertiseDedicatedServerToLan = false\n")
         write(root, "youer-config/youer.yml",
               "youer:\n  lang: en_US\n  show_logo: false\n  check_update: false\n")
         write(root, "bukkit.yml", "settings:\n  allow-end: false\n")
-        boot(root, "write")
+        boot(root, "write", port)
         for region in ("r.1.2.mca", "r.2.2.mca"):
             file = root / "async-ci/region" / region
             if not file.exists() or file.stat().st_size <= 8192:
                 raise SystemExit(f"Missing generated region {region}")
-        boot(root, "read")
+        boot(root, "read", port)
 
 
 if __name__ == "__main__":

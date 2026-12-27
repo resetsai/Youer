@@ -1,0 +1,132 @@
+"""Minimal Minecraft 1.21.1 loopback client for the disposable test world only."""
+from io import BytesIO
+import select
+import socket
+import struct
+import time
+import uuid
+
+
+def varint(number):
+    data = bytearray()
+    while number >= 128:
+        data.append((number & 127) | 128)
+        number >>= 7
+    data.append(number)
+    return bytes(data)
+
+
+def string(value):
+    encoded = value.encode("utf-8")
+    return varint(len(encoded)) + encoded
+
+
+def read_int(stream):
+    result = 0
+    for bit in range(0, 35, 7):
+        byte = stream.read(1)
+        if not byte:
+            raise EOFError("Server closed the connection")
+        result |= (byte[0] & 127) << bit
+        if byte[0] < 128:
+            return result
+    raise ValueError("Invalid packet integer")
+
+
+def walk(port):
+    with socket.create_connection(("127.0.0.1", port), timeout=10) as client, client.makefile("rb", buffering=0) as stream:
+        client.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+
+        def send(kind, payload=b""):
+            data = varint(kind) + payload
+            client.sendall(varint(len(data)) + data)
+
+        def receive():
+            length = read_int(stream)
+            if not 0 < length <= 2_097_152:
+                raise ValueError(f"Bad packet length {length}")
+            packet = bytearray()
+            while len(packet) < length:
+                part = stream.read(length - len(packet))
+                if not part:
+                    raise EOFError("Truncated packet")
+                packet.extend(part)
+            data = BytesIO(packet)
+            return read_int(data), data.read()
+
+        send(0, varint(767) + string("localhost") + struct.pack(">HB", port, 2))
+        send(0, string("ChunkCI") + uuid.UUID("1407b29f-08bf-4fed-9e36-343ac6f73cb0").bytes)
+        deadline = time.monotonic() + 60
+        while True:
+            kind, payload = receive()
+            if kind == 2:
+                send(3)
+                break
+            if kind == 4:
+                send(2, varint(read_int(BytesIO(payload))) + b"\x00")
+            else:
+                raise RuntimeError(f"Unexpected login reply {kind} {payload[:220]!r}")
+        send(0, string("en_us") + bytes([3, 0, 1, 127, 1, 0, 0]))
+        while time.monotonic() < deadline:
+            kind, payload = receive()
+            if kind == 2:
+                raise RuntimeError(f"Configuration disconnect {payload[:220]!r}")
+            if kind == 3:
+                send(3)
+                break
+            if kind in (4, 5):
+                send(kind, payload)
+            if kind == 14:
+                send(7, b"\x00")
+        else:
+            raise TimeoutError("Configuration timed out")
+
+        loaded = set()
+        centers = set()
+        unloaded = set()
+        location = None
+        next_move = 0
+        steps = 0
+        while time.monotonic() < deadline:
+            now = time.monotonic()
+            if location is not None and now >= next_move:
+                x, y, z = location
+                if x >= 625.5 and (39, 5) in centers and (39, 5) in loaded and (31, 5) in unloaded:
+                    print(f"CHUNK_CLIENT PASS moves={steps} loaded={len(loaded)} centers={len(centers)} unloaded={len(unloaded)}", flush=True)
+                    return
+                if x < 625.5 and (31, 5) in (loaded | unloaded) and (int(x + 1) >> 4, 5) in loaded:
+                    x += 1
+                    steps += 1
+                    send(0x1A, struct.pack(">ddd?", x, y, z, True))
+                    location = x, y, z
+                next_move = now + 0.1
+            if not select.select([client], [], [], 0.025)[0]:
+                continue
+            kind, payload = receive()
+            if kind == 0x40:
+                location = struct.unpack_from(">ddd", payload)
+                print("CHUNK_CLIENT spawn", location, flush=True)
+                if location != (511.5, -60.0, 80.5):
+                    raise AssertionError(f"Unexpected player correction {location}")
+                send(0, payload[33:])
+                send(0x1A, struct.pack(">ddd?", *location, True))
+                next_move = time.monotonic() + 0.5
+            elif kind == 0x0C:
+                send(8, struct.pack(">f", 8.0))
+            elif kind == 0x26:
+                send(0x18, payload)
+            elif kind == 0x35:
+                send(0x27, payload)
+            elif kind == 0x27:
+                loaded.add(struct.unpack_from(">ii", payload))
+            elif kind == 0x21:
+                z, x = struct.unpack(">ii", payload)
+                if (x, z) in loaded:
+                    unloaded.add((x, z))
+                    loaded.remove((x, z))
+            elif kind == 0x54:
+                position = BytesIO(payload)
+                centers.add((read_int(position), read_int(position)))
+            elif kind == 0x1D:
+                raise RuntimeError(f"Play disconnect {payload[:220]!r}")
+        raise TimeoutError(f"Movement timed out {steps=} {location=} {centers=} chunks={len(loaded)} unloaded={len(unloaded)}")
