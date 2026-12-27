@@ -213,14 +213,20 @@
      public static CompoundTag write(ServerLevel p_63455_, ChunkAccess p_63456_) {
          ChunkPos chunkpos = p_63456_.getPos();
          CompoundTag compoundtag = NbtUtils.addCurrentDataVersion(new CompoundTag());
-@@ -314,39 +_,51 @@
+@@ -314,39 +_,57 @@
          Registry<Biome> registry = p_63455_.registryAccess().registryOrThrow(Registries.BIOME);
 -        Codec<PalettedContainerRO<Holder<Biome>>> codec = makeBiomeCodec(registry);
 +        Codec<PalettedContainerRO<Holder<Biome>>> codec = null;
 -        boolean flag = p_63456_.isLightCorrect();
++        if (p_63456_ instanceof LevelChunk levelChunk) {
++            Tag lightTag = levelChunk.getAuxLightManager(chunkpos).serializeNBT(p_63455_.registryAccess());
++            if (lightTag != null) compoundtag.put(net.neoforged.neoforge.common.world.LevelChunkAuxiliaryLightManager.LIGHT_NBT_KEY, lightTag);
++        }
 +        var light = (ca.spottedleaf.moonrise.patches.starlight.chunk.StarlightChunk)(Object)p_63456_;
 +        boolean lit = !p_63456_.youer$deferLightSave && p_63456_.isLightCorrect()
-+                && p_63456_.getPersistedStatus().isOrAfter(ChunkStatus.LIGHT);
++                && p_63456_.getPersistedStatus().isOrAfter(ChunkStatus.LIGHT)
++                && ((ca.spottedleaf.moonrise.patches.starlight.light.StarLightLightingProvider)(Object)levellightengine)
++                        .starlight$getLightEngine().getServerLightQueue().youer$canSave(p_63456_);
 +        var blockLight = light.starlight$getBlockNibbles();
 +        var skyLight = light.starlight$getSkyNibbles();
 +        int first = levellightengine.getMinLightSection();
@@ -301,15 +307,10 @@
              compoundtag.put("entities", listtag2);
              CompoundTag compoundtag4 = new CompoundTag();
  
-@@ -374,22 +_,37 @@
+@@ -374,22 +_,32 @@
  
              compoundtag.put("CarvingMasks", compoundtag4);
          }
-+        else if (p_63456_ instanceof LevelChunk levelChunk){
-+
-+             Tag lightTag = levelChunk.getAuxLightManager(chunkpos).serializeNBT(p_63455_.registryAccess());
-+             if (lightTag != null) compoundtag.put(net.neoforged.neoforge.common.world.LevelChunkAuxiliaryLightManager.LIGHT_NBT_KEY, lightTag);
-+        }
  
          saveTicks(p_63455_, compoundtag, p_63456_.getTicksForSerialization());
          compoundtag.put("PostProcessing", packOffsets(p_63456_.getPostProcessing()));

@@ -230,6 +230,7 @@ public final class StarLightInterface {
         if (!this.hasSkyLight) {
             return 0;
         }
+        if (!this.isClientSide && com.mohistmc.youer.YouerConfig.SkyLight15) return 15;
         final int x = blockPos.getX();
         int y = blockPos.getY();
         final int z = blockPos.getZ();
@@ -445,7 +446,7 @@ public final class StarLightInterface {
     }
 
     public LightQueue.ChunkTasks sectionChange(final SectionPos pos, final boolean newEmptyValue) {
-        if (this.world == null) { // empty world
+        if (this.world == null || pos.getY() < this.minSection || pos.getY() > this.maxSection) {
             return null;
         }
 
@@ -785,6 +786,31 @@ public final class StarLightInterface {
             super(lightInterface);
         }
 
+        public java.util.concurrent.CompletableFuture<Void> youer$await(final int x, final int z) {
+            final ServerChunkTasks task = this.chunkTasks.get(CoordinateUtils.getChunkKey(x, z));
+            if (task == null) return java.util.concurrent.CompletableFuture.completedFuture(null);
+            final var result = new java.util.concurrent.CompletableFuture<Void>();
+            task.queueOrRunTask(() -> result.complete(null));
+            return result;
+        }
+
+        // Block and sky updates can span an edge. On a concurrent save, write
+        // a relightable snapshot and let the next normal save persist the result.
+        public boolean youer$canSave(final ChunkAccess chunk) {
+            if (this.chunkTasks.isEmpty()) return true;
+            final ChunkPos pos = chunk.getPos();
+            for (int z = pos.z - 1; z <= pos.z + 1; ++z) {
+                for (int x = pos.x - 1; x <= pos.x + 1; ++x) {
+                    final ServerChunkTasks task = this.chunkTasks.get(CoordinateUtils.getChunkKey(x, z));
+                    if (task != null) {
+                        task.queueOrRunTask(() -> chunk.setUnsaved(true));
+                        return false;
+                    }
+                }
+            }
+            return true;
+        }
+
         public void lowerPriority(final int chunkX, final int chunkZ, final Priority priority) {
             final ServerChunkTasks task = this.chunkTasks.get(CoordinateUtils.getChunkKey(chunkX, chunkZ));
             if (task != null) {
@@ -823,7 +849,7 @@ public final class StarLightInterface {
         @Override
         public ServerChunkTasks queueBlockChange(final BlockPos pos) {
             final ServerChunkTasks ret = this.chunkTasks.compute(CoordinateUtils.getChunkKey(pos), (final long keyInMap, ServerChunkTasks valueInMap) -> {
-                if (valueInMap == null) {
+                if (valueInMap == null || valueInMap.running) {
                     valueInMap = new ServerChunkTasks(
                             keyInMap, ServerLightQueue.this.lightInterface, ServerLightQueue.this
                     );
@@ -840,7 +866,7 @@ public final class StarLightInterface {
         @Override
         public ServerChunkTasks queueSectionChange(final SectionPos pos, final boolean newEmptyValue) {
             final ServerChunkTasks ret = this.chunkTasks.compute(CoordinateUtils.getChunkKey(pos), (final long keyInMap, ServerChunkTasks valueInMap) -> {
-                if (valueInMap == null) {
+                if (valueInMap == null || valueInMap.running) {
                     valueInMap = new ServerChunkTasks(
                             keyInMap, ServerLightQueue.this.lightInterface, ServerLightQueue.this
                     );
@@ -858,7 +884,7 @@ public final class StarLightInterface {
 
         public ServerChunkTasks queueChunkLightTask(final ChunkPos pos, final BooleanSupplier lightTask, final Priority priority) {
             final ServerChunkTasks ret = this.chunkTasks.compute(CoordinateUtils.getChunkKey(pos), (final long keyInMap, ServerChunkTasks valueInMap) -> {
-                if (valueInMap == null) {
+                if (valueInMap == null || valueInMap.running) {
                     valueInMap = new ServerChunkTasks(
                             keyInMap, ServerLightQueue.this.lightInterface, ServerLightQueue.this, priority
                     );
@@ -877,7 +903,7 @@ public final class StarLightInterface {
         @Override
         public ServerChunkTasks queueChunkSkylightEdgeCheck(final SectionPos pos, final ShortCollection sections) {
             final ServerChunkTasks ret = this.chunkTasks.compute(CoordinateUtils.getChunkKey(pos), (final long keyInMap, ServerChunkTasks valueInMap) -> {
-                if (valueInMap == null) {
+                if (valueInMap == null || valueInMap.running) {
                     valueInMap = new ServerChunkTasks(
                             keyInMap, ServerLightQueue.this.lightInterface, ServerLightQueue.this
                     );
@@ -896,7 +922,7 @@ public final class StarLightInterface {
         @Override
         public ServerChunkTasks queueChunkBlocklightEdgeCheck(final SectionPos pos, final ShortCollection sections) {
             final ServerChunkTasks ret = this.chunkTasks.compute(CoordinateUtils.getChunkKey(pos), (final long keyInMap, ServerChunkTasks valueInMap) -> {
-                if (valueInMap == null) {
+                if (valueInMap == null || valueInMap.running) {
                     valueInMap = new ServerChunkTasks(
                             keyInMap, ServerLightQueue.this.lightInterface, ServerLightQueue.this
                     );
@@ -914,6 +940,9 @@ public final class StarLightInterface {
 
         public static final class ServerChunkTasks extends ChunkTasks {
 
+            // Written and read inside the per-key compute. Once claimed, incoming
+            // changes go to a successor on the same radius-serialised queue.
+            private boolean running;
             private final AtomicBoolean ticketAdded = new AtomicBoolean();
             private final PrioritisedExecutor.PrioritisedTask task;
 
@@ -961,9 +990,17 @@ public final class StarLightInterface {
 
             @Override
             public void run() {
-                ((ServerLightQueue)this.queue).chunkTasks.remove(this.chunkCoordinate, this);
-
-                this.runTasks();
+                final ServerLightQueue queue = (ServerLightQueue)this.queue;
+                queue.chunkTasks.compute(this.chunkCoordinate, (key, current) -> {
+                    if (current != this) throw new IllegalStateException("Lost queued light task at " + key);
+                    this.running = true;
+                    return this;
+                });
+                try {
+                    this.runTasks();
+                } finally {
+                    queue.chunkTasks.remove(this.chunkCoordinate, this);
+                }
             }
         }
     }

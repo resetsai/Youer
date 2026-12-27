@@ -1,4 +1,4 @@
-// From Tuinity/Moonrise @ 2eae1b1f (GPL-3.0). See LICENCE/Moonrise.md.
+// Adapted for Youer on 2026-12-27 from Tuinity/Moonrise @ 2eae1b1f (GPL-3.0). See LICENCE/Moonrise.md.
 package ca.spottedleaf.moonrise.mixin.starlight.lightengine;
 
 import ca.spottedleaf.moonrise.common.util.CoordinateUtils;
@@ -181,6 +181,11 @@ abstract class LevelLightEngineMixin implements LightEventListener, StarLightLig
      */
     @Overwrite
     public boolean lightOnInSection(final SectionPos pos) {
+        if (!this.lightEngine.isClientSide()) {
+            final ChunkAccess chunk = this.lightEngine.getAnyChunkNow(pos.getX(), pos.getZ());
+            return chunk != null && chunk.isLightCorrect()
+                    && chunk.getPersistedStatus().isOrAfter(net.minecraft.world.level.chunk.status.ChunkStatus.LIGHT);
+        }
         final long key = CoordinateUtils.getChunkKey(pos.getX(), pos.getZ());
         return (!this.lightEngine.hasBlockLight() || this.blockLightMap.get(key) != null) && (!this.lightEngine.hasSkyLight() || this.skyLightMap.get(key) != null);
     }

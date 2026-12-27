@@ -48,7 +48,20 @@ public final class LevelChunkAuxiliaryLightManager implements AuxiliaryLightMana
             oldValue = lights.remove(pos);
         }
         if (Objects.requireNonNullElse(oldValue, (byte) 0) != value) {
-            owner.getLevel().getChunkSource().getLightEngine().checkBlock(pos);
+            var level = owner.getLevel();
+            var engine = level.getChunkSource().getLightEngine();
+            if (level instanceof net.minecraft.server.level.ServerLevel) {
+                var lighting = ((ca.spottedleaf.moonrise.patches.starlight.light.StarLightLightingProvider) (Object) engine)
+                        .starlight$getLightEngine();
+                var current = lighting.getAnyChunkNow(owner.getPos().x, owner.getPos().z);
+                if (current instanceof net.minecraft.world.level.chunk.ImposterProtoChunk imposter) current = imposter.getWrapped();
+                // Data load and unload events can run outside the visible holder's lifetime.
+                // Relight this owner on attach instead of sending work to a stale coordinate.
+                if (current != owner) owner.setLightCorrect(false);
+                else engine.checkBlock(pos);
+            } else {
+                engine.checkBlock(pos);
+            }
             owner.setUnsaved(true);
         }
     }

@@ -41,6 +41,9 @@ public final class ProbeMod {
             new net.neoforged.neoforge.common.world.chunk.TicketController(
                     net.minecraft.resources.ResourceLocation.parse("youer_probe:loading"));
     private boolean controllerReleased;
+    private static final BlockPos ISOLATED = new BlockPos(632, 148, 488);
+    private static final ChunkPos ISOLATED_CHUNK = new ChunkPos(ISOLATED);
+    private int detachStage;
     private boolean shuttingDown;
     private static final DeferredRegister<AttachmentType<?>> TYPES =
             DeferredRegister.create(NeoForgeRegistries.ATTACHMENT_TYPES, "youer_probe");
@@ -128,6 +131,12 @@ public final class ProbeMod {
     }
 
     private void unloaded(ChunkEvent.Unload event) {
+        if (detachStage == 1 && !shuttingDown && event.getLevel() == probedLevel
+                && event.getChunk() instanceof LevelChunk chunk && chunk.getPos().equals(ISOLATED_CHUNK)) {
+            chunk.getAuxLightManager(ISOLATED_CHUNK).removeLightAt(ISOLATED);
+            if (chunk.isLightCorrect()) mark("FAIL detached light remained trusted");
+            detachStage = 2;
+        }
         if (shuttingDown && WRITE && event.getLevel() == probedLevel && event.getChunk() instanceof LevelChunk chunk
                 && chunk.getPos().equals(LATE_CHUNK)) {
             // Light workers have halted. This deliberately creates one last cross-border update.
@@ -581,7 +590,67 @@ public final class ProbeMod {
         } else mark("OWNERS");
     }
 
+    private void checkLightSave(ServerLevel level) {
+        int x = ISOLATED_CHUNK.x, z = ISOLATED_CHUNK.z;
+        var center = level.getChunk(x, z);
+        var neighbor = level.getChunk(x + 1, z);
+        var engine = level.getChunkSource().getLightEngine();
+        var lighting = ((ca.spottedleaf.moonrise.patches.starlight.light.StarLightLightingProvider)(Object)engine)
+                .starlight$getLightEngine();
+        var section = net.minecraft.core.SectionPos.of(ISOLATED);
+        if (!engine.lightOnInSection(section)
+                || lighting.sectionChange(net.minecraft.core.SectionPos.of(x, lighting.minSection - 1, z), true) != null
+                || lighting.sectionChange(net.minecraft.core.SectionPos.of(x, lighting.maxSection + 1, z), true) != null) {
+            throw new AssertionError("Wrong server light section");
+        }
+        level.setBlockAndUpdate(ISOLATED, LAMP.get().defaultBlockState());
+        var timeout = java.util.concurrent.TimeUnit.SECONDS;
+        engine.waitForPendingTasks(x, z).orTimeout(10, timeout).join();
+        var running = new java.util.concurrent.CountDownLatch(1);
+        var release = new java.util.concurrent.CountDownLatch(1);
+        lighting.getServerLightQueue().queueChunkLightTask(ISOLATED_CHUNK, () -> {
+            running.countDown();
+            try {
+                if (!release.await(10, timeout)) mark("FAIL light latch timed out");
+            } catch (InterruptedException stopped) {
+                Thread.currentThread().interrupt();
+                mark("FAIL light interrupted");
+            }
+            return false;
+        }, ca.spottedleaf.concurrentutil.util.Priority.NORMAL);
+        java.util.concurrent.CompletableFuture<?> first;
+        try {
+            if (!running.await(10, timeout)) throw new AssertionError("Light task did not start");
+            first = engine.waitForPendingTasks(x, z);
+            if (first.isDone() || !engine.hasLightWork()
+                    || ChunkSerializer.write(level, center).contains("starlight.light_version")
+                    || ChunkSerializer.write(level, neighbor).contains("starlight.light_version")) {
+                throw new AssertionError("In-flight lighting trusted");
+            }
+            center.getAuxLightManager(ISOLATED_CHUNK).setLightAt(ISOLATED, 4);
+            if (ChunkSerializer.write(level, center).contains("starlight.light_version")) {
+                throw new AssertionError("Queued lighting trusted");
+            }
+        } catch (InterruptedException stopped) {
+            throw new AssertionError(stopped);
+        } finally {
+            release.countDown();
+        }
+        first.orTimeout(10, timeout).join();
+        engine.waitForPendingTasks(x, z).orTimeout(10, timeout).join();
+        if (level.getBrightness(LightLayer.BLOCK, ISOLATED.east()) != 3) throw new AssertionError("Missing updated light");
+        detachStage = 1;
+        mark("PENDING_LIGHT");
+    }
+
     private void tick(LevelTickEvent.Post event) {
+        if (detachStage == 2 && event.getLevel() == probedLevel) {
+            detachStage = 3;
+            var chunk = probedLevel.getChunk(ISOLATED_CHUNK.x, ISOLATED_CHUNK.z);
+            mark(chunk.getBlockState(ISOLATED).is(LAMP.get()) && chunk.getAuxLightManager(ISOLATED_CHUNK).getLightAt(ISOLATED) == 0
+                    && probedLevel.getBrightness(LightLayer.BLOCK, ISOLATED.east()) == 0
+                    ? "DETACHED" : "FAIL light after ordinary unload");
+        }
         if (cancelledLight && event.getLevel() == probedLevel
                 && !probedLevel.getChunk(LATE_CHUNK.x, LATE_CHUNK.z).youer$deferLightSave) {
             cancelledLight = false;
@@ -653,6 +722,7 @@ public final class ProbeMod {
             verifyPalette(level);
             referenceLists();
             storage(level);
+            checkLightSave(level);
             level.setChunkForced(LATE_CHUNK.x, LATE_CHUNK.z, true);
             level.setChunkForced(LATE_CHUNK.x + 1, LATE_CHUNK.z, true);
             LevelChunk lateChunk = level.getChunk(LATE_CHUNK.x, LATE_CHUNK.z);

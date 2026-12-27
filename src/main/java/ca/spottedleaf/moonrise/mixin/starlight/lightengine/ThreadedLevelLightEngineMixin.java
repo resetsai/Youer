@@ -323,6 +323,6 @@ abstract class ThreadedLevelLightEngineMixin extends LevelLightEngine implements
      */
     @Overwrite
     public CompletableFuture<?> waitForPendingTasks(final int chunkX, final int chunkZ) {
-        throw new UnsupportedOperationException();
+        return this.starlight$getLightEngine().getServerLightQueue().youer$await(chunkX, chunkZ);
     }
 }
