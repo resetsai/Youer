@@ -136,6 +136,7 @@ def main():
     values = {}
     failures = []
     summary = {}
+    reference_noise = None
     for label, flavor, settings in ENVIRONMENTS:
         print("TERRAIN START", label, flush=True)
         try:
@@ -145,6 +146,20 @@ def main():
                 item = summary[label] = {"binary": jar, "settings": settings}
                 for phase in ("write", "read"):
                     rows = run(root, launch, flavor, phase, args, settings, terrain=True)
+                    if phase == "write":
+                        noise = (root / "noise.bin").read_bytes()
+                        if len(noise) != 8 * 16 * 65537:
+                            raise AssertionError(f"Truncated noise samples {len(noise)}")
+                        if label == "original":
+                            reference_noise = noise
+                        if reference_noise is None:
+                            raise AssertionError("Missing original noise sample")
+                        if noise != reference_noise:
+                            first = next(i for i, pair in enumerate(zip(noise, reference_noise)) if pair[0] != pair[1])
+                            seed, offset = divmod(first // 8, 65537)
+                            raise AssertionError(f"Noise changed at seed {seed}, sample {offset - 1} (-1 is RNG)")
+                        item["noise"] = hashlib.sha256(noise).hexdigest()
+                        print("TERRAIN NOISE", label, 16 * 65536, item["noise"], flush=True)
                     data = read_rows(rows, phase)
                     encoded = ("\n".join(sorted(rows)) + "\n").encode()
                     (out / f"{label}-{phase}.tsv").write_bytes(encoded)

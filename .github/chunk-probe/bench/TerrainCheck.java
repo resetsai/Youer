@@ -52,8 +52,43 @@ final class TerrainCheck {
     private ChunkStatus stage;
 
     TerrainCheck() {
-        if (write) checkWrap();
+        if (write) {
+            checkWrap();
+            checkNoise();
+        }
         NeoForge.EVENT_BUS.addListener(this::loaded);
+    }
+
+    // Compare every raw result across JVMs. Include negative sections, 255 -> 0
+    // wraparound, vertical quantization and the random stream after construction.
+    @SuppressWarnings("deprecation")
+    private static void checkNoise() {
+        int seeds = 16, points = 65536;
+        var output = java.nio.ByteBuffer.allocate(Long.BYTES * seeds * (points + 1));
+        var input = new java.util.Random(417109L);
+        for (int seed = 0; seed < seeds; ++seed) {
+            net.minecraft.util.RandomSource source = (seed & 1) == 0
+                    ? new net.minecraft.world.level.levelgen.XoroshiroRandomSource(seed * -3169813L)
+                    : net.minecraft.util.RandomSource.create(seed * -3169813L);
+            var noise = new net.minecraft.world.level.levelgen.synth.ImprovedNoise(source);
+            output.putLong(source.nextLong());
+            for (int i = 0; i < points; ++i) {
+                double x = input.nextDouble() * 60000000.0 - 30000000.0;
+                double y = input.nextDouble() * 4096.0 - 2048.0;
+                double z = input.nextDouble() * 60000000.0 - 30000000.0;
+                if ((i & 3) == 0) x = 255.0 - noise.xo + (i % 7 - 3) * 256.0 + (i & 255) / 256.0;
+                if ((i & 7) == 1) y = -1.0 - noise.yo;
+                if ((i & 7) == 2) z = Math.nextDown(256.0 - noise.zo);
+                double quantize = (i & 8) == 0 ? 0.0 : (i % 19 + 1) / 19.0;
+                double limit = (i & 16) == 0 ? -1.0 : (i % 13) / 13.0;
+                output.putLong(Double.doubleToRawLongBits(noise.noise(x, y, z, quantize, limit)));
+            }
+        }
+        try {
+            Files.write(Path.of("noise.bin"), output.array());
+        } catch (java.io.IOException error) {
+            throw new java.io.UncheckedIOException(error);
+        }
     }
 
     private static void verifyWrap(double x) {
