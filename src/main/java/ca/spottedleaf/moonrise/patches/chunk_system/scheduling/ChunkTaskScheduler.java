@@ -395,15 +395,13 @@ public final class ChunkTaskScheduler {
             }
         }
 
-        final Consumer<LevelChunk> loadCallback = onComplete == null && !addTicket ? null : (final LevelChunk chunk) -> {
+        final Consumer<LevelChunk> loadCallback = !addTicket ? onComplete : (final LevelChunk chunk) -> {
             try {
                 if (onComplete != null) {
                     onComplete.accept(chunk);
                 }
             } finally {
-                if (addTicket) {
-                    ChunkTaskScheduler.this.chunkHolderManager.removeTicketAtLevel(CHUNK_LOAD, chunkKey, minLevel, chunkReference);
-                }
+                ChunkTaskScheduler.this.chunkHolderManager.removeTicketAtLevel(CHUNK_LOAD, chunkKey, minLevel, chunkReference);
             }
         };
 
@@ -605,15 +603,15 @@ public final class ChunkTaskScheduler {
             }
         }
 
-        final Consumer<ChunkAccess> loadCallback = (final ChunkAccess chunk) -> {
+        // Player visibility requests already have a ticket and no callback.
+        // Leave the waiter list empty so completion never queues a no-op on the tick thread.
+        final Consumer<ChunkAccess> loadCallback = !addTicket ? onComplete : (final ChunkAccess chunk) -> {
             try {
                 if (onComplete != null) {
                     onComplete.accept(chunk);
                 }
             } finally {
-                if (addTicket) {
-                    ChunkTaskScheduler.this.chunkHolderManager.removeTicketAtLevel(CHUNK_LOAD, chunkKey, minLevel, chunkReference);
-                }
+                ChunkTaskScheduler.this.chunkHolderManager.removeTicketAtLevel(CHUNK_LOAD, chunkKey, minLevel, chunkReference);
             }
         };
 
@@ -642,7 +640,9 @@ public final class ChunkTaskScheduler {
                         if (!chunkHolder.upgradeGenTarget(toStatus)) {
                             this.schedule(chunkX, chunkZ, toStatus, chunkHolder, tasks);
                         }
-                        chunkHolder.addStatusConsumer(toStatus, loadCallback);
+                        if (loadCallback != null) {
+                            chunkHolder.addStatusConsumer(toStatus, loadCallback);
+                        }
                     }
                 }
             } finally {
@@ -656,7 +656,7 @@ public final class ChunkTaskScheduler {
             tasks.get(i).schedule();
         }
 
-        if (!scheduled) {
+        if (loadCallback != null && !scheduled) {
             // couldn't schedule
             try {
                 loadCallback.accept(chunk);
