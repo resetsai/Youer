@@ -1,4 +1,4 @@
-// From Tuinity/Moonrise @ 2eae1b1f (GPL-3.0). See LICENCE/Moonrise.md.
+// Adapted for Youer on 2026-12-27 from Tuinity/Moonrise @ 2eae1b1f (GPL-3.0). See LICENCE/Moonrise.md.
 package ca.spottedleaf.moonrise.patches.starlight.light;
 
 import ca.spottedleaf.concurrentutil.util.IntegerUtil;
@@ -274,6 +274,9 @@ public abstract class StarLightEngine {
     }
 
     protected final void destroyCaches() {
+        // A modded emission hook can throw after appending work. Engines return to a pool.
+        this.increaseQueueInitialLength = 0;
+        this.decreaseQueueInitialLength = 0;
         Arrays.fill(this.sectionCache, null);
         Arrays.fill(this.nibbleCache, null);
         Arrays.fill(this.chunkCache, null);

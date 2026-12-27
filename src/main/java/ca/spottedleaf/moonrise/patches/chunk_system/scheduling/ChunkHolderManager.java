@@ -294,6 +294,8 @@ public final class ChunkHolderManager {
                     PlatformHooks.get().chunkUnloadFromWorld(levelChunk);
                 }
             }
+            ((ca.spottedleaf.moonrise.patches.starlight.light.StarLightLightingProvider)(Object)
+                    this.world.getChunkSource().getLightEngine()).starlight$getLightEngine().youer$invalidatePending();
         }
         for (int i = 0, len = holders.size(); i < len; ++i) {
             final NewChunkHolder holder = holders.get(i);

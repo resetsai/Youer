@@ -29,6 +29,9 @@ public final class ProbeMod {
     private static final boolean WRITE = "write".equals(System.getProperty("youer.probe.phase"));
     private static final BlockPos POS = new BlockPos(1023, 130, 1030);
     private static final ChunkPos TARGET = new ChunkPos(POS);
+    private static final BlockPos LATE = new BlockPos(319, 145, 164);
+    private static final ChunkPos LATE_CHUNK = new ChunkPos(LATE);
+    private boolean shuttingDown;
     private static final DeferredRegister<AttachmentType<?>> TYPES =
             DeferredRegister.create(NeoForgeRegistries.ATTACHMENT_TYPES, "youer_probe");
     private static final Supplier<AttachmentType<Integer>> TOKEN = TYPES.register("token",
@@ -96,6 +99,13 @@ public final class ProbeMod {
     }
 
     private void unloaded(ChunkEvent.Unload event) {
+        if (shuttingDown && WRITE && event.getLevel() == probedLevel && event.getChunk() instanceof LevelChunk chunk
+                && chunk.getPos().equals(LATE_CHUNK)) {
+            // Light workers have halted. This deliberately creates one last cross-border update.
+            if (probedLevel.getBrightness(LightLayer.BLOCK, LATE.east()) != 10) mark("FAIL missing shutdown light");
+            chunk.getAuxLightManager(LATE_CHUNK).removeLightAt(LATE);
+            mark("UNLIT");
+        }
         if (!target(event)) return;
         if (!((ServerLevel)event.getLevel()).getServer().isSameThread()) mark("FAIL unload thread");
         mark("UNLOAD");
@@ -156,6 +166,7 @@ public final class ProbeMod {
     }
 
     private void stopping(net.neoforged.neoforge.event.server.ServerStoppingEvent event) {
+        shuttingDown = true;
         if (!WRITE) return;
         mark(sentCount > 0 && sentCount == droppedCount && watchers.isEmpty()
                 ? "WATCH" : "FAIL watch balance sent=" + sentCount + " dropped=" + droppedCount);
@@ -405,6 +416,19 @@ public final class ProbeMod {
             verifyPalette();
             referenceLists();
             storage(level);
+            level.setChunkForced(LATE_CHUNK.x, LATE_CHUNK.z, true);
+            level.setChunkForced(LATE_CHUNK.x + 1, LATE_CHUNK.z, true);
+            LevelChunk lateChunk = level.getChunk(LATE_CHUNK.x, LATE_CHUNK.z);
+            level.getChunk(LATE_CHUNK.x + 1, LATE_CHUNK.z);
+            if (WRITE) {
+                level.setBlockAndUpdate(LATE, LAMP.get().defaultBlockState());
+                lateChunk.getAuxLightManager(LATE_CHUNK).setLightAt(LATE, 11);
+            } else {
+                if (level.getBlockState(LATE).is(LAMP.get()) && lateChunk.getAuxLightManager(LATE_CHUNK).getLightAt(LATE) == 0
+                        && level.getBrightness(LightLayer.BLOCK, LATE) == 0
+                        && level.getBrightness(LightLayer.BLOCK, LATE.east()) == 0) mark("RELIT");
+                else mark("FAIL stale light after unload");
+            }
             var generation = new net.neoforged.neoforge.server.command.generation.GenerationTask(level, 128, 128, 3);
             generation.run(new net.neoforged.neoforge.server.command.generation.GenerationTask.Listener() {
                 @Override public void update(int ok, int errors, int skipped, int total) {

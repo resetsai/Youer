@@ -74,9 +74,9 @@ def boot(root, phase, port, releases, migrate=False):
     if releases:
         required |= {"MODERNFIX", "LITHIUM"}
     if phase == "write":
-        required.add("WATCH")
+        required |= {"WATCH", "UNLIT"}
     if phase == "read":
-        required |= {"READ", "DARK"}
+        required |= {"READ", "DARK", "RELIT"}
     print(f"NeoForge {phase}: {events} missing={sorted(required.difference(events))}")
     # Only the two deliberately injected I/O errors on these exact coordinates are expected.
     errors = [line for line in output.splitlines() if "Failed to write chunk" in line or "Failed to read chunk" in line]

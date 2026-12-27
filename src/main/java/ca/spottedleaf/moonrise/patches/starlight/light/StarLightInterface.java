@@ -350,6 +350,32 @@ public final class StarLightInterface {
         return ((ChunkSystemLevel)this.world).moonrise$getAnyChunkIfLoaded(chunkX, chunkZ);
     }
 
+    // A block change can cross a chunk edge. Only touch resident sections, never load
+    // terrain during shutdown or while handling a failed lighting task.
+    public void youer$invalidateArea(final long key) {
+        final int cx = CoordinateUtils.getChunkX(key);
+        final int cz = CoordinateUtils.getChunkZ(key);
+        for (int z = cz - 1; z <= cz + 1; ++z) {
+            for (int x = cx - 1; x <= cx + 1; ++x) {
+                ChunkAccess chunk = this.getAnyChunkNow(x, z);
+                if (chunk instanceof net.minecraft.world.level.chunk.ImposterProtoChunk imposter) chunk = imposter.getWrapped();
+                if (chunk != null && chunk.isLightCorrect()) {
+                    chunk.setLightCorrect(false);
+                    chunk.setUnsaved(true);
+                }
+            }
+        }
+    }
+
+    /** Called after stopping light workers and posting unload events, before the final save. */
+    public void youer$invalidatePending() {
+        if (this.lightQueue instanceof ServerLightQueue queue) {
+            for (final var it = queue.chunkTasks.valueIterator(); it.hasNext();) {
+                this.youer$invalidateArea(it.next().chunkCoordinate);
+            }
+        }
+    }
+
     public boolean hasUpdates() {
         return !this.lightQueue.isEmpty();
     }
@@ -612,6 +638,11 @@ public final class StarLightInterface {
             protected final void runTasks() {
                 try {
                     this.runLighting();
+                } catch (final RuntimeException | Error failure) {
+                    if (this.lightEngine.world instanceof ServerLevel) {
+                        this.lightEngine.youer$invalidateArea(this.chunkCoordinate);
+                    }
+                    throw failure;
                 } finally {
                     // Includes the work ticket. A throwing modded light hook must not pin this region.
                     Runnable completion;

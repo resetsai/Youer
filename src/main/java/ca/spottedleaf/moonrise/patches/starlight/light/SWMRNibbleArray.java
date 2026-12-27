@@ -1,4 +1,4 @@
-// From Tuinity/Moonrise @ 2eae1b1f (GPL-3.0). See LICENCE/Moonrise.md.
+// Adapted for Youer on 2026-12-27 from Tuinity/Moonrise @ 2eae1b1f (GPL-3.0). See LICENCE/Moonrise.md.
 package ca.spottedleaf.moonrise.patches.starlight.light;
 
 import net.minecraft.world.level.chunk.DataLayer;
@@ -77,8 +77,9 @@ public final class SWMRNibbleArray {
         if (bytes != null && bytes.length != ARRAY_SIZE) {
             throw new IllegalArgumentException("Data of wrong length: " + bytes.length);
         }
-        if (bytes == null && (state == INIT_STATE_INIT || state == INIT_STATE_HIDDEN)) {
-            throw new IllegalArgumentException("Data cannot be null and have state be initialised");
+        if (state < INIT_STATE_NULL || state > INIT_STATE_HIDDEN
+                || (bytes != null) != (state == INIT_STATE_INIT || state == INIT_STATE_HIDDEN)) {
+            throw new IllegalArgumentException("Inconsistent light data for state " + state);
         }
         this.stateUpdating = this.stateVisible = state;
         this.storageUpdating = this.storageVisible = bytes;
