@@ -349,6 +349,10 @@ public final class ProbeMod {
                 throw new AssertionError("Wrong packed palette size at " + count);
             }
             var tag = (CompoundTag)ChunkSerializer.BLOCK_STATE_CODEC.encodeStart(NbtOps.INSTANCE, palette).getOrThrow();
+            var direct = SectionPalettes.writeBlocks(palette);
+            if (!tag.equals(direct)) throw new AssertionError("Wrong block encoding at " + count);
+            direct.getList("palette", 10).getCompound(0).putString("Name", "missing:mutated");
+            if (!tag.equals(SectionPalettes.writeBlocks(palette))) throw new AssertionError("Saved palette leaked through cache");
             var disk = SectionPalettes.blocks(tag);
             if ((count <= 256) != (disk != null)) throw new AssertionError("Unexpected local disk palette " + count);
             if (disk == null) disk = ChunkSerializer.BLOCK_STATE_CODEC.parse(NbtOps.INSTANCE, tag).getOrThrow();
@@ -380,6 +384,11 @@ public final class ProbeMod {
             }
         }
         // A first-use order different from local IDs, with a stale entry to drop.
+        var lamp = new net.minecraft.world.level.chunk.PalettedContainer<>(ids, LAMP.get().defaultBlockState(),
+                net.minecraft.world.level.chunk.PalettedContainer.Strategy.SECTION_STATES);
+        if (!ChunkSerializer.BLOCK_STATE_CODEC.encodeStart(NbtOps.INSTANCE, lamp).getOrThrow().equals(SectionPalettes.writeBlocks(lamp))) {
+            throw new AssertionError("Wrong mod block encoding");
+        }
         var compact = new net.minecraft.world.level.chunk.PalettedContainer<>(ids, air,
                 net.minecraft.world.level.chunk.PalettedContainer.Strategy.SECTION_STATES);
         compact.getAndSet(0, 0, 0, ids.byId(1));
@@ -399,9 +408,11 @@ public final class ProbeMod {
         var biomes = new CompoundTag();
         biomes.put("palette", names);
         var single = SectionPalettes.biomes(registry, biomes);
+        if (single == null || !biomes.equals(SectionPalettes.writeBiomes(registry, single))) throw new AssertionError("Wrong single biome encoding");
         names.add(net.minecraft.nbt.StringTag.valueOf("minecraft:desert"));
         biomes.putLongArray("data", new long[]{0xAAAAAAAAAAAAAAAAL});
         var mixed = SectionPalettes.biomes(registry, biomes);
+        if (mixed == null || !biomes.equals(SectionPalettes.writeBiomes(registry, mixed))) throw new AssertionError("Wrong mixed biome encoding");
         biomes.getLongArray("data")[0] = 0L;
         if (single == null || mixed == null || single.get(1, 0, 0) != mixed.get(0, 0, 0)
                 || !mixed.get(1, 0, 0).is(net.minecraft.world.level.biome.Biomes.DESERT)) {

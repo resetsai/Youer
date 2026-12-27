@@ -27,15 +27,28 @@
      private static <T> DataResult<PalettedContainer<T>> unpack(
          IdMap<T> p_188068_, PalettedContainer.Strategy p_188069_, PalettedContainerRO.PackedData<T> p_238258_
      ) {
-@@ -234,21 +_,53 @@
-         PalettedContainerRO.PackedData palettedcontainerro$packeddata;
+@@ -231,27 +_,61 @@
+     public PalettedContainerRO.PackedData<T> pack(IdMap<T> p_188065_, PalettedContainer.Strategy p_188066_) {
++        var saved = this.youer$packForSave(p_188065_, p_188066_);
++        return new PalettedContainerRO.PackedData<>(saved.entries(),
++                saved.data() == null ? Optional.empty() : Optional.of(Arrays.stream(saved.data())));
++    }
++
++    // The disk writer owns the returned array. The public stream API can wrap it
++    // without an additional copy, and a direct NBT save does not need a stream.
++    public record SavedPalette<T>(List<T> entries, @javax.annotation.Nullable long[] data) {}
++
++    public SavedPalette<T> youer$packForSave(IdMap<T> p_188065_, PalettedContainer.Strategy p_188066_) {
+         this.acquire();
+ 
+-        PalettedContainerRO.PackedData palettedcontainerro$packeddata;
 +        SectionBuffer buffer = null;
          try {
 -            HashMapPalette<T> hashmappalette = new HashMapPalette<>(p_188065_, this.data.storage.getBits(), this.dummyPaletteResize);
 +            Data<T> current = this.data;
 +            if (current.storage instanceof ZeroBitStorage && current.palette.getSize() == 1
 +                    && p_188066_.calculateBitsForSerialization(p_188065_, 1) == 0) {
-+                return new PalettedContainerRO.PackedData<>(List.of(current.palette.valueFor(0)), Optional.empty());
++                return new SavedPalette<>(List.of(current.palette.valueFor(0)), null);
 +            }
 +            int bits = current.storage.getBits();
 +            HashMapPalette<T> hashmappalette = new HashMapPalette<>(p_188065_, bits, this.dummyPaletteResize);
@@ -68,23 +81,29 @@
 +                swapPalette(aint, id -> hashmappalette.idFor(current.palette.valueFor(id)));
 +            }
              int j = p_188066_.calculateBitsForSerialization(p_188065_, hashmappalette.getSize());
-             Optional<LongStream> optional;
+-            Optional<LongStream> optional;
 -            if (j != 0) {
+-                SimpleBitStorage simplebitstorage = new SimpleBitStorage(j, i, aint);
+-                optional = Optional.of(Arrays.stream(simplebitstorage.getRaw()));
+-            } else {
+-                optional = Optional.empty();
+-            }
+-
+-            palettedcontainerro$packeddata = new PalettedContainerRO.PackedData<>(hashmappalette.getEntries(), optional);
++            long[] data = null;
 +            if (direct && j == 4) {
-+                // Four-bit sections have no padding. Preserve snapshot isolation.
-+                optional = Optional.of(Arrays.stream(current.storage.getRaw().clone()));
++                data = current.storage.getRaw().clone();
 +            } else if (j != 0) {
-                 SimpleBitStorage simplebitstorage = new SimpleBitStorage(j, i, aint);
-                 optional = Optional.of(Arrays.stream(simplebitstorage.getRaw()));
-             } else {
-                 optional = Optional.empty();
-             }
- 
-             palettedcontainerro$packeddata = new PalettedContainerRO.PackedData<>(hashmappalette.getEntries(), optional);
++                data = new SimpleBitStorage(j, i, aint).getRaw();
++            }
++            return new SavedPalette<>(hashmappalette.getEntries(), data);
          } finally {
 +            if (buffer != null) YOUER_SECTION_BUFFER.set(buffer);
              this.release();
          }
+-
+-        return palettedcontainerro$packeddata;
+     }
  
 @@ -293,6 +_,31 @@
      public void count(PalettedContainer.CountConsumer<T> p_63100_) {

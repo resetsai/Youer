@@ -213,9 +213,10 @@
      public static CompoundTag write(ServerLevel p_63455_, ChunkAccess p_63456_) {
          ChunkPos chunkpos = p_63456_.getPos();
          CompoundTag compoundtag = NbtUtils.addCurrentDataVersion(new CompoundTag());
-@@ -314,39 +_,42 @@
+@@ -314,39 +_,51 @@
          Registry<Biome> registry = p_63455_.registryAccess().registryOrThrow(Registries.BIOME);
-         Codec<PalettedContainerRO<Holder<Biome>>> codec = makeBiomeCodec(registry);
+-        Codec<PalettedContainerRO<Holder<Biome>>> codec = makeBiomeCodec(registry);
++        Codec<PalettedContainerRO<Holder<Biome>>> codec = null;
 -        boolean flag = p_63456_.isLightCorrect();
 +        var light = (ca.spottedleaf.moonrise.patches.starlight.chunk.StarlightChunk)(Object)p_63456_;
 +        boolean lit = !p_63456_.youer$deferLightSave && p_63456_.isLightCorrect()
@@ -235,8 +236,19 @@
                  CompoundTag compoundtag1 = new CompoundTag();
                  if (flag1) {
                      LevelChunkSection levelchunksection = alevelchunksection[j];
-                     compoundtag1.put("block_states", BLOCK_STATE_CODEC.encodeStart(NbtOps.INSTANCE, levelchunksection.getStates()).getOrThrow());
-                     compoundtag1.put("biomes", codec.encodeStart(NbtOps.INSTANCE, levelchunksection.getBiomes()).getOrThrow());
+-                    compoundtag1.put("block_states", BLOCK_STATE_CODEC.encodeStart(NbtOps.INSTANCE, levelchunksection.getStates()).getOrThrow());
+-                    compoundtag1.put("biomes", codec.encodeStart(NbtOps.INSTANCE, levelchunksection.getBiomes()).getOrThrow());
++                    var states = levelchunksection.getStates();
++                    var blocks = com.mohistmc.youer.chunk.SectionPalettes.writeBlocks(states);
++                    compoundtag1.put("block_states", blocks != null ? blocks : BLOCK_STATE_CODEC.encodeStart(NbtOps.INSTANCE, states).getOrThrow());
++                    var biomes = levelchunksection.getBiomes();
++                    var names = com.mohistmc.youer.chunk.SectionPalettes.writeBiomes(registry, biomes);
++                    if (names == null) {
++                        if (codec == null) codec = makeBiomeCodec(registry);
++                        compoundtag1.put("biomes", codec.encodeStart(NbtOps.INSTANCE, biomes).getOrThrow());
++                    } else {
++                        compoundtag1.put("biomes", names);
++                    }
                  }
  
 -                if (datalayer != null && !datalayer.isEmpty()) {

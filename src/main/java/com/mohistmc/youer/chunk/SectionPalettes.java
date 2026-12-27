@@ -15,10 +15,11 @@ import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.PalettedContainer;
+import net.minecraft.world.level.chunk.PalettedContainerRO;
 
 /**
- * Read the common local-palette representation. Null delegates to the original codec,
- * including its partial-result diagnostics, missing registry entries and global remapping.
+ * Encode ordinary NBT palettes and read the local-palette representation.
+ * A null result delegates to the registry codec, including its diagnostics.
  */
 public final class SectionPalettes {
     private static final int SLOTS = 256;
@@ -26,7 +27,58 @@ public final class SectionPalettes {
     private final CompoundTag[] names = new CompoundTag[SLOTS];
     private final BlockState[] states = new BlockState[SLOTS];
 
+    private final BlockState[] encodedStates = new BlockState[SLOTS];
+    private final CompoundTag[] encodedTags = new CompoundTag[SLOTS];
+
     private SectionPalettes() {}
+
+    private CompoundTag encode(BlockState state) {
+        int hash = System.identityHashCode(state);
+        int slot = (hash ^ (hash >>> 16)) & (SLOTS - 1);
+        // Only canonical built-in states are cached. Never let a save listener
+        // change a later chunk or another palette entry through this cache.
+        if (encodedStates[slot] == state) return encodedTags[slot].copy();
+        CompoundTag tag = (CompoundTag) BlockState.CODEC.encodeStart(NbtOps.INSTANCE, state).getOrThrow();
+        if (tag.getString("Name").startsWith("minecraft:")) {
+            encodedStates[slot] = state;
+            encodedTags[slot] = tag.copy();
+        }
+        return tag;
+    }
+
+    private static CompoundTag write(ListTag entries, long[] data) {
+        CompoundTag result = new CompoundTag();
+        result.put("palette", entries);
+        if (data != null) result.putLongArray("data", data);
+        return result;
+    }
+
+    @Nullable
+    public static CompoundTag writeBlocks(PalettedContainer<BlockState> container) {
+        if (container.getClass() != PalettedContainer.class) return null;
+        var packed = container.youer$packForSave(Block.BLOCK_STATE_REGISTRY, PalettedContainer.Strategy.SECTION_STATES);
+        ListTag entries = new ListTag();
+        SectionPalettes cache = LOCAL.get();
+        for (int i = 0; i < packed.entries().size(); ++i) {
+            entries.add(cache.encode(packed.entries().get(i)));
+        }
+        return write(entries, packed.data());
+    }
+
+    @Nullable
+    public static CompoundTag writeBiomes(Registry<Biome> registry, PalettedContainerRO<Holder<Biome>> container) {
+        if (container.getClass() != PalettedContainer.class) return null;
+        var packed = ((PalettedContainer<Holder<Biome>>)container).youer$packForSave(
+                registry.asHolderIdMap(), PalettedContainer.Strategy.SECTION_BIOMES);
+        ListTag entries = new ListTag();
+        for (int i = 0; i < packed.entries().size(); ++i) {
+            Holder<Biome> entry = packed.entries().get(i);
+            var key = entry.unwrapKey().orElse(null);
+            if (key == null || registry.getHolder(key).orElse(null) != entry) return null;
+            entries.add(net.minecraft.nbt.StringTag.valueOf(key.location().toString()));
+        }
+        return write(entries, packed.data());
+    }
 
     @Nullable
     private BlockState decode(CompoundTag entry) {
