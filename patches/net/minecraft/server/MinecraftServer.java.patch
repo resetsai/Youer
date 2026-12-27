@@ -81,11 +81,10 @@
  import net.minecraft.server.level.DemoMode;
  import net.minecraft.server.level.PlayerRespawnLogic;
  import net.minecraft.server.level.ServerChunkCache;
-@@ -125,6 +_,7 @@
+@@ -125,6 +_,6 @@
  import net.minecraft.util.thread.ReentrantBlockableEventLoop;
  import net.minecraft.world.Difficulty;
  import net.minecraft.world.RandomSequences;
-+import net.minecraft.world.entity.Entity;
  import net.minecraft.world.entity.ai.village.VillageSiege;
  import net.minecraft.world.entity.npc.CatSpawner;
  import net.minecraft.world.entity.npc.WanderingTraderSpawner;
@@ -97,7 +96,7 @@
  import net.minecraft.world.level.border.WorldBorder;
  import net.minecraft.world.level.chunk.storage.ChunkIOErrorReporter;
  import net.minecraft.world.level.chunk.storage.RegionStorageInfo;
-@@ -161,14 +_,41 @@
+@@ -161,14 +_,40 @@
  import net.minecraft.world.level.storage.LevelResource;
  import net.minecraft.world.level.storage.LevelStorageSource;
  import net.minecraft.world.level.storage.PlayerDataStorage;
@@ -121,7 +120,6 @@
 +import org.bukkit.craftbukkit.CraftRegistry;
 +import org.bukkit.craftbukkit.CraftServer;
 +import org.bukkit.craftbukkit.block.data.CraftBlockData;
-+import org.bukkit.craftbukkit.entity.CraftEntity;
 +import org.bukkit.craftbukkit.help.SimpleHelpMap;
 +import org.bukkit.craftbukkit.scoreboard.CraftScoreboardManager;
 +import org.bukkit.craftbukkit.util.ServerShutdownThread;
@@ -268,7 +266,7 @@
          }
      }
  
-@@ -325,6 +_,59 @@
+@@ -325,6 +_,62 @@
  
      protected abstract boolean initServer() throws IOException;
  
@@ -315,6 +313,9 @@
 +    public boolean isDebugging() {
 +        return false;
 +    }
++
++    public final io.papermc.paper.threadedregions.EntityScheduler.TickList youerEntityTasks =
++            new io.papermc.paper.threadedregions.EntityScheduler.TickList();
 +
 +    public static MinecraftServer getServer() {
 +        return SERVER; // Paper
@@ -1143,7 +1144,7 @@
              ObjectArrayList<GameProfile> objectarraylist = new ObjectArrayList<>(j);
              int k = Mth.nextInt(this.random, 0, list.size() - j);
  
-@@ -992,19 +_,78 @@
+@@ -992,19 +_,58 @@
  
      public void tickChildren(BooleanSupplier p_129954_) {
          this.getPlayerList().getPlayers().forEach(p_341570_ -> p_341570_.connection.suspendFlushing());
@@ -1151,28 +1152,8 @@
 +        this.server.getScheduler().mainThreadHeartbeat(this.tickCount); // CraftBukkit
 +        // Paper start - Folia scheduler API
 +        ((io.papermc.paper.threadedregions.scheduler.FoliaGlobalRegionScheduler) Bukkit.getGlobalRegionScheduler()).tick();
-+        // Youer start - Iterate over a snapshot of the entity list
-+        for (ServerLevel level : getWorldArray()) {
-+            java.util.List<Entity> entities = new java.util.ArrayList<>();
-+            try {
-+                for (final Entity entity : level.getEntities().getAll()) {
-+                    entities.add(entity);
-+                }
-+            } catch (ArrayIndexOutOfBoundsException | java.util.ConcurrentModificationException e) {
-+                continue;
-+            }
-+            for (final Entity entity : entities) {
-+                if (entity == null || entity.isRemoved()) {
-+                    continue;
-+                }
-+                final CraftEntity bukkit = entity.getBukkitEntityRaw();
-+                if (bukkit != null) {
-+                    bukkit.taskScheduler.executeTick();
-+                }
-+            }
-+        }
++        this.youerEntityTasks.tick(this);
 +        // Paper end - Folia scheduler API
-+        // Youer end
 +        io.papermc.paper.adventure.providers.ClickCallbackProviderImpl.CALLBACK_MANAGER.handleQueue(this.tickCount); // Paper
          this.profiler.push("commandFunctions");
          this.getFunctions().tick();

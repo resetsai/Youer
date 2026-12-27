@@ -151,6 +151,44 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
         later(2400, () -> { throw new AssertionError("Timed out waiting for chunk callbacks"); });
     }
 
+    private void checkEntityTasks(World extra) {
+        world.loadChunk(8, 8);
+        var actor = extra.spawn(new Location(extra, 5.5, 90, 5.5), ArmorStand.class);
+        actor.setGravity(false);
+        var scheduler = actor.getScheduler();
+        int[] ran = new int[4];
+        var seen = new java.util.BitSet(64);
+        Runnable retired = () -> ++ran[2];
+        Runnable failed = () -> ++ran[3];
+        scheduler.runAtFixedRate(this, task -> {
+            if (!Bukkit.isPrimaryThread() || actor.getWorld() != world) ++ran[3];
+            if (++ran[0] == 3) task.cancel();
+        }, failed, 1, 2);
+        scheduler.run(this, ignored -> {
+            CompletableFuture.runAsync(() -> {
+                for (int i = 0; i < 64; ++i) {
+                    int id = i;
+                    scheduler.execute(this, () -> {
+                        if (!Bukkit.isPrimaryThread() || seen.get(id)) ++ran[3];
+                        seen.set(id);
+                        ++ran[1];
+                    }, failed, 1 + (id & 3));
+                }
+            }).orTimeout(3, java.util.concurrent.TimeUnit.SECONDS).join();
+        }, failed);
+        scheduler.execute(this, actor::remove, failed, 8);
+        scheduler.execute(this, failed, retired, 8);
+        scheduler.execute(this, failed, retired, 21);
+        require(actor.teleport(new Location(world, 136.5, 90, 136.5)), "Task owner transfer failed");
+        later(12, () -> {
+            require(Arrays.equals(ran, new int[] {3, 64, 2, 0}) && seen.cardinality() == 64,
+                    "Bad task counts after transfer " + Arrays.toString(ran));
+            require(!scheduler.execute(this, failed, failed, 1), "Retired owner accepted task");
+            world.unloadChunkRequest(8, 8);
+            getLogger().info("CHUNK_PROBE ENTITY_TASKS");
+        });
+    }
+
     private void extraWorld() {
         require(Bukkit.getPluginManager().isPluginEnabled("Multiverse-Core"), "Multiverse-Core missing");
         var creator = new org.bukkit.WorldCreator("probe-extra").type(org.bukkit.WorldType.FLAT)
@@ -173,6 +211,7 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
         } catch (Exception failure) {
             throw new AssertionError("Composed chunk wait", failure);
         }
+        checkEntityTasks(extra);
         if (write) {
             marker.setType(Material.GOLD_BLOCK, false);
             require(Bukkit.unloadWorld(extra, true), "Cannot save and unload a plugin world");

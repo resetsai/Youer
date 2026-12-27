@@ -1406,7 +1406,7 @@
                      String s = "onTrackingStart called during navigation iteration";
                      Util.logAndPauseIfInIde(
                          "onTrackingStart called during navigation iteration", new IllegalStateException("onTrackingStart called during navigation iteration")
-@@ -1713,16 +_,66 @@
+@@ -1713,16 +_,68 @@
                  ServerLevel.this.navigatingMobs.add(mob);
              }
  
@@ -1421,6 +1421,8 @@
              p_143371_.updateDynamicGameEventListener(DynamicGameEventListener::add);
 +            p_143371_.inWorld = true; // CraftBukkit - Mark entity as in world
 +            p_143371_.valid = true; // CraftBukkit
++            var scheduled = p_143371_.getBukkitEntityRaw();
++            if (scheduled != null) scheduled.taskScheduler.onTrackingStart(ServerLevel.this.getServer());
 +            // Paper start - Entity origin API
 +            if (p_143371_.getOriginVector() == null) {
 +                p_143371_.setOrigin(p_143371_.getBukkitEntity().getLocation());

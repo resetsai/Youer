@@ -43,9 +43,69 @@ public final class EntityScheduler {
     private long tickCount = 0L;
     private static final long RETIRED_TICK_COUNT = -1L;
     private final Object stateLock = new Object();
-    private final Long2ObjectOpenHashMap<List<ScheduledTask>> oneTimeDelayed = new Long2ObjectOpenHashMap<>();
+    // Most Bukkit wrappers never receive an entity task.
+    private Long2ObjectOpenHashMap<List<ScheduledTask>> oneTimeDelayed;
+    private ArrayDeque<ScheduledTask> currentlyExecuting;
+    private boolean registered; // guarded by stateLock
+    private boolean awaitingTracking; // tick thread only
 
-    private final ArrayDeque<ScheduledTask> currentlyExecuting = new ArrayDeque<>();
+    /** Registrations can arrive from any thread. Only the server drains the queue. */
+    public static final class TickList {
+        private final ArrayDeque<EntityScheduler> pending = new ArrayDeque<>();
+        private final ArrayDeque<EntityScheduler> active = new ArrayDeque<>();
+
+        private void add(EntityScheduler scheduler) {
+            synchronized (pending) {
+                pending.addLast(scheduler);
+            }
+        }
+
+        public void tick(MinecraftServer server) {
+            synchronized (pending) {
+                while (!pending.isEmpty()) active.addLast(pending.removeFirst());
+            }
+            // Never hold the registration lock during a task or acquire schedulers
+            // in queue order while another thread may be registering one.
+            for (int left = active.size(); left > 0; --left) {
+                final EntityScheduler scheduler = active.removeFirst();
+                if (!scheduler.isTracked(server)) {
+                    // The CraftEntity travels across worlds. Its next tracking start
+                    // will resume the same clock, without retaining an absent entity.
+                    scheduler.awaitingTracking = true;
+                    continue;
+                }
+                try {
+                    scheduler.executeTick();
+                } finally {
+                    if (scheduler.hasPendingTasks()) active.addLast(scheduler);
+                }
+            }
+        }
+    }
+
+    private boolean isTracked(MinecraftServer server) {
+        final Entity current = this.entity.getHandleRaw();
+        return !current.isRemoved() && current.level() instanceof net.minecraft.server.level.ServerLevel level
+                && server.getLevel(level.dimension()) == level && level.getEntities().get(current.getId()) == current;
+    }
+
+    private boolean hasPendingTasks() {
+        synchronized (this.stateLock) {
+            if (this.tickCount != RETIRED_TICK_COUNT && (!this.oneTimeDelayed.isEmpty() || !this.currentlyExecuting.isEmpty())) {
+                return true;
+            }
+            this.registered = false;
+            return false;
+        }
+    }
+
+    /** Called from the main-thread tracking transition, including a dimension transfer. */
+    public void onTrackingStart(MinecraftServer server) {
+        if (this.awaitingTracking) {
+            this.awaitingTracking = false;
+            server.youerEntityTasks.add(this);
+        }
+    }
 
     public EntityScheduler(final CraftEntity entity) {
         this.entity = Validate.notNull(entity);
@@ -59,7 +119,6 @@ public final class EntityScheduler {
      * Note: This should only be invoked after synchronously removing the entity from the world.
      * </p>
      *
-     * @throws IllegalStateException If the scheduler is already retired.
      */
     public void retire() {
         synchronized (this.stateLock) {
@@ -67,6 +126,8 @@ public final class EntityScheduler {
                 return;
             }
             this.tickCount = RETIRED_TICK_COUNT;
+            this.awaitingTracking = false;
+            if (this.oneTimeDelayed == null) return;
         }
 
         final Entity thisEntity = this.entity.getHandleRaw();
@@ -93,6 +154,7 @@ public final class EntityScheduler {
                 retireTask.accept(thisEntity);
             }
         }
+        this.oneTimeDelayed.clear();
     }
 
     /**
@@ -125,9 +187,17 @@ public final class EntityScheduler {
             if (this.tickCount == RETIRED_TICK_COUNT) {
                 return false;
             }
+            if (this.oneTimeDelayed == null) {
+                this.oneTimeDelayed = new Long2ObjectOpenHashMap<>(2);
+                this.currentlyExecuting = new ArrayDeque<>(2);
+            }
             this.oneTimeDelayed.computeIfAbsent(this.tickCount + Math.max(1L, delay), (final long keyInMap) -> {
-                return new ArrayList<>();
+                return new ArrayList<>(1);
             }).add(task);
+            if (!this.registered) {
+                this.registered = true;
+                MinecraftServer.getServer().youerEntityTasks.add(this);
+            }
         }
 
         return true;
@@ -136,10 +206,9 @@ public final class EntityScheduler {
     /**
      * Executes a tick for the scheduler.
      *
-     * @throws IllegalStateException If the scheduler is retired.
      */
     public void executeTick() {
-        final Entity thisEntity = this.entity.getHandleRaw();
+        final MinecraftServer server = MinecraftServer.getServer();
 
         if (Thread.currentThread() != MinecraftServer.getServer().serverThread) {
             LOGGER.error("Thread {} failed main thread check: May not tick entity scheduler asynchronously", Thread.currentThread().getName(), new Throwable());
@@ -150,6 +219,7 @@ public final class EntityScheduler {
             if (this.tickCount == RETIRED_TICK_COUNT) {
                 return;
             }
+            if (this.oneTimeDelayed == null) return;
             ++this.tickCount;
             if (this.oneTimeDelayed.isEmpty()) {
                 toRun = null;
@@ -166,20 +236,12 @@ public final class EntityScheduler {
 
         // Note: It is allowed for the tasks executed to retire the entity in a given task.
         for (int i = 0, len = this.currentlyExecuting.size(); i < len; ++i) {
-            if (Thread.currentThread() != MinecraftServer.getServer().serverThread) {
-                // tp has been queued sync by one of the tasks
-                // in this case, we need to delay the tasks for next tick
-                break;
-            }
-            final ScheduledTask task = this.currentlyExecuting.pollFirst();
-
-            if (this.tickCount != RETIRED_TICK_COUNT) {
-                ((Consumer<Entity>)task.run).accept(thisEntity);
-            } else {
-                // retired synchronously
-                // note: here task is null
-                break;
-            }
+            if (this.tickCount == RETIRED_TICK_COUNT) break;
+            // A previous callback may have transferred the wrapper or detached
+            // it for part of a tick. Do not pass an old NMS entity to its successor.
+            if (i != 0 && !this.isTracked(server)) break;
+            final ScheduledTask task = this.currentlyExecuting.removeFirst();
+            ((Consumer<Entity>)task.run).accept(this.entity.getHandleRaw());
         }
     }
 }
