@@ -13,35 +13,27 @@
  
  public abstract class FlowingFluid extends Fluid {
      public static final BooleanProperty FALLING = BlockStateProperties.FALLING;
-@@ -124,6 +_,15 @@
+@@ -124,6 +_,11 @@
              if (this.canSpreadTo(
                  p_255851_, p_76012_, blockstate, Direction.DOWN, blockpos, blockstate1, p_255851_.getFluidState(blockpos), fluidstate.getType()
              )) {
-+                // CraftBukkit start
-+                org.bukkit.block.Block source = CraftBlock.at(p_255851_, p_76012_);
-+                BlockFromToEvent event = new BlockFromToEvent(source, BlockFace.DOWN);
-+                p_255851_.getCraftServer().getPluginManager().callEvent(event);
-+
-+                if (event.isCancelled()) {
-+                    return;
++                if (BlockFromToEvent.getHandlerList().getRegisteredListeners().length != 0) {
++                    BlockFromToEvent event = new BlockFromToEvent(CraftBlock.at(p_255851_, p_76012_), BlockFace.DOWN);
++                    p_255851_.getCraftServer().getPluginManager().callEvent(event);
++                    if (event.isCancelled()) return;
 +                }
-+                // CraftBukkit end
                  this.spreadTo(p_255851_, blockpos, blockstate1, Direction.DOWN, fluidstate);
                  if (this.sourceNeighborCount(p_255851_, p_76012_) >= 3) {
                      this.spreadToSides(p_255851_, p_76012_, p_76013_, blockstate);
-@@ -149,6 +_,15 @@
+@@ -149,6 +_,11 @@
                  BlockPos blockpos = p_76016_.relative(direction);
                  BlockState blockstate = p_256644_.getBlockState(blockpos);
                  if (this.canSpreadTo(p_256644_, p_76016_, p_76018_, direction, blockpos, blockstate, p_256644_.getFluidState(blockpos), fluidstate.getType())) {
-+                    // CraftBukkit start
-+                    org.bukkit.block.Block source = CraftBlock.at(p_256644_, p_76016_);
-+                    BlockFromToEvent event = new BlockFromToEvent(source, CraftBlock.notchToBlockFace(direction));
-+                    p_256644_.getCraftServer().getPluginManager().callEvent(event);
-+
-+                    if (event.isCancelled()) {
-+                        continue;
++                    if (BlockFromToEvent.getHandlerList().getRegisteredListeners().length != 0) {
++                        BlockFromToEvent event = new BlockFromToEvent(CraftBlock.at(p_256644_, p_76016_), CraftBlock.notchToBlockFace(direction));
++                        p_256644_.getCraftServer().getPluginManager().callEvent(event);
++                        if (event.isCancelled()) continue;
 +                    }
-+                    // CraftBukkit end
                      this.spreadTo(p_256644_, blockpos, blockstate, direction, fluidstate);
                  }
              }
@@ -63,6 +55,37 @@
              BlockState blockstate1 = p_256464_.getBlockState(p_76037_.below());
              FluidState fluidstate1 = blockstate1.getFluidState();
              if (blockstate1.isSolid() || this.isSourceBlockOfThisType(fluidstate1)) {
+@@ -196,3 +_,23 @@
++    // Keep the 200-entry LRU and dynamic shape bypass. Reuse its immutable query
++    // keys when consecutive fluid cells present identical faces.
++    private static final class FaceKeys {
++        private final BlockState[] from = new BlockState[6];
++        private final BlockState[] to = new BlockState[6];
++        private final Block.BlockStatePairKey[] keys = new Block.BlockStatePairKey[6];
++
++        Block.BlockStatePairKey get(BlockState a, BlockState b, Direction face) {
++            int index = face.ordinal();
++            if (from[index] != a || to[index] != b) {
++                keys[index] = new Block.BlockStatePairKey(a, b, face);
++                from[index] = a;
++                to[index] = b;
++            }
++            return keys[index];
++        }
++    }
++
++    private static final ThreadLocal<FaceKeys> youer$faceKeys = ThreadLocal.withInitial(FaceKeys::new);
++
+     private boolean canPassThroughWall(Direction p_76062_, BlockGetter p_76063_, BlockPos p_76064_, BlockState p_76065_, BlockPos p_76066_, BlockState p_76067_) {
+         Object2ByteLinkedOpenHashMap<Block.BlockStatePairKey> object2bytelinkedopenhashmap;
+         if (!p_76065_.getBlock().hasDynamicShape() && !p_76067_.getBlock().hasDynamicShape()) {
+@@ -204,5 +_,5 @@
+         Block.BlockStatePairKey block$blockstatepairkey;
+         if (object2bytelinkedopenhashmap != null) {
+-            block$blockstatepairkey = new Block.BlockStatePairKey(p_76065_, p_76067_, p_76062_);
++            block$blockstatepairkey = youer$faceKeys.get().get(p_76065_, p_76067_, p_76062_);
+             byte b0 = object2bytelinkedopenhashmap.getAndMoveToFirst(block$blockstatepairkey);
+             if (b0 != 127) {
 @@ -238,6 +_,15 @@
          return this.getSource().defaultFluidState().setValue(FALLING, Boolean.valueOf(p_76069_));
      }
@@ -95,29 +118,117 @@
      protected abstract void beforeDestroyingBlock(LevelAccessor p_76002_, BlockPos p_76003_, BlockState p_76004_);
  
      private static short getCacheKey(BlockPos p_76059_, BlockPos p_76060_) {
+@@ -278,7 +_,9 @@
+                 short short1 = getCacheKey(p_76032_, blockpos);
+-                Pair<BlockState, FluidState> pair = p_76033_.computeIfAbsent(short1, p_284932_ -> {
+-                    BlockState blockstate1 = p_76027_.getBlockState(blockpos);
+-                    return Pair.of(blockstate1, blockstate1.getFluidState());
+-                });
++                Pair<BlockState, FluidState> pair = p_76033_.get(short1);
++                if (pair == null) {
++                    BlockState neighbor = p_76027_.getBlockState(blockpos);
++                    pair = Pair.of(neighbor, neighbor.getFluidState());
++                    p_76033_.put(short1, pair);
++                }
+                 BlockState blockstate = pair.getFirst();
+                 FluidState fluidstate = pair.getSecond();
+@@ -351,22 +_,41 @@
+     protected Map<Direction, FluidState> getSpread(Level p_256191_, BlockPos p_76081_, BlockState p_76082_) {
+         int i = 1000;
+         Map<Direction, FluidState> map = Maps.newEnumMap(Direction.class);
+-        Short2ObjectMap<Pair<BlockState, FluidState>> short2objectmap = new Short2ObjectOpenHashMap<>();
+-        Short2BooleanMap short2booleanmap = new Short2BooleanOpenHashMap();
++        // Most cells in a pool have four impassable neighbours. Defer both hash
++        // tables until the first open direction. Keep the first observations so
++        // callbacks changing a nearby block do not affect a later slope search.
++        Short2ObjectMap<Pair<BlockState, FluidState>> short2objectmap = null;
++        Short2BooleanMap short2booleanmap = null;
++        BlockState a = null, b = null, c = null;
++        FluidState fa = null, fb = null, fc = null;
++        short ka = 0, kb = 0, kc = 0;
+ 
+         for (Direction direction : Direction.Plane.HORIZONTAL) {
+             BlockPos blockpos = p_76081_.relative(direction);
+             short short1 = getCacheKey(p_76081_, blockpos);
+-            Pair<BlockState, FluidState> pair = short2objectmap.computeIfAbsent(short1, p_284929_ -> {
+-                BlockState blockstate1 = p_256191_.getBlockState(blockpos);
+-                return Pair.of(blockstate1, blockstate1.getFluidState());
+-            });
+-            BlockState blockstate = pair.getFirst();
+-            FluidState fluidstate = pair.getSecond();
++            Pair<BlockState, FluidState> pair = short2objectmap == null ? null : short2objectmap.get(short1);
++            BlockState blockstate;
++            FluidState fluidstate;
++            if (pair == null) {
++                blockstate = p_256191_.getBlockState(blockpos);
++                fluidstate = blockstate.getFluidState();
++                if (short2objectmap != null) short2objectmap.put(short1, Pair.of(blockstate, fluidstate));
++            } else {
++                blockstate = pair.getFirst();
++                fluidstate = pair.getSecond();
++            }
+             FluidState fluidstate1 = this.getNewLiquid(p_256191_, blockpos, blockstate);
+             if (this.canPassThrough(p_256191_, fluidstate1.getType(), p_76081_, p_76082_, direction, blockpos, blockstate, fluidstate)) {
++                if (short2objectmap == null) {
++                    short2objectmap = new Short2ObjectOpenHashMap<>();
++                    short2booleanmap = new Short2BooleanOpenHashMap();
++                    if (a != null) short2objectmap.put(ka, Pair.of(a, fa));
++                    if (b != null) short2objectmap.put(kb, Pair.of(b, fb));
++                    if (c != null) short2objectmap.put(kc, Pair.of(c, fc));
++                    short2objectmap.put(short1, Pair.of(blockstate, fluidstate));
++                }
+                 BlockPos blockpos1 = blockpos.below();
+                 boolean flag = short2booleanmap.computeIfAbsent(short1, p_255612_ -> {
+                     BlockState blockstate1 = p_256191_.getBlockState(blockpos1);
+                     return this.isWaterHole(p_256191_, this.getFlowing(), blockpos, blockstate, blockpos1, blockstate1);
+                 });
+@@ -384,9 +_,23 @@
+                 if (j <= i) {
+                     map.put(direction, fluidstate1);
+                     i = j;
+                 }
++            } else if (short2objectmap == null) {
++                if (a == null) {
++                    ka = short1;
++                    a = blockstate;
++                    fa = fluidstate;
++                } else if (b == null) {
++                    kb = short1;
++                    b = blockstate;
++                    fb = fluidstate;
++                } else {
++                    kc = short1;
++                    c = blockstate;
++                    fc = fluidstate;
++                }
+             }
+         }
+ 
+         return map;
+     }
 @@ -439,11 +_,23 @@
              int i = this.getSpreadDelay(p_75995_, p_75996_, p_75997_, fluidstate);
              if (fluidstate.isEmpty()) {
                  p_75997_ = fluidstate;
 -                p_75995_.setBlock(p_75996_, Blocks.AIR.defaultBlockState(), 3);
-+                // CraftBukkit start
-+                FluidLevelChangeEvent event = CraftEventFactory.callFluidLevelChangeEvent(p_75995_, p_75996_, Blocks.AIR.defaultBlockState());
-+                if (event.isCancelled()) {
-+                    return;
++                BlockState replacement = Blocks.AIR.defaultBlockState();
++                if (FluidLevelChangeEvent.getHandlerList().getRegisteredListeners().length != 0) {
++                    FluidLevelChangeEvent event = CraftEventFactory.callFluidLevelChangeEvent(p_75995_, p_75996_, replacement);
++                    if (event.isCancelled()) return;
++                    replacement = ((CraftBlockData) event.getNewData()).getState();
 +                }
-+                p_75995_.setBlock(p_75996_, ((CraftBlockData) event.getNewData()).getState(), 3);
-+                // CraftBukkit end
++                p_75995_.setBlock(p_75996_, replacement, 3);
              } else if (!fluidstate.equals(p_75997_)) {
                  p_75997_ = fluidstate;
                  BlockState blockstate = fluidstate.createLegacyBlock();
 -                p_75995_.setBlock(p_75996_, blockstate, 2);
-+                // CraftBukkit start
-+                FluidLevelChangeEvent event = CraftEventFactory.callFluidLevelChangeEvent(p_75995_, p_75996_, blockstate);
-+                if (event.isCancelled()) {
-+                    return;
++                BlockState replacement = blockstate;
++                if (FluidLevelChangeEvent.getHandlerList().getRegisteredListeners().length != 0) {
++                    FluidLevelChangeEvent event = CraftEventFactory.callFluidLevelChangeEvent(p_75995_, p_75996_, replacement);
++                    if (event.isCancelled()) return;
++                    replacement = ((CraftBlockData) event.getNewData()).getState();
 +                }
-+                p_75995_.setBlock(p_75996_, ((CraftBlockData) event.getNewData()).getState(), 2);
-+                // CraftBukkit end
++                p_75995_.setBlock(p_75996_, replacement, 2);
                  p_75995_.scheduleTick(p_75996_, fluidstate.getType(), i);
                  p_75995_.updateNeighborsAt(p_75996_, blockstate.getBlock());
              }

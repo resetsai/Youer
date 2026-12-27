@@ -94,6 +94,13 @@ public final class ProbeMod {
         bus.addListener(this::read);
         bus.addListener(this::save);
         bus.addListener(this::ticket);
+        bus.addListener((net.neoforged.neoforge.event.level.block.CreateFluidSourceEvent event) -> {
+            var pos = event.getPos();
+            if (fluidMode != 0 && pos.getZ() == 344 && pos.getY() == 131 && Math.abs(pos.getX() + 177) == 1) {
+                ++fluidChecks;
+                if (fluidMode == 1) event.setCanConvert(false);
+            }
+        });
         bus.addListener((net.neoforged.neoforge.event.entity.EntityTravelToDimensionEvent event) -> {
             if (event.getDimension().equals(Level.OVERWORLD) && event.getEntity().getTags().contains("probe-deny-travel")) {
                 event.setCanceled(true);
@@ -657,6 +664,50 @@ public final class ProbeMod {
         } else mark("OWNERS");
     }
 
+    private int fluidMode, fluidChecks;
+
+    private void checkFluids(ServerLevel level) {
+        // Put two sources across a chunk boundary. Force a single synchronous
+        // fluid tick per case to keep other scheduled updates out of the assertions.
+        BlockPos at = new BlockPos(-177, 131, 344);
+        var water = net.minecraft.world.level.block.Blocks.WATER.defaultBlockState();
+        var stone = net.minecraft.world.level.block.Blocks.STONE.defaultBlockState();
+        var air = net.minecraft.world.level.block.Blocks.AIR.defaultBlockState();
+        try {
+            for (var pos : java.util.List.of(at.below(), at.west().below(), at.east().below(), at.north(), at.south())) {
+                level.setBlock(pos, stone, 18);
+            }
+            level.setBlock(at.west(), water, 18);
+            level.setBlock(at.east(), water, 18);
+            var flowing = water.setValue(net.minecraft.world.level.block.LiquidBlock.LEVEL, 1);
+            level.setBlock(at, flowing, 18);
+            fluidMode = 1;
+            level.getFluidState(at).tick(level, at);
+            if (level.getFluidState(at).isSource() || fluidChecks < 2) throw new AssertionError("Skipped mod source veto");
+            fluidMode = 2;
+            System.setProperty("youer.probe.liquid", "deny");
+            level.getFluidState(at).tick(level, at);
+            if (level.getBlockState(at) != flowing) throw new AssertionError("Ignored Bukkit change veto");
+            System.setProperty("youer.probe.liquid", "edit");
+            level.getFluidState(at).tick(level, at);
+            if (level.getBlockState(at) != water.setValue(net.minecraft.world.level.block.LiquidBlock.LEVEL, 2)) {
+                throw new AssertionError("Ignored Bukkit fluid level edit");
+            }
+            fluidMode = 0;
+            System.setProperty("youer.probe.liquid", "drop");
+            BlockPos above = at.above(7);
+            level.setBlock(above, water, 18);
+            level.getFluidState(above).tick(level, above);
+            if (!level.getBlockState(above.below()).isAir()) throw new AssertionError("Ignored downward flow veto");
+            mark("FLUID");
+        } finally {
+            fluidMode = 0;
+            System.clearProperty("youer.probe.liquid");
+            for (var pos : java.util.List.of(at, at.west(), at.east(), at.below(), at.west().below(), at.east().below(),
+                    at.north(), at.south(), at.above(7))) level.setBlock(pos, air, 18);
+        }
+    }
+
     private void checkLightSave(ServerLevel level) {
         int x = ISOLATED_CHUNK.x, z = ISOLATED_CHUNK.z;
         var center = level.getChunk(x, z);
@@ -805,6 +856,7 @@ public final class ProbeMod {
             referenceLists();
             storage(level);
             checkLightSave(level);
+            checkFluids(level);
             level.setChunkForced(LATE_CHUNK.x, LATE_CHUNK.z, true);
             level.setChunkForced(LATE_CHUNK.x + 1, LATE_CHUNK.z, true);
             LevelChunk lateChunk = level.getChunk(LATE_CHUNK.x, LATE_CHUNK.z);

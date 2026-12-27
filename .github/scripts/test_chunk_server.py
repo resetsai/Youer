@@ -72,7 +72,7 @@ def boot(root, phase, port, releases, migrate=False):
                 "lithium" in line.lower() and any(word in line for word in ("Loaded", "WARN", "ERROR", "disabled"))):
             print(line[:300])
     events = [line.split("CHUNK_PROBE MOD ")[1].strip() for line in markers if "CHUNK_PROBE MOD " in line]
-    required = {"INIT", "LOAD", "LIGHT", "TICKET", "SAVE", "UNLOAD", "PREGEN", "EXPIRE", "EARLY", "IO", "PALETTE", "SEEDS", "CLOSED", "RECOVERY", "LIST", "FORCE", "OWNERS", "SNAPSHOT", "PENDING_LIGHT", "DETACHED", "REENTRANT_SAVE", "TICKET_RECOVER"}
+    required = {"INIT", "LOAD", "LIGHT", "TICKET", "SAVE", "UNLOAD", "PREGEN", "EXPIRE", "EARLY", "IO", "PALETTE", "SEEDS", "CLOSED", "RECOVERY", "LIST", "FORCE", "OWNERS", "SNAPSHOT", "PENDING_LIGHT", "DETACHED", "REENTRANT_SAVE", "TICKET_RECOVER", "FLUID"}
     if phase == "legacy":
         required.clear()
     elif migrate:
@@ -98,6 +98,9 @@ def boot(root, phase, port, releases, migrate=False):
         faults = [line for line in output.splitlines() if "Chunk ticket listener failed at " in line]
         if len(faults) != 1 or "(-81,85)" not in faults[0] or "injected fixture ticket failure" not in output:
             errors.append("Unexpected ticket listener failures " + str(faults))
+        for label in ("FLUID_CANCEL", "FLUID_EDIT", "FLOW_CANCEL"):
+            if output.count("CHUNK_PROBE " + label) != 1:
+                errors.append(f"Expected exactly one {label} callback")
         if releases and events.count("DENY_JOIN") != 2:
             errors.append("Expected plugin and command join vetoes")
         if events.count("LOAD") != 1 or events.count("UNLOAD") != 1 or events.count("READ") != int(phase == "read"):

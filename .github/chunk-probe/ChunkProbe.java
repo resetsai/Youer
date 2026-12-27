@@ -134,6 +134,29 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
     @EventHandler public void loaded(EntitiesLoadEvent event) { if (target(event.getChunk())) ++entityLoads; }
     @EventHandler public void unloaded(EntitiesUnloadEvent event) { if (target(event.getChunk())) ++entityUnloads; }
 
+    @EventHandler public void liquid(org.bukkit.event.block.FluidLevelChangeEvent event) {
+        Block block = event.getBlock();
+        if (block.getWorld() != world || block.getX() != -177 || block.getZ() != 344 || block.getY() != 131) return;
+        if ("deny".equals(System.getProperty("youer.probe.liquid"))) {
+            event.setCancelled(true);
+            getLogger().info("CHUNK_PROBE FLUID_CANCEL");
+        } else if ("edit".equals(System.getProperty("youer.probe.liquid"))) {
+            var data = (org.bukkit.block.data.Levelled)Material.WATER.createBlockData();
+            data.setLevel(2);
+            event.setNewData(data);
+            getLogger().info("CHUNK_PROBE FLUID_EDIT");
+        }
+    }
+
+    @EventHandler public void flow(org.bukkit.event.block.BlockFromToEvent event) {
+        Block block = event.getBlock();
+        if (block.getWorld() == world && block.getX() == -177 && block.getZ() == 344 && block.getY() == 138
+                && "drop".equals(System.getProperty("youer.probe.liquid"))) {
+            event.setCancelled(true);
+            getLogger().info("CHUNK_PROBE FLOW_CANCEL");
+        }
+    }
+
     @EventHandler public void teleported(EntityTeleportEvent event) {
         if (!event.getEntity().equals(stand)) return;
         if (!Bukkit.isPrimaryThread()) badThread = true;
