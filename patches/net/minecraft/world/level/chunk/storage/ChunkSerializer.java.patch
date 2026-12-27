@@ -57,7 +57,7 @@
      public static ProtoChunk read(ServerLevel p_188231_, PoiManager p_188232_, RegionStorageInfo p_352213_, ChunkPos p_188233_, CompoundTag p_188234_) {
          ChunkPos chunkpos = new ChunkPos(p_188234_.getInt("xPos"), p_188234_.getInt("zPos"));
          if (!Objects.equals(p_188233_, chunkpos)) {
-@@ -100,29 +_,36 @@
+@@ -98,31 +_,38 @@
          ChunkSource chunksource = p_188231_.getChunkSource();
          LevelLightEngine levellightengine = chunksource.getLightEngine();
          Registry<Biome> registry = p_188231_.registryAccess().registryOrThrow(Registries.BIOME);
@@ -76,11 +76,15 @@
 +                    if (palettedcontainer == null) {
 -                    palettedcontainer = BLOCK_STATE_CODEC.parse(NbtOps.INSTANCE, compoundtag.getCompound("block_states"))
 +                        palettedcontainer = BLOCK_STATE_CODEC.parse(NbtOps.INSTANCE, compoundtag.getCompound("block_states"))
-                         .promotePartial(p_188283_ -> logErrors(p_188233_, k, p_188283_))
-                         .getOrThrow(ChunkSerializer.ChunkReadException::new);
+-                        .promotePartial(p_188283_ -> logErrors(p_188233_, k, p_188283_))
++                            .promotePartial(p_188283_ -> logErrors(p_188233_, k, p_188283_))
+-                        .getOrThrow(ChunkSerializer.ChunkReadException::new);
++                            .getOrThrow(ChunkSerializer.ChunkReadException::new);
 +                    }
                  } else {
-                     palettedcontainer = new PalettedContainer<>(Block.BLOCK_STATE_REGISTRY, Blocks.AIR.defaultBlockState(), PalettedContainer.Strategy.SECTION_STATES);
+                     palettedcontainer = new PalettedContainer<>(
+                         Block.BLOCK_STATE_REGISTRY, Blocks.AIR.defaultBlockState(), PalettedContainer.Strategy.SECTION_STATES
+                     );
                  }
  
                  PalettedContainerRO<Holder<Biome>> palettedcontainerro;
@@ -90,8 +94,10 @@
 +                        if (codec == null) codec = makeBiomeCodec(registry);
 -                    palettedcontainerro = codec.parse(NbtOps.INSTANCE, compoundtag.getCompound("biomes"))
 +                        palettedcontainerro = codec.parse(NbtOps.INSTANCE, compoundtag.getCompound("biomes"))
-                         .promotePartial(p_188274_ -> logErrors(p_188233_, k, p_188274_))
-                         .getOrThrow(ChunkSerializer.ChunkReadException::new);
+-                        .promotePartial(p_188274_ -> logErrors(p_188233_, k, p_188274_))
++                            .promotePartial(p_188274_ -> logErrors(p_188233_, k, p_188274_))
+-                        .getOrThrow(ChunkSerializer.ChunkReadException::new);
++                            .getOrThrow(ChunkSerializer.ChunkReadException::new);
 +                    }
                  } else {
                      palettedcontainerro = new PalettedContainer<>(
