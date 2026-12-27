@@ -66,7 +66,7 @@
          } else {
              ProtoChunkTicks<Block> protochunkticks = ProtoChunkTicks.load(
                  p_188234_.getList("block_ticks", 10), p_258992_ -> BuiltInRegistries.BLOCK.getOptional(ResourceLocation.tryParse(p_258992_)), p_188233_
-@@ -209,11 +_,24 @@
+@@ -209,17 +_,31 @@
              }
          }
  
@@ -92,6 +92,14 @@
              String s = heightmap$types.getSerializationKey();
              if (compoundtag2.contains(s, 12)) {
                  chunkaccess.setHeightmap(heightmap$types, compoundtag2.getLongArray(s));
+             } else {
+                 enumset.add(heightmap$types);
+             }
+         }
+ 
+-        Heightmap.primeHeightmaps(chunkaccess, enumset);
++        // A complete save needs no scan through the 256 columns of an already populated chunk.
++        if (!enumset.isEmpty()) Heightmap.primeHeightmaps(chunkaccess, enumset);
 @@ -241,6 +_,7 @@
          }
  

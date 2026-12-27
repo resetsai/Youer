@@ -1041,7 +1041,9 @@ public final class MoonriseRegionFileIO {
                 }
             }
 
-            if (!this.tryAbortWrite()) {
+            if (this.detachRead()) {
+                this.regionDataController.endTask(this);
+            } else {
                 this.scheduleWriteCompress();
             }
         }
@@ -1075,15 +1077,19 @@ public final class MoonriseRegionFileIO {
                 return;
             }
 
-            this.finishRead(compoundTag, throwable);
-            if (!this.tryAbortWrite()) {
-                // we are already on the compression executor, don't bother scheduling
-                this.performWriteCompress();
+            // Close admission under the coordinate lock before transferring ownership.
+            // Keep the task counted through all callbacks so shutdown cannot race the handoff.
+            final boolean detached = this.detachRead();
+            try {
+                this.inProgressRead.complete(this, compoundTag, throwable, detached);
+            } finally {
+                if (detached) this.regionDataController.endTask(this);
             }
+            if (!detached) this.performWriteCompress();
         }
 
         private void finishRead(final CompoundTag compoundTag, final Throwable throwable) {
-            this.inProgressRead.complete(this, compoundTag, throwable);
+            this.inProgressRead.complete(this, compoundTag, throwable, false);
         }
 
         public void scheduleWriteCompress() {
@@ -1095,7 +1101,7 @@ public final class MoonriseRegionFileIO {
             task.queue();
         }
 
-        private boolean tryAbortWrite() {
+        private boolean detachRead() {
             final long chunkKey = CoordinateUtils.getChunkKey(this.chunkX, this.chunkZ);
             if (this.inProgressWrite == NOTHING_TO_WRITE) {
                 final ChunkIOTask inMap = this.regionDataController.chunkTasks.compute(chunkKey, (final long keyInMap, final ChunkIOTask valueInMap) -> {
@@ -1114,8 +1120,7 @@ public final class MoonriseRegionFileIO {
                 });
 
                 if (inMap == null) {
-                    this.regionDataController.endTask(this);
-                    return true; // set the task value to null, indicating we're done
+                    return true; // no concurrent reader can join this task after removal
                 } // else: inProgressWrite changed, so now we have something to write
             }
 
@@ -1265,14 +1270,17 @@ public final class MoonriseRegionFileIO {
                 return this.callbacks.remove(callback);
             }
 
-            public void complete(final ChunkIOTask task, final CompoundTag value, final Throwable throwable) {
+            public void complete(final ChunkIOTask task, final CompoundTag value, final Throwable throwable,
+                                 final boolean detached) {
                 this.value = value;
                 this.throwable = throwable;
 
                 BiConsumer<CompoundTag, Throwable> consumer;
                 while ((consumer = this.callbacks.pollOrBlockAdds()) != null) {
                     try {
-                        consumer.accept(value == null ? null : value.copy(), throwable);
+                        // A pending write or any remaining reader still needs an independent tag.
+                        final boolean exclusive = detached && this.callbacks.isEmpty();
+                        consumer.accept(value == null || exclusive ? value : value.copy(), throwable);
                     } catch (final Throwable thr) {
                         LOGGER.error("Callback " + ConcurrentUtil.genericToString(consumer) + " failed to handle chunk data for task " + task.toString(), thr);
                     }

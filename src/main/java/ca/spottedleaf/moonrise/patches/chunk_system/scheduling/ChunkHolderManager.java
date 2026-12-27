@@ -1416,6 +1416,7 @@ public final class ChunkHolderManager {
         this.processOffThreadFullUpdates();
 
         final ArrayDeque<NewChunkHolder> pendingFullLoadUpdate = this.pendingFullLoadUpdate;
+        if (pendingFullLoadUpdate.isEmpty()) return false;
 
         boolean ret = false;
 

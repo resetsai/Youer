@@ -208,6 +208,7 @@ public final class ProbeMod {
             var first = map.write(pos, tag);
             var second = tag.copy();
             second.putString("Probe", "second");
+            second.putIntArray("Payload", new int[]{17, 91});
             ready = map.write(pos, second);
             first.cancel(false); // Must not cancel a newer coalesced write.
             ready = ready.thenRun(() -> {
@@ -225,7 +226,22 @@ public final class ProbeMod {
         }
         var visitor = new net.minecraft.nbt.visitors.CollectFields(
                 new net.minecraft.nbt.visitors.FieldSelector(net.minecraft.nbt.StringTag.TYPE, "Probe"));
-        ready.thenCompose(unused -> map.chunkScanner().scanChunk(pos, visitor))
+        ready.thenCompose(unused -> {
+            var a = map.read(pos);
+            var cancelled = map.read(pos);
+            var b = map.read(pos);
+            cancelled.cancel(false);
+            return a.thenCombine(b, (first, second) -> {
+                var tagA = first.orElseThrow();
+                var tagB = second.orElseThrow();
+                tagA.putString("Probe", "mutated");
+                tagA.getIntArray("Payload")[0] = 9;
+                if (!"second".equals(tagB.getString("Probe")) || tagB.getIntArray("Payload")[0] != 17) {
+                    throw new AssertionError("Concurrent readers shared mutable NBT");
+                }
+                return tagB;
+            });
+        }).thenCompose(unused -> map.chunkScanner().scanChunk(pos, visitor))
                 .whenComplete((unused, failure) -> {
                     if (failure != null) mark("FAIL region " + failure);
                     else if (visitor.getResult() instanceof net.minecraft.nbt.CompoundTag loaded
