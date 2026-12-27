@@ -151,12 +151,12 @@ def profile(path):
     return result
 
 
-def run(root, launch, flavor, phase, args, settings=()):
+def run(root, launch, flavor, phase, args, settings=(), terrain=False):
     # All downloads finished. The server sees localhost only through Java's resolver.
     cmd = ["java", "-Xms4G", "-Xmx4G", "-XX:ActiveProcessorCount=4", "-XX:+UseG1GC",
            "-Djava.awt.headless=true", "-Dterminal.jline=false", "-Dterminal.ansi=false",
            "-Dyouer.moonrise=true", "-Duser.language=en", "-Duser.country=US",
-           *settings, "-Dbench.profile=" + str(args.profile).lower(), "-Dbench.phase=" + phase, f"-Dbench.rounds={args.rounds}", f"-Dbench.side={args.side}",
+           *settings, "-Dbench.terrain=" + str(terrain).lower(), "-Dbench.profile=" + str(args.profile).lower(), "-Dbench.phase=" + phase, f"-Dbench.rounds={args.rounds}", f"-Dbench.side={args.side}",
            "-Djdk.net.hosts.file=" + str(root / "hosts"), *launch, "nogui"]
     log = root / (phase + ".log")
     with log.open("wb") as stream:
@@ -180,7 +180,10 @@ def run(root, launch, flavor, phase, args, settings=()):
             print(line.split("CHUNK_BENCH ", 1)[1][:440])
         if "worker threads," in line and "I/O threads" in line:
             print(line[:200])
-    if (process.returncode or not rows or rows[-1]["kind"] != "done"
+        if "TERRAIN " in line:
+            print(line[:300])
+    completed = f"TERRAIN PASS {phase}" in output if terrain else rows and rows[-1]["kind"] == "done"
+    if (process.returncode or not completed
             or (flavor == "youer" and ENABLED not in output)
             or any(error in output for error in ("Exception stopping the server", "Failed to save chunk", "Incomplete region flush",
                                                 "Failed to write chunk", "Exception in server tick loop",
@@ -190,6 +193,8 @@ def run(root, launch, flavor, phase, args, settings=()):
             if "Caused by:" in line or "ERROR]" in line or "CHUNK_BENCH" in line:
                 print(line[:480])
         raise RuntimeError(f"{phase} startup or workload failed, exit={process.returncode}")
+    if terrain:
+        return (root / (phase + ".tsv")).read_text().splitlines()
     for kind in ("batch", "hot", "collision"):
         section = [r for r in rows if r["kind"] == kind]
         if len(section) != args.rounds:

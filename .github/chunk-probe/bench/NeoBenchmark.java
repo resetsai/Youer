@@ -21,6 +21,7 @@ import net.neoforged.neoforge.event.tick.ServerTickEvent;
 /** Same mod on the unmodified official NeoForge server, the original fork and Youer. */
 @Mod("chunk_benchmark")
 public final class NeoBenchmark extends ChunkWorkload {
+    private final TerrainCheck terrain = Boolean.getBoolean("bench.terrain") ? new TerrainCheck() : null;
     private final MethodHandle future;
     private final MethodHandle update;
     private ServerLevel level;
@@ -38,7 +39,8 @@ public final class NeoBenchmark extends ChunkWorkload {
     private void tickServer(ServerTickEvent.Post event) {
         level = event.getServer().overworld();
         source = level.getChunkSource();
-        tick();
+        if (terrain != null) terrain.tick(level, future, this::publish);
+        else tick();
     }
 
     @Override protected void prepare(int x, int z) {

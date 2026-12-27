@@ -32,7 +32,7 @@ gradle.projectsEvaluated {
         options.encoding = 'UTF-8'
     }
     def neo = server.tasks.register('chunkBenchmarkModJar', Jar) {
-        from(benchmark) { include 'ci/benchmark/ChunkWorkload*.class', 'ci/benchmark/NeoBenchmark*.class' }
+        from(benchmark) { include 'ci/benchmark/ChunkWorkload*.class', 'ci/benchmark/NeoBenchmark*.class', 'ci/benchmark/TerrainCheck*.class' }
         from(new File(fixture, 'mod/neoforge.mods.toml')) {
             into 'META-INF'
             filter { it.replace('youer_probe', 'chunk_benchmark').replace('Youer Chunk Integration Probe', 'Chunk Benchmark') }

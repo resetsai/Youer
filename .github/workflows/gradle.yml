@@ -14,6 +14,10 @@ on:
         description: "Run the temporary server test (requires accepting https://aka.ms/MinecraftEULA)"
         type: boolean
         default: false
+      terrain:
+        description: "Compare disposable terrain samples (requires accepting https://aka.ms/MinecraftEULA)"
+        type: boolean
+        default: false
       profile:
         description: "Profile disposable Youer JVMs (requires accepting https://aka.ms/MinecraftEULA)"
         type: boolean
@@ -64,6 +68,7 @@ jobs:
 
     - name: Fetch the unmodified Youer baseline (bd845b6c)
       if: >-
+        inputs.terrain || (github.event_name == 'push' && contains(github.event.head_commit.message, 'Terrain-Server: ephemeral')) ||
         inputs.test_server || (github.event_name == 'push' && contains(github.event.head_commit.message, 'Test-Server: ephemeral')) ||
         inputs.benchmark || (github.event_name == 'push' && contains(github.event.head_commit.message, 'Benchmark-Server: ephemeral'))
       id: fetch_original
@@ -142,6 +147,23 @@ jobs:
           --youer projects/youer/build/libs/*-server.jar --fixtures projects/youer/build/benchmark \
           --original "$RUNNER_TEMP/original" --fixed "$RUNNER_TEMP/fixed" \
           --servers youer paper purpur neoforge fixed original --original-neo-only --rounds 7 --side 10
+
+    - name: Check terrain from surface generation through restart
+      if: >-
+        inputs.terrain || (github.event_name == 'push' && contains(github.event.head_commit.message, 'Terrain-Server: ephemeral'))
+      timeout-minutes: 50
+      run: |
+        ./gradlew --no-configuration-cache -I .github/chunk-probe/probe.gradle :youer:chunkBenchmarkJar
+        python3 -u .github/scripts/check_terrain.py --accept-eula \
+          --youer projects/youer/build/libs/*-server.jar --fixtures projects/youer/build/benchmark \
+          --original "$RUNNER_TEMP/original"
+
+    - name: Preserve per-coordinate terrain digests
+      if: always() && hashFiles('terrain-results/summary.json') != ''
+      uses: actions/upload-artifact@v6
+      with:
+        name: chunk-terrain
+        path: terrain-results
 
     - name: Profile Youer chunk generation and loading with JFR
       if: >-
