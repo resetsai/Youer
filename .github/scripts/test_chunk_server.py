@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import shutil
 import signal
+import socket
 import subprocess
 import tempfile
 
@@ -65,7 +66,7 @@ def main():
         (root / "plugins").mkdir()
         shutil.copyfile(args.plugin, root / "plugins/ChunkProbe.jar")
         write(root, "eula.txt", "eula=true\n")
-        write(root, "hosts", "127.0.0.1 localhost\n::1 localhost\n")
+        write(root, "hosts", f"127.0.0.1 localhost {socket.gethostname()}\n::1 localhost\n")
         write(root, "server.properties", """server-ip=127.0.0.1
 server-port=0
 online-mode=false
@@ -78,6 +79,7 @@ simulation-distance=3
 allow-nether=false
 generate-structures=false
 level-type=minecraft:flat
+generator-settings={"biome":"minecraft:plains","layers":[{"block":"minecraft:bedrock","height":1},{"block":"minecraft:dirt","height":2},{"block":"minecraft:grass_block","height":1}]}
 level-seed=42
 level-name=async-ci
 spawn-monsters=false

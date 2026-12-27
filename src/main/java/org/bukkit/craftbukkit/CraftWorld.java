@@ -385,11 +385,14 @@ public class CraftWorld extends CraftRegionAccessor implements World {
         }
         net.minecraft.world.level.chunk.LevelChunk chunk = this.world.getChunk(x, z);
 
-        chunk.setUnsaved(!save); // Use method call to account for persistentDataContainer
+        boolean wasDirty = chunk.isUnsaved();
+        if (!save) chunk.setUnsaved(false);
         this.unloadChunkRequest(x, z);
 
         this.world.getChunkSource().purgeUnload();
-        return !this.isChunkLoaded(x, z);
+        boolean unloaded = !this.isChunkLoaded(x, z);
+        if (!unloaded && wasDirty && !save) chunk.setUnsaved(true);
+        return unloaded;
     }
 
     @Override
@@ -2424,9 +2427,12 @@ public class CraftWorld extends CraftRegionAccessor implements World {
                     new net.minecraft.nbt.visitors.FieldSelector(net.minecraft.nbt.StringTag.TYPE, "Status"));
             chunkSource.chunkMap.chunkScanner().scanChunk(new ChunkPos(x, z), fields)
                     .whenComplete((ignored, scanError) -> server.scheduleOnMain(() -> {
-                        boolean saved = scanError == null
-                                && fields.getResult() instanceof CompoundTag tag
-                                && tag.contains("Status", Tag.TAG_STRING);
+                        if (scanError != null) {
+                            ret.completeExceptionally(scanError);
+                            return;
+                        }
+                        boolean saved = fields.getResult() instanceof CompoundTag tag
+                                && "minecraft:full".equals(tag.getString("Status"));
                         // A chunk that is loaded in memory but not saved yet is still a valid result.
                         if (saved || chunkSource.getChunkAtIfLoadedImmediately(x, z) != null) {
                             this.loadChunkAtAsync(x, z, ret);
@@ -2447,6 +2453,8 @@ public class CraftWorld extends CraftRegionAccessor implements World {
             } else {
                 ret.complete(null);
             }
+        }).whenComplete((ignored, failure) -> {
+            if (failure != null) ret.completeExceptionally(failure);
         });
     }
     // Youer end

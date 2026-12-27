@@ -186,74 +186,67 @@ public final class MCUtil {
         asyncExecutor.execute(run);
     }
 
-    // Youer start - async chunk requests for the vanilla chunk system
     private static final java.util.concurrent.atomic.AtomicLong FUTURE_AWAIT_ID = new java.util.concurrent.atomic.AtomicLong();
 
-    /**
-     * Requests a batch of chunks through the vanilla ticket pipeline. The distance manager is flushed at most
-     * once per call: ServerChunkCache#pollTask runs the whole per-tick chunk system update
-     * (runDistanceManagerUpdates), so flushing per chunk multiplies unrelated load and generate work into this
-     * one API call.
-     */
+    /** Hold the entire destination until every chunk is ready, including slow multi-chunk teleports. */
     public static CompletableFuture<Void> scheduleChunkLoads(final net.minecraft.server.level.ServerLevel level,
                                                             final List<ChunkPos> positions,
                                                             final Consumer<net.minecraft.world.level.chunk.ChunkAccess> onLoad) {
-        if (positions.isEmpty()) {
-            return CompletableFuture.completedFuture(null);
-        }
-        final CompletableFuture<Void> ret = new CompletableFuture<>();
-        final int size = positions.size();
-        final java.util.concurrent.atomic.AtomicInteger pending = new java.util.concurrent.atomic.AtomicInteger(size);
-
+        if (positions.isEmpty()) return CompletableFuture.completedFuture(null);
+        final var server = level.getServer();
+        final List<ChunkPos> targets = List.copyOf(positions);
+        final CompletableFuture<Void> result = new CompletableFuture<>();
         MAIN_EXECUTOR.execute(() -> {
-            final net.minecraft.server.level.ServerChunkCache chunkSource = level.getChunkSource();
-            final net.minecraft.server.level.ChunkMap chunkMap = chunkSource.chunkMap;
-            // distance 0 is ticket level 33, the lowest level that allows the FULL status. FUTURE_AWAIT
-            // never times out, unlike the ticket the vanilla request path would add.
-            final long[] holderIds = new long[size];
-            for (int index = 0; index < size; ++index) {
-                holderIds[index] = FUTURE_AWAIT_ID.incrementAndGet();
-                chunkSource.addRegionTicket(net.minecraft.server.level.TicketType.FUTURE_AWAIT, positions.get(index), 0, holderIds[index]);
-            }
-
-            boolean flushed = false;
-            for (int index = 0; index < size; ++index) {
-                final ChunkPos pos = positions.get(index);
-                final long holderId = holderIds[index];
-                net.minecraft.server.level.ChunkHolder holder = chunkMap.getVisibleChunkIfPresent(pos.toLong());
-                if (holder == null && !flushed) {
-                    chunkSource.pollTask(); // without it there is no chunk holder to wait on
-                    flushed = true;
-                    holder = chunkMap.getVisibleChunkIfPresent(pos.toLong());
+            final var source = level.getChunkSource();
+            final long id = FUTURE_AWAIT_ID.incrementAndGet();
+            final var tickets = new java.util.ArrayList<ChunkPos>(targets.size());
+            final var loads = new java.util.ArrayList<CompletableFuture<net.minecraft.world.level.chunk.LevelChunk>>(targets.size());
+            Runnable release = () -> {
+                for (ChunkPos target : tickets) {
+                    source.removeRegionTicket(net.minecraft.server.level.TicketType.FUTURE_AWAIT, target, 0, id);
                 }
-                if (holder == null) {
-                    finishChunkLoad(chunkSource, pos, holderId, null, onLoad, pending, ret);
-                    continue;
+            };
+            try {
+                for (ChunkPos target : targets) {
+                    source.addRegionTicket(net.minecraft.server.level.TicketType.FUTURE_AWAIT, target, 0, id);
+                    tickets.add(target);
                 }
-                holder.scheduleChunkGenerationTask(net.minecraft.world.level.chunk.status.ChunkStatus.FULL, chunkMap)
-                    .whenComplete((result, throwable) -> MAIN_EXECUTOR.execute(() -> {
-                        net.minecraft.world.level.chunk.ChunkAccess chunk = throwable == null && result.isSuccess()
-                                ? result.orElse(null) : null;
-                        finishChunkLoad(chunkSource, pos, holderId, chunk, onLoad, pending, ret);
+                // A visible holder can still be below FULL. Flush the entire batch before
+                // reading futures, including holders created by an adjacent load.
+                source.runDistanceManagerUpdates();
+                for (ChunkPos target : targets) {
+                    var holder = source.chunkMap.getVisibleChunkIfPresent(target.toLong());
+                    if (holder == null) throw new IllegalStateException("Missing holder for " + target);
+                    loads.add(holder.getFullChunkFuture().thenApply(chunkResult -> {
+                        var chunk = chunkResult.orElse(null);
+                        if (chunk == null) throw new IllegalStateException("Chunk did not reach FULL at " + target);
+                        return chunk;
                     }));
+                }
+                CompletableFuture.allOf(loads.toArray(CompletableFuture[]::new)).whenComplete((unused, failure) ->
+                    server.scheduleOnMain(() -> {
+                        try {
+                            if (failure != null) {
+                                result.completeExceptionally(failure);
+                            } else if (!result.isDone()) {
+                                for (var load : loads) onLoad.accept(load.getNow(null));
+                                result.complete(null);
+                            }
+                        } catch (Throwable error) {
+                            result.completeExceptionally(error);
+                        } finally {
+                            release.run();
+                        }
+                    })
+                );
+            } catch (Throwable error) {
+                try {
+                    result.completeExceptionally(error);
+                } finally {
+                    release.run();
+                }
             }
         });
-
-        return ret;
+        return result;
     }
-
-    private static void finishChunkLoad(final net.minecraft.server.level.ServerChunkCache chunkSource, final ChunkPos pos,
-                                        final long holderId, final net.minecraft.world.level.chunk.ChunkAccess chunk,
-                                        final Consumer<net.minecraft.world.level.chunk.ChunkAccess> onLoad,
-                                        final java.util.concurrent.atomic.AtomicInteger pending, final CompletableFuture<Void> ret) {
-        try {
-            onLoad.accept(chunk);
-        } finally {
-            chunkSource.removeRegionTicket(net.minecraft.server.level.TicketType.FUTURE_AWAIT, pos, 0, holderId);
-            if (pending.decrementAndGet() == 0) {
-                ret.complete(null);
-            }
-        }
-    }
-    // Youer end
 }

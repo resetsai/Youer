@@ -57,7 +57,7 @@ public final class ChunkProbe extends JavaPlugin {
                     for (int z = 60; z <= 68; ++z) {
                         Chunk chunk = reads.get(i++).join();
                         require(chunk != null && chunk.getX() == x && chunk.getZ() == (z == 68 ? 64 : z),
-                                "Bad chunk result at " + x + " " + z);
+                                "Bad chunk result at " + x + " " + z + ", got " + chunk);
                     }
                 }
                 report();
