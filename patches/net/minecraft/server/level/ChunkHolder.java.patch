@@ -1,9 +1,19 @@
 --- a/net/minecraft/server/level/ChunkHolder.java
 +++ b/net/minecraft/server/level/ChunkHolder.java
-@@ -71,6 +_,23 @@
+@@ -71,6 +_,33 @@
          this.changedBlocksPerSection = new ShortSet[p_142988_.getSectionsCount()];
      }
  
++    private ServerChunkCache.ChunkAndHolder youerTickEntry;
++
++    ServerChunkCache.ChunkAndHolder youerTickEntry(LevelChunk chunk) {
++        ServerChunkCache.ChunkAndHolder entry = this.youerTickEntry;
++        if (entry == null || entry.chunk() != chunk) {
++            this.youerTickEntry = entry = new ServerChunkCache.ChunkAndHolder(chunk, this);
++        }
++        return entry;
++    }
++
 +    // CraftBukkit start
 +    public @org.jspecify.annotations.Nullable LevelChunk getFullChunkNow() {
 +        // Note: We use the oldTicketLevel for isLoaded checks.
@@ -40,3 +50,21 @@
          this.wasAccessibleSinceLastSave |= flag1;
          if (!flag && flag1) {
              this.fullChunkFuture = p_143004_.prepareAccessibleChunk(this);
+@@ -277,14 +_,17 @@
+         boolean flag2 = fullchunkstatus.isOrAfter(FullChunkStatus.BLOCK_TICKING);
+         boolean flag3 = fullchunkstatus1.isOrAfter(FullChunkStatus.BLOCK_TICKING);
+         if (!flag2 && flag3) {
+             this.tickingChunkFuture = p_143004_.prepareTickingChunk(this);
++            p_143004_.youerTickingHolders.add(this);
+             this.scheduleFullChunkPromotion(p_143004_, this.tickingChunkFuture, p_143005_, FullChunkStatus.BLOCK_TICKING);
+             this.addSaveDependency(this.tickingChunkFuture);
+         }
+ 
+         if (flag2 && !flag3) {
+             this.tickingChunkFuture.complete(UNLOADED_LEVEL_CHUNK);
+             this.tickingChunkFuture = UNLOADED_LEVEL_CHUNK_FUTURE;
++            p_143004_.youerTickingHolders.remove(this);
++            this.youerTickEntry = null;
+         }
+ 
+         boolean flag4 = fullchunkstatus.isOrAfter(FullChunkStatus.ENTITY_TICKING);

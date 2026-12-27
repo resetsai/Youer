@@ -1,9 +1,14 @@
 --- a/net/minecraft/server/level/ServerChunkCache.java
 +++ b/net/minecraft/server/level/ServerChunkCache.java
-@@ -65,6 +_,9 @@
+@@ -65,6 +_,14 @@
      @VisibleForDebug
      private NaturalSpawner.SpawnState lastSpawnState;
  
++    private static final boolean VERIFY_TICKING_CHUNKS = Boolean.getBoolean("youer.verifyChunkTicks");
++    private final boolean useHolderIndex = !Boolean.getBoolean("youer.legacyChunkIteration")
++        && !net.neoforged.fml.ModList.get().isLoaded("c2me");
++    private java.util.ArrayList<ChunkAndHolder> tickBuffer = new java.util.ArrayList<>();
++
 +    public boolean firstRunSpawnCounts = true; // Pufferfish
 +    public final java.util.concurrent.atomic.AtomicBoolean _pufferfish_spawnCountsReady = new java.util.concurrent.atomic.AtomicBoolean(false); // Pufferfish - optimize countmobs
 +
@@ -131,6 +136,48 @@
      @Override
      public void tick(BooleanSupplier p_201913_, boolean p_201914_) {
          this.level.getProfiler().push("purge");
+@@ -331,12 +_,33 @@
+             ProfilerFiller profilerfiller = this.level.getProfiler();
+             profilerfiller.push("pollingChunks");
+             profilerfiller.push("filteringLoadedChunks");
+-            List<ServerChunkCache.ChunkAndHolder> list = Lists.newArrayListWithCapacity(this.chunkMap.size());
+-
+-            for (ChunkHolder chunkholder : this.chunkMap.getChunks()) {
+-                LevelChunk levelchunk = chunkholder.getTickingChunk();
+-                if (levelchunk != null) {
+-                    list.add(new ServerChunkCache.ChunkAndHolder(levelchunk, chunkholder));
+-                }
+-            }
++            // Borrow the buffer for one iteration. Nested ticks get a separate snapshot.
++            java.util.ArrayList<ChunkAndHolder> list = this.tickBuffer;
++            this.tickBuffer = null;
++            if (list == null) list = new java.util.ArrayList<>();
++            if (this.useHolderIndex) {
++                var holders = this.chunkMap.youerTickingHolders;
++                int size = holders.size();
++                list.ensureCapacity(size);
++                for (int index = 0; index < size; ++index) {
++                    ChunkHolder holder = holders.getUnchecked(index);
++                    LevelChunk chunk = holder.getTickingChunk();
++                    if (chunk != null) list.add(holder.youerTickEntry(chunk));
++                }
++                if (VERIFY_TICKING_CHUNKS) {
++                    int expected = 0;
++                    for (ChunkHolder holder : this.chunkMap.getChunks()) {
++                        if (holder.getTickingChunk() == null) continue;
++                        if (!holders.contains(holder)) throw new IllegalStateException("Missing ticking chunk " + holder.getPos());
++                        ++expected;
++                    }
++                    if (expected != list.size()) throw new IllegalStateException("Stale ticking holder");
++                }
++            } else {
++                // A replacement holder implementation can bypass vanilla updateFutures.
++                for (ChunkHolder holder : this.chunkMap.getChunks()) {
++                    LevelChunk chunk = holder.getTickingChunk();
++                    if (chunk != null) list.add(new ChunkAndHolder(chunk, holder));
++                }
++            }
+ 
 @@ -348,15 +_,26 @@
                  );
                  this.lastSpawnState = naturalspawner$spawnstate;
@@ -161,6 +208,15 @@
                          levelchunk1.incrementInhabitedTime(j);
                          if (flag1 && (this.spawnEnemies || this.spawnFriendlies) && this.level.getWorldBorder().isWithinBounds(chunkpos)) {
                              NaturalSpawner.spawnForChunk(this.level, levelchunk1, naturalspawner$spawnstate, this.spawnFriendlies, this.spawnEnemies, flag);
+@@ -375,6 +_,8 @@
+ 
+             profilerfiller.popPush("broadcast");
+             list.forEach(p_184022_ -> p_184022_.holder.broadcastChanges(p_184022_.chunk));
++            list.clear();
++            this.tickBuffer = list;
+             profilerfiller.pop();
+             profilerfiller.pop();
+         }
 @@ -415,6 +_,17 @@
          return this.chunkMap.size();
      }

@@ -58,10 +58,15 @@
          this.mainThreadExecutor = p_214841_;
          ProcessorMailbox<Runnable> processormailbox1 = ProcessorMailbox.create(p_214840_, "worldgen");
          ProcessorHandle<Runnable> processorhandle = ProcessorHandle.of("main", p_214841_::tell);
-@@ -204,6 +_,12 @@
+@@ -204,6 +_,17 @@
          this.worldGenContext = new WorldGenContext(p_214836_, p_214843_, p_214839_, this.lightEngine, this.mainThreadMailbox);
      }
  
++    // Only the server thread changes holder membership. Completion can race promotion,
++    // so readiness is checked when taking the tick snapshot, never by a future callback.
++    final ca.spottedleaf.moonrise.common.list.ReferenceList<ChunkHolder> youerTickingHolders =
++        new ca.spottedleaf.moonrise.common.list.ReferenceList<>();
++
 +    // Paper start
 +    public int getMobCountNear(final ServerPlayer player, final net.minecraft.world.entity.MobCategory mobCategory) {
 +        return -1;

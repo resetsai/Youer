@@ -174,7 +174,7 @@
      private void dumpTickets(String p_143208_) {
          try (FileOutputStream fileoutputstream = new FileOutputStream(new File(p_143208_))) {
              for (Entry<SortedArraySet<Ticket<?>>> entry : this.tickets.long2ObjectEntrySet()) {
-@@ -322,7 +_,27 @@
+@@ -322,7 +_,28 @@
          return !this.tickets.isEmpty();
      }
  
@@ -189,6 +189,7 @@
 +            if (tickets.remove(target)) {
 +                // copied from removeTicket
 +                this.ticketTracker.update(entry.getLongKey(), getTicketLevelAt(tickets), false);
++                this.tickingTicketsTracker.removeTicket(entry.getLongKey(), target);
 +                // can't use entry after it's removed
 +
 +                if (tickets.isEmpty()) {
