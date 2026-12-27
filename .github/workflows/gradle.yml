@@ -8,6 +8,7 @@
 name: Java CI with Gradle
 
 on:
+  workflow_dispatch:
   push:
     branches: [ "1.21.1" ]
   pull_request:
@@ -42,4 +43,5 @@ jobs:
       uses: actions/upload-artifact@v6
       with:
         name: Youer-1.21.1-server
+        if-no-files-found: error
         path: projects/youer/build/libs/*-server.jar
