@@ -45,6 +45,8 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
     private org.bukkit.entity.Player unloadingPlayer;
     private int deaths, positions, completedRespawns, movedAfterRespawn, respawnJoins, respawnQuits;
     private org.bukkit.entity.Player sessionPlayer;
+    private boolean cancelledDeath;
+
 
     private void kill(org.bukkit.entity.Player player) {
         require(player == sessionPlayer && player.isOnline(), "Lost player wrapper before death");
@@ -52,14 +54,35 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
         player.setTotalExperience(784);
         player.setExp(0.375F);
         player.getInventory().setItem(3, new org.bukkit.inventory.ItemStack(Material.EMERALD, 5));
-        player.setHealth(0.0);
+        player.getInventory().setItemInOffHand(new org.bukkit.inventory.ItemStack(Material.QUARTZ, 2));
+        boolean previous = world.getGameRuleValue(org.bukkit.GameRule.KEEP_INVENTORY);
+        try {
+            world.setGameRule(org.bukkit.GameRule.KEEP_INVENTORY, deaths == 1);
+            player.setHealth(0.0);
+        } finally {
+            world.setGameRule(org.bukkit.GameRule.KEEP_INVENTORY, previous);
+        }
     }
 
     @EventHandler public void died(org.bukkit.event.entity.PlayerDeathEvent event) {
         if (!event.getEntity().getName().equals("RespawnCI")) return;
+        if (!cancelledDeath) {
+            cancelledDeath = true;
+            event.setCancelled(true);
+            event.setReviveHealth(12.0);
+            return;
+        }
         ++deaths;
+        require(event.getKeepInventory() == (deaths == 2) && event.getKeepLevel() == (deaths == 2),
+                "Incorrect inventory rule before death " + deaths);
         event.getDrops().clear();
-        event.setDroppedExp(0);
+        event.setDroppedExp(5);
+        event.setShouldDropExperience(deaths == 1);
+        if (deaths <= 2) event.getDrops().add(new org.bukkit.inventory.ItemStack(Material.GOLD_INGOT, 3));
+        if (deaths == 2) {
+            event.getItemsToKeep().add(event.getEntity().getInventory().getItemInOffHand().clone());
+            event.getItemsToKeep().add(new org.bukkit.inventory.ItemStack(Material.SLIME_BALL));
+        }
         event.setKeepInventory(deaths == 1);
         event.setKeepLevel(deaths == 2);
         event.setNewLevel(7);
@@ -98,6 +121,24 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
                 && player.getTotalExperience() == (positions == 1 ? 91 : 784)
                 && player.getExp() == (positions == 1 ? 0F : 0.375F),
                 "Wrong inventory or XP after respawn " + item + " " + player.getLevel() + "/" + player.getTotalExperience() + "/" + player.getExp());
+        require(player.getInventory().getItemInOffHand().getType() == Material.QUARTZ
+                && player.getInventory().getItemInOffHand().getAmount() == 2
+                && player.getInventory().contains(Material.SLIME_BALL) == (positions == 2), "Lost retained items");
+        int gold = 0, xp = 0;
+        var origin = new Location(world, positions == 1 ? 136.5 : 153.5, -60, 136.5);
+        for (var drop : world.getNearbyEntities(origin, 6, 6, 6)) {
+            if (drop instanceof org.bukkit.entity.Item itemDrop) {
+                var stack = itemDrop.getItemStack();
+                require(stack.getType() == Material.GOLD_INGOT, "Extra player death drop " + stack);
+                gold += stack.getAmount();
+                drop.remove();
+            } else if (drop instanceof org.bukkit.entity.ExperienceOrb orb) {
+                xp += orb.getExperience();
+                drop.remove();
+            }
+        }
+        require(gold == (positions == 1 ? 4 : 0) && xp == (positions == 1 ? 7 : 0),
+                "Wrong final ground drops " + positions + " gold=" + gold + " xp=" + xp);
         player.sendMessage("CHUNK_PROBE_RESPAWN_" + positions);
     }
 
@@ -228,7 +269,12 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
             sessionPlayer = event.getPlayer();
             ++respawnJoins;
             later(12, () -> {
-                if (respawnJoins <= 2) kill(sessionPlayer);
+                if (respawnJoins == 1) {
+                    kill(sessionPlayer);
+                    require(cancelledDeath && !sessionPlayer.isDead() && sessionPlayer.getHealth() == 12.0
+                            && sessionPlayer.getInventory().contains(Material.EMERALD), "Cancelled death changed player state");
+                    later(3, () -> kill(sessionPlayer));
+                } else if (respawnJoins == 2) kill(sessionPlayer);
                 else sessionPlayer.sendMessage("CHUNK_PROBE_REJOINED");
             });
             return;

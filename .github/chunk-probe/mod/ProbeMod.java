@@ -62,7 +62,7 @@ public final class ProbeMod {
     private volatile java.util.concurrent.CompletableFuture<?> firstClosingLight, secondClosingLight;
     private int closingCallbacks;
     private int playerLogins, playerTransfers;
-    private int clones, respawns;
+    private int clones, respawns, deathDrops;
     private net.minecraft.server.level.ServerPlayer pendingRespawn;
     private static final DeferredRegister<AttachmentType<?>> TYPES =
             DeferredRegister.create(NeoForgeRegistries.ATTACHMENT_TYPES, "youer_probe");
@@ -187,6 +187,27 @@ public final class ProbeMod {
                 mark(playerTransfers == 2 && event.getFrom().equals(Level.OVERWORLD)
                         && event.getTo().equals(event.getEntity().level().dimension()) ? "PLAYER_CHANGED" : "FAIL player change dimension");
             }
+        });
+        bus.addListener((net.neoforged.neoforge.event.entity.living.LivingDropsEvent event) -> {
+            if (!(event.getEntity() instanceof net.minecraft.server.level.ServerPlayer player)
+                    || !player.getGameProfile().getName().equals("RespawnCI")) return;
+            if (++deathDrops <= 2) {
+                if (event.getDrops().size() != 1) {
+                    mark("FAIL death items " + deathDrops + " " + event.getDrops());
+                    return;
+                }
+                var item = event.getDrops().iterator().next().getItem();
+                if (!item.is(net.minecraft.world.item.Items.GOLD_INGOT) || item.getCount() != 3) mark("FAIL death drop " + item);
+                if (deathDrops == 1) item.grow(1);
+                else event.setCanceled(true);
+            } else if (!event.getDrops().isEmpty()) mark("FAIL unwanted loot " + event.getDrops());
+            mark("DROPS");
+        });
+        bus.addListener((net.neoforged.neoforge.event.entity.living.LivingExperienceDropEvent event) -> {
+            if (!(event.getEntity() instanceof net.minecraft.server.level.ServerPlayer player)
+                    || !player.getGameProfile().getName().equals("RespawnCI")) return;
+            mark(event.getOriginalExperience() == 5 && deathDrops == 1 ? "DROP_XP" : "FAIL death reward " + event.getOriginalExperience());
+            event.setDroppedExperience(7);
         });
         bus.addListener((net.neoforged.neoforge.event.entity.player.PlayerEvent.Clone event) -> {
             if (!(event.getEntity() instanceof net.minecraft.server.level.ServerPlayer player)

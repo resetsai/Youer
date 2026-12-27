@@ -1092,7 +1092,7 @@
              if (this.deathScore >= 0 && livingentity != null) {
                  livingentity.awardKillScore(this, this.deathScore, p_21014_);
              }
-@@ -1338,60 +_,143 @@
+@@ -1338,60 +_,136 @@
              }
  
              if (!this.level().isClientSide && this.hasCustomName()) {
@@ -1195,7 +1195,6 @@
          }
      }
  
-+    protected AtomicBoolean shouldDropExperience = new AtomicBoolean(true);
 +    // Paper start
 +    protected boolean clearEquipmentSlots = true;
 +    protected Set<EquipmentSlot> clearedEquipmentSlots = new HashSet<>();
@@ -1235,13 +1234,7 @@
 +        }
 +        if (!CommonHooks.onLivingDrops(this, p_21192_, drops, lastHurtByPlayerTime > 0))
 +            drops.forEach(e -> level().addFreshEntity(e));
-+        if (this instanceof ServerPlayer) {
-+            if (shouldDropExperience.getAndSet(true)) {
-+                this.dropExperience(p_21192_.getEntity());
-+            }
-+        } else {
-+            this.dropExperience(p_21192_.getEntity());
-+        }
++        this.dropExperience(p_21192_.getEntity());
      }
  
      protected void dropEquipment() {

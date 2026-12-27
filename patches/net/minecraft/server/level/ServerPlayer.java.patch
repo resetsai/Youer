@@ -238,7 +238,7 @@
          @Override
          public void dataChanged(AbstractContainerMenu p_143462_, int p_143463_, int p_143464_) {
          }
-@@ -276,6 +_,45 @@
+@@ -276,6 +_,46 @@
      public final Object object;
      private int containerCounter;
      public boolean wonGame;
@@ -258,6 +258,7 @@
 +    public int newTotalExp = 0;
 +    public boolean keepLevel = false;
 +    private @Nullable Boolean youer$keepInventoryOnDeath;
++    private @Nullable com.mohistmc.youer.feature.PlayerDeathDrops youer$stagedDeath;
 +    public double maxHealthCache;
 +    public boolean joining = true;
 +    public boolean sentListPacket = false;
@@ -577,8 +578,21 @@
          } catch (Throwable throwable) {
              CrashReport crashreport = CrashReport.forThrowable(throwable, "Ticking player");
              CrashReportCategory crashreportcategory = crashreport.addCategory("Player being ticked");
-@@ -656,10 +_,60 @@
+@@ -656,10 +_,69 @@
  
++    @Override
++    protected void dropAllDeathLoot(ServerLevel level, DamageSource source) {
++        var drops = this.youer$stagedDeath;
++        if (drops == null || !(this.deathEvent instanceof PlayerDeathEvent event)) {
++            super.dropAllDeathLoot(level, source);
++            return;
++        }
++        this.youer$stagedDeath = null;
++        this.postDeathDropItems(event);
++        drops.finish(this, source, event, this.lastHurtByPlayerTime > 0);
++        if (event.shouldDropExperience()) this.dropExperience(source.getEntity());
++    }
++
      @Override
      public void die(DamageSource p_9035_) {
 -        this.gameEvent(GameEvent.ENTITY_DIE);
@@ -592,27 +606,23 @@
 +        if (this.isRemoved()) {
 +            return;
 +        }
-+        List<org.bukkit.inventory.ItemStack> loot = new ArrayList<>(this.getInventory().getContainerSize());
-+        boolean keepInventory = KeepInventory.inventory(this) || this.level().getGameRules().getBoolean(GameRules.RULE_KEEPINVENTORY) || this.isSpectator();
-+
-+        if (!keepInventory) {
-+            for (ItemStack item : this.getInventory().getContents()) {
-+                if (!item.isEmpty() && !EnchantmentHelper.has(item, EnchantmentEffectComponents.PREVENT_EQUIPMENT_DROP)) {
-+                    loot.add(CraftItemStack.asCraftMirror(item).markForInventoryDrop());
-+                }
++        boolean keepInventory = KeepInventory.inventory(this) || this.isSpectator();
++        var drops = new com.mohistmc.youer.feature.PlayerDeathDrops(this, keepInventory);
++        if (this.shouldDropLoot() && this.level().getGameRules().getBoolean(GameRules.RULE_DOMOBLOOT)) {
++            var parent = this.captureDrops(drops.capture());
++            try {
++                boolean recentlyHit = this.lastHurtByPlayerTime > 0;
++                this.dropFromLootTable(p_9035_, recentlyHit);
++                this.dropCustomDeathLoot(this.serverLevel(), p_9035_, recentlyHit);
++            } finally {
++                this.captureDrops(parent);
 +            }
 +        }
-+
-+        if (this.shouldDropLoot() && this.level().getGameRules().getBoolean(GameRules.RULE_DOMOBLOOT)) { // Paper - fix player loottables running when mob loot gamerule is false
-+            // SPIGOT-5071: manually add player loot tables (SPIGOT-5195 - ignores keepInventory rule)
-+            this.dropFromLootTable(p_9035_, this.lastHurtByPlayerTime > 0);
-+            this.dropCustomDeathLoot(this.serverLevel(), p_9035_, flag);
-+        } // Paper - fix player loottables running when mob loot gamerule is false
 +
 +        Component defaultMessage = this.getCombatTracker().getDeathMessage();
 +        String deathmessage = defaultMessage.getString();
 +        keepLevel = KeepInventory.exp(this) || this.isSpectator();
-+        PlayerDeathEvent event = CraftEventFactory.callPlayerDeathEvent(this, p_9035_, loot, defaultMessage.getString(), keepInventory); // Paper - Adventure
++        PlayerDeathEvent event = CraftEventFactory.callPlayerDeathEvent(this, p_9035_, drops.prepare(), defaultMessage.getString(), keepInventory);
 +        // Paper start - cancellable death event
 +        if (event.isCancelled()) {
 +            // make compatible with plugins that might have already set the health in an event listener
@@ -641,16 +651,19 @@
              this.connection
                  .send(
                      new ClientboundPlayerCombatKillPacket(this.getId(), component),
-@@ -692,10 +_,13 @@
+@@ -692,10 +_,16 @@
          if (this.level().getGameRules().getBoolean(GameRules.RULE_FORGIVE_DEAD_PLAYERS)) {
              this.tellNeutralMobsThatIDied();
          }
 -
 -        if (!this.isSpectator()) {
-+        shouldDropExperience.set(event.shouldDropExperience()); // Paper - tie to event
-+        // we clean the player's inventory after the EntityDeathEvent is called so plugins can get the exact state of the inventory.
-+        if (!event.getKeepInventory()) {
++        this.deathEvent = event;
++        this.youer$stagedDeath = drops;
++        try {
              this.dropAllDeathLoot(this.serverLevel(), p_9035_);
++        } finally {
++            this.youer$stagedDeath = null;
++            this.deathEvent = null;
          }
 +        this.setCamera(this); // Remove spectated target
 +        // CraftBukkit end
@@ -1270,7 +1283,7 @@
      public void restoreFrom(ServerPlayer p_9016_, boolean p_9017_) {
 +        // Resolve fallback rules on the source before CraftPlayer changes its handle.
 +        boolean death = !p_9017_ && p_9016_.youer$keepInventoryOnDeath != null;
-+        boolean keepItems = !p_9017_ && (death ? p_9016_.youer$keepInventoryOnDeath : KeepInventory.inventory(p_9016_) || p_9016_.isSpectator());
++        boolean keepItems = !p_9017_ && (death || KeepInventory.inventory(p_9016_) || p_9016_.isSpectator());
 +        boolean copyExperience = !p_9017_ && (death || KeepInventory.exp(p_9016_) || p_9016_.isSpectator());
 +        p_9016_.getBukkitEntity().setHandle(this);
 +        this.transferCookieConnection = p_9016_.transferCookieConnection;
@@ -1297,7 +1310,8 @@
 -            this.experienceLevel = p_9016_.experienceLevel;
 -            this.totalExperience = p_9016_.totalExperience;
 -            this.experienceProgress = p_9016_.experienceProgress;
-             this.setScore(p_9016_.getScore());
+-            this.setScore(p_9016_.getScore());
++            if (!death || p_9016_.youer$keepInventoryOnDeath) this.setScore(p_9016_.getScore());
          }
 +        // reset() has already applied the source PlayerDeathEvent's XP/level decision,
 +        // including newExp, independently from inventory retention. Mods see it at Clone.

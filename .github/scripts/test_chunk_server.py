@@ -122,6 +122,7 @@ def boot(root, phase, port, releases, migrate=False):
                 errors.append(f"Expected one injected {operation} failure at {position}, saw {len(matches)}")
     if phase == "write":
         if ("CHUNK_PROBE RESPAWN_CLEAN 3" not in output or events.count("CLONE") != 3
+                or events.count("DROPS") != 4 or events.count("DROP_XP") != 1
                 or events.count("RESPAWN") != 2 or events.count("RESPAWN_DENY") != 1):
             errors.append("Unexpected player respawn callbacks")
         if "CHUNK_PROBE WARP_PASS" not in output or any(

@@ -24,7 +24,7 @@ public class KeepInventory {
             return true;
         }
         Player bukkit_player = player.getBukkitEntity();
-        if (hasPermission(bukkit_player, Type.INVENTORY)) {
+        if (hasPermission(bukkit_player, YouerConfig.keepinventory_inventory_permission)) {
             return true;
         }
         String world = bukkit_player.getWorld().getName();
@@ -46,26 +46,14 @@ public class KeepInventory {
             return true;
         }
         Player bukkit_player = player.getBukkitEntity();
-        if (hasPermission(bukkit_player, Type.EXP)) {
+        if (hasPermission(bukkit_player, YouerConfig.keepinventory_exp_permission)) {
             return true;
         }
         String world = bukkit_player.getWorld().getName();
         return YouerConfig.keepinventory_global ? YouerConfig.keepinventory_exp : YouerConfig.yml.getBoolean("keepinventory." + world + ".exp");
     }
 
-    private static boolean hasPermission(Player bukkit_player, Type type) {
-        if (!YouerConfig.keepinventory_permission_enable) return false;
-        return bukkit_player.hasPermission(type.permission);
-    }
-
-    enum Type {
-        INVENTORY("keepinventory.permission"),
-        EXP("keepinventory.permission");
-
-        final String permission;
-
-        Type(String s) {
-            this.permission = s;
-        }
+    private static boolean hasPermission(Player player, String node) {
+        return YouerConfig.keepinventory_permission_enable && node != null && !node.isBlank() && player.hasPermission(node);
     }
 }
