@@ -1609,12 +1609,31 @@
      public boolean isPushedByFluid() {
          return true;
      }
-@@ -2708,6 +_,14 @@
+@@ -2708,6 +_,33 @@
          return this.entityData.get(DATA_CUSTOM_NAME_VISIBLE);
      }
  
 +    // CraftBukkit start
 +    public boolean teleportTo(ServerLevel worldserver, double d0, double d1, double d2, Set<RelativeMovement> set, float f, float f1, org.bukkit.event.player.PlayerTeleportEvent.TeleportCause cause) {
++        if (cause == org.bukkit.event.player.PlayerTeleportEvent.TeleportCause.COMMAND) {
++            if (this.isRemoved() || worldserver.youer$unloaded) return false;
++            var source = this.level();
++            var wrapper = this.getBukkitEntity();
++            var event = new org.bukkit.event.entity.EntityTeleportEvent(wrapper, wrapper.getLocation(),
++                    new Location(worldserver.getWorld(), d0, d1, d2, f, f1));
++            if (!event.callEvent() || this.isRemoved() || this.level() != source || wrapper.getHandleRaw() != this) return false;
++            Location to = event.getTo();
++            if (to == null || !to.isWorldLoaded() || !Double.isFinite(to.getX()) || !Double.isFinite(to.getY())
++                    || !Double.isFinite(to.getZ()) || !Float.isFinite(to.getYaw()) || !Float.isFinite(to.getPitch())
++                    || !Level.isInSpawnableBounds(BlockPos.containing(to.getX(), to.getY(), to.getZ()))) return false;
++            worldserver = ((CraftWorld)to.getWorld()).getHandle();
++            if (worldserver.youer$unloaded) return false;
++            d0 = to.getX();
++            d1 = to.getY();
++            d2 = to.getZ();
++            f = to.getYaw();
++            f1 = to.getPitch();
++        }
 +        return this.teleportTo(worldserver, d0, d1, d2, set, f, f1);
 +    }
 +    // CraftBukkit end

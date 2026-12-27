@@ -172,6 +172,17 @@ public final class ProbeMod {
         bus.addListener(this::read);
         bus.addListener(this::save);
         bus.addListener(this::ticket);
+        bus.addListener((net.neoforged.neoforge.event.entity.EntityTeleportEvent.TeleportCommand event) -> {
+            if (!(event.getEntity() instanceof net.minecraft.server.level.ServerPlayer player)
+                    || !player.getGameProfile().getName().equals("WarpCI")) return;
+            if (event.getTargetX() == 812.5) {
+                event.setCanceled(true);
+                mark("COMMAND_DENY");
+            } else if (event.getTargetX() == 813.5) {
+                event.setTargetX(814.5);
+                mark("COMMAND_EDIT");
+            }
+        });
         bus.addListener((net.neoforged.neoforge.event.entity.EntityTravelToDimensionEvent event) -> {
             if (event.getDimension().equals(Level.OVERWORLD) && event.getEntity().getTags().contains("probe-deny-travel")) {
                 event.setCanceled(true);

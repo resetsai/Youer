@@ -1464,6 +1464,18 @@ public class CraftPlayer extends CraftHumanEntity implements Player {
                 allFlags.add(flag);
             }
         }
+        return this.youer$teleport(location, cause, relativeArguments, allFlags);
+    }
+
+    public boolean youer$commandTeleport(Location destination, Set<net.minecraft.world.entity.RelativeMovement> relative) {
+        var flags = java.util.EnumSet.noneOf(io.papermc.paper.entity.TeleportFlag.Relative.class);
+        for (var flag : relative) flags.add(toApiRelativeFlag(flag));
+        return this.youer$teleport(destination, PlayerTeleportEvent.TeleportCause.COMMAND, flags, Set.of());
+    }
+
+    private boolean youer$teleport(Location location, PlayerTeleportEvent.TeleportCause cause,
+                                   Set<io.papermc.paper.entity.TeleportFlag.Relative> relativeArguments,
+                                   Set<io.papermc.paper.entity.TeleportFlag> allFlags) {
         boolean dismount = !allFlags.contains(io.papermc.paper.entity.TeleportFlag.EntityState.RETAIN_VEHICLE);
         boolean ignorePassengers = allFlags.contains(io.papermc.paper.entity.TeleportFlag.EntityState.RETAIN_PASSENGERS);
         // Paper end - Teleport API
@@ -1505,11 +1517,15 @@ public class CraftPlayer extends CraftHumanEntity implements Player {
         PlayerTeleportEvent event = new PlayerTeleportEvent(this, from, to, cause, Set.copyOf(relativeArguments)); // Paper - Teleport API
         this.server.getPluginManager().callEvent(event);
 
-        if (event.isCancelled() || event.getTo() == null || event.getTo().getWorld() == null
+        if (event.isCancelled() || event.getTo() == null || !event.getTo().isWorldLoaded()
                 || this.getHandle() != entity || entity.isRemoved() || entity.serverLevel() != fromWorld) return false;
         to = event.getTo().clone();
+        if (cause == PlayerTeleportEvent.TeleportCause.COMMAND && (!Double.isFinite(to.getX()) || !Double.isFinite(to.getY())
+                || !Double.isFinite(to.getZ()) || !Float.isFinite(to.getYaw()) || !Float.isFinite(to.getPitch())
+                || !net.minecraft.world.level.Level.isInSpawnableBounds(BlockPos.containing(to.getX(), to.getY(), to.getZ())))) return false;
         to.checkFinite();
         ServerLevel toWorld = ((CraftWorld) to.getWorld()).getHandle();
+        if (toWorld.youer$unloaded || fromWorld.youer$unloaded) return false;
         boolean crossing = fromWorld != toWorld;
         if (crossing && ((ignorePassengers && entity.isVehicle()) || (!dismount && entity.isPassenger()))) return false;
         try (var transfer = crossing ? com.mohistmc.youer.chunk.PlayerTransfer.begin(entity, toWorld, CraftLocation.toVec3D(to)) : null) {

@@ -1403,17 +1403,57 @@
      @Override
      public boolean teleportTo(
          ServerLevel p_265564_, double p_265424_, double p_265680_, double p_265312_, Set<RelativeMovement> p_265192_, float p_265059_, float p_265266_
-@@ -1430,8 +_,10 @@
-         }
- 
-         if (p_265564_ == this.level()) {
-+            this.connection.teleport$cause(teleportToS$cause.getAndSet(PlayerTeleportEvent.TeleportCause.UNKNOWN));
-             this.connection.teleport(p_265424_, p_265680_, p_265312_, p_265059_, p_265266_, p_265192_);
-         } else {
-+            this.teleportTo$cause.set(teleportToS$cause.getAndSet(PlayerTeleportEvent.TeleportCause.UNKNOWN));
-             this.teleportTo(p_265564_, p_265424_, p_265680_, p_265312_, p_265059_, p_265266_);
-         }
- 
+@@ -1424,16 +_,35 @@
+     ) {
+-        ChunkPos chunkpos = new ChunkPos(BlockPos.containing(p_265424_, p_265680_, p_265312_));
+-        p_265564_.getChunkSource().addRegionTicket(TicketType.POST_TELEPORT, chunkpos, 1, this.getId());
+-        this.stopRiding();
+-        if (this.isSleeping()) {
+-            this.stopSleepInBed(true, true);
+-        }
+-
+-        if (p_265564_ == this.level()) {
+-            this.connection.teleport(p_265424_, p_265680_, p_265312_, p_265059_, p_265266_, p_265192_);
+-        } else {
+-            this.teleportTo(p_265564_, p_265424_, p_265680_, p_265312_, p_265059_, p_265266_);
+-        }
+-
+-        this.setYHeadRot(p_265059_);
+-        return true;
++        var cause = this.teleportToS$cause.getAndSet(PlayerTeleportEvent.TeleportCause.UNKNOWN);
++        if (cause == PlayerTeleportEvent.TeleportCause.COMMAND) {
++            ServerLevel source = this.serverLevel();
++            if (source.youer$unloaded || p_265564_.youer$unloaded || this.isRemoved() || this.connection.isDisconnected()) return false;
++            var target = new Location(p_265564_.getWorld(), p_265424_, p_265680_, p_265312_, p_265059_, p_265266_);
++            if (!this.getBukkitEntity().youer$commandTeleport(target, p_265192_)) return false;
++            if (this.serverLevel() == source) {
++                source.getChunkSource().addRegionTicket(TicketType.POST_TELEPORT, this.chunkPosition(), 1, this.getId());
++            }
++            this.setYHeadRot(this.getYRot());
++            return true;
++        }
++
++        ChunkPos chunkpos = new ChunkPos(BlockPos.containing(p_265424_, p_265680_, p_265312_));
++        p_265564_.getChunkSource().addRegionTicket(TicketType.POST_TELEPORT, chunkpos, 1, this.getId());
++        this.stopRiding();
++        if (this.isSleeping()) {
++            this.stopSleepInBed(true, true);
++        }
++
++        if (p_265564_ == this.level()) {
++            if (!this.connection.teleport(p_265424_, p_265680_, p_265312_, p_265059_, p_265266_, p_265192_, cause)) return false;
++        } else {
++            this.teleportTo$cause.set(cause);
++            try {
++                this.teleportTo(p_265564_, p_265424_, p_265680_, p_265312_, p_265059_, p_265266_);
++            } finally {
++                this.teleportTo$cause.set(PlayerTeleportEvent.TeleportCause.UNKNOWN);
++            }
++            if (this.level() != p_265564_ || this.isRemoved() || this.connection.isDisconnected()) return false;
++        }
++
++        this.setYHeadRot(this.getYRot());
++        return true;
 @@ -1440,6 +_,14 @@
      }
  

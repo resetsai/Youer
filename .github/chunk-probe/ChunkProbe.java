@@ -41,7 +41,7 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
     private boolean joined, reached, firstSent, lastSent, firstDropped, ticking, sawSpawnCheck;
 
     private World warpWorld;
-    private int warpStep, worldChanges, warpTeleports, warpLogins, warpJoins;
+    private int warpStep, worldChanges, warpTeleports, warpLogins, warpJoins, commandTeleports, entityCommands;
     private org.bukkit.entity.Player unloadingPlayer;
     private int deaths, positions, completedRespawns, movedAfterRespawn, respawnJoins, respawnQuits;
     private org.bukkit.entity.Player sessionPlayer;
@@ -216,7 +216,8 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
         var player = unloadingPlayer;
         unloadingPlayer = null;
         require(!Bukkit.unloadWorld(warpWorld, false), "Recursive unload was admitted");
-        require(player.teleport(new Location(warpWorld, 7.5, 90, 7.5)), "Approved transfer failed");
+        Bukkit.dispatchCommand(Bukkit.getConsoleSender(), "minecraft:teleport WarpCI 813.5 90 120.5");
+        require(commandTeleports == 2 && player.getWorld() == warpWorld, "Approved command redirect failed");
     }
 
     private void prepareWarp() {
@@ -240,8 +241,21 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
     }
 
     @EventHandler public void warpEvent(org.bukkit.event.player.PlayerTeleportEvent event) {
-        if (event.getPlayer().getName().equals("WarpCI") && event.getTo() != null
-                && event.getTo().getWorld() == warpWorld) ++warpTeleports;
+        if (!event.getPlayer().getName().equals("WarpCI") || event.getTo() == null) return;
+        if (event.getCause() == org.bukkit.event.player.PlayerTeleportEvent.TeleportCause.COMMAND) {
+            if (++commandTeleports == 1) {
+                var flags = event.getRelativeTeleportationFlags();
+                require(flags.contains(io.papermc.paper.entity.TeleportFlag.Relative.X)
+                        && !flags.contains(io.papermc.paper.entity.TeleportFlag.Relative.Y)
+                        && !flags.contains(io.papermc.paper.entity.TeleportFlag.Relative.Z), "Wrong command flags " + flags);
+                event.setCancelled(true);
+            } else {
+                require(commandTeleports == 2 && event.getTo().getWorld() == world && event.getTo().getX() == 814.5,
+                        "Wrong command event order or mod edit");
+                event.setTo(new Location(warpWorld, 7.5, 90, 7.5));
+            }
+        }
+        if (event.getTo().getWorld() == warpWorld) ++warpTeleports;
     }
 
     @EventHandler public void changed(org.bukkit.event.player.PlayerChangedWorldEvent event) {
@@ -256,6 +270,10 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
             warpStep = 2;
             later(1, () -> {
                 checkOwner(player, world, warpWorld);
+                var original = player.getLocation();
+                Bukkit.dispatchCommand(Bukkit.getConsoleSender(), "minecraft:teleport WarpCI ~1 90 140.5 ~12 5");
+                Bukkit.dispatchCommand(Bukkit.getConsoleSender(), "minecraft:teleport WarpCI 812.5 90 120.5");
+                require(commandTeleports == 1 && player.getLocation().equals(original), "Veto moved player or lost cause");
                 require(!player.teleport(new Location(warpWorld, 7.5, 90, 7.5)), "Join veto reported success");
                 checkOwner(player, world, warpWorld);
                 require(worldChanges == 0 && warpTeleports == 1, "Event on rejected transfer");
@@ -556,6 +574,11 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
     }
 
     @EventHandler public void teleported(EntityTeleportEvent event) {
+        if (event.getEntity().getScoreboardTags().contains("probe-command-deny")) {
+            ++entityCommands;
+            event.setCancelled(true);
+            return;
+        }
         if (!event.getEntity().equals(stand)) return;
         if (!Bukkit.isPrimaryThread()) badThread = true;
         if (++teleports == 1) event.setCancelled(true);
@@ -693,6 +716,13 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
             }
             actor.removeScoreboardTag(tag);
         }
+        actor.addScoreboardTag("probe-command-deny");
+        actor.setVelocity(new org.bukkit.util.Vector(0.0, 0.125, 0.0));
+        Bukkit.dispatchCommand(Bukkit.getConsoleSender(), "minecraft:teleport " + uuid + " 136.5 90 136.5 facing 137 90 137");
+        require(entityCommands == 1 && extra.getEntity(uuid) == actor && actor.getVelocity().getY() == 0.125,
+                "Canceled command affected the source actor");
+        actor.removeScoreboardTag("probe-command-deny");
+        actor.setVelocity(new org.bukkit.util.Vector());
         actor.addScoreboardTag("probe-fail-leave");
         require(actor.teleport(destination) && actor.isValid() && world.getEntity(uuid) == actor
                 && extra.getEntity(uuid) == null && actor.getLocation().getYaw() == destination.getYaw()

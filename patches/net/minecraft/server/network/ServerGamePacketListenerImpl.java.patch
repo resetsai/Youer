@@ -911,7 +911,7 @@
  
              return true;
          } else {
-@@ -999,11 +_,88 @@
+@@ -999,11 +_,89 @@
          return false;
      }
  
@@ -931,6 +931,7 @@
      }
  
      public void teleport(double p_9781_, double p_9782_, double p_9783_, float p_9784_, float p_9785_, Set<RelativeMovement> p_9786_) {
++        var cause = this.teleport$cause.getAndSet(PlayerTeleportEvent.TeleportCause.UNKNOWN);
 +        org.bukkit.entity.Player player = this.getCraftPlayer();
 +        org.bukkit.Location from = player.getLocation();
 +        double x = p_9781_;
@@ -951,7 +952,7 @@
 +            for (RelativeMovement relativeArgument : p_9786_) {
 +                relativeFlags.add(org.bukkit.craftbukkit.entity.CraftPlayer.toApiRelativeFlag(relativeArgument));
 +            }
-+            PlayerTeleportEvent event = new PlayerTeleportEvent(player, from.clone(), to.clone(), teleport$cause.getAndSet(PlayerTeleportEvent.TeleportCause.UNKNOWN), java.util.Set.copyOf(relativeFlags));
++            PlayerTeleportEvent event = new PlayerTeleportEvent(player, from.clone(), to.clone(), cause, java.util.Set.copyOf(relativeFlags));
 +            // Paper end - Teleport API
 +            this.cserver.getPluginManager().callEvent(event);
 +            if (event.isCancelled() || !to.equals(event.getTo())) {
@@ -1009,8 +1010,8 @@
 +        this.lastPosX = this.awaitingPositionFromClient.x;
 +        this.lastPosY = this.awaitingPositionFromClient.y;
 +        this.lastPosZ = this.awaitingPositionFromClient.z;
-+        this.lastYaw = f;
-+        this.lastPitch = f1;
++        this.lastYaw = p_9784_;
++        this.lastPitch = p_9785_;
 +        // CraftBukkit end
 +
          this.awaitingTeleportTime = this.tickCount;

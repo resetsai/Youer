@@ -14,7 +14,7 @@
      ) throws CommandSyntaxException {
 +        net.neoforged.neoforge.event.entity.EntityTeleportEvent.TeleportCommand event = net.neoforged.neoforge.event.EventHooks.onEntityTeleportCommand(p_139016_, p_139018_, p_139019_, p_139020_);
 +        if (event.isCanceled()) {
-+             return;
++            return;
 +        }
 +        p_139018_ = event.getTargetX();
 +        p_139019_ = event.getTargetY();
@@ -23,3 +23,14 @@
          BlockPos blockpos = BlockPos.containing(p_139018_, p_139019_, p_139020_);
          if (!Level.isInSpawnableBounds(blockpos)) {
              throw INVALID_POSITION.create();
+@@ -277,5 +_,9 @@
+             float f = Mth.wrapDegrees(p_139022_);
+             float f1 = Mth.wrapDegrees(p_139023_);
+-            if (p_139016_.teleportTo(p_139017_, p_139018_, p_139019_, p_139020_, p_139021_, f, f1)) {
++            if (p_139016_.teleportTo(p_139017_, p_139018_, p_139019_, p_139020_, p_139021_, f, f1,
++                    org.bukkit.event.player.PlayerTeleportEvent.TeleportCause.COMMAND)) {
++                // A dimension change can replace the native entity behind the stable Bukkit wrapper.
++                p_139016_ = p_139016_.getBukkitEntity().getHandleRaw();
++                if (p_139016_.isRemoved()) return;
+                 if (p_139024_ != null) {
+                     p_139024_.perform(p_139015_, p_139016_);
