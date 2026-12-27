@@ -55,12 +55,18 @@ abstract class ServerChunkCacheMixin extends ChunkSource implements ChunkSystemS
     @Unique
     private final ConcurrentLong2ReferenceChainedHashTable<LevelChunk> fullChunks = new ConcurrentLong2ReferenceChainedHashTable<>();
 
+    // Only the owning server thread uses this direct-mapped cache. Every FULL transition
+    // invalidates its slot before listeners can observe the next residency state.
+    @Unique
+    private final LevelChunk[] youer$nearbyFull = new LevelChunk[32 * 32];
+
     @Unique
     private long chunksTicked;
 
     @Override
     public final void moonrise$setFullChunk(final int chunkX, final int chunkZ, final LevelChunk chunk) {
         final long key = CoordinateUtils.getChunkKey(chunkX, chunkZ);
+        this.youer$nearbyFull[(chunkX & 31) | ((chunkZ & 31) << 5)] = chunk;
         if (chunk == null) {
             this.fullChunks.remove(key);
         } else {
@@ -70,7 +76,15 @@ abstract class ServerChunkCacheMixin extends ChunkSource implements ChunkSystemS
 
     @Override
     public final LevelChunk moonrise$getFullChunkIfLoaded(final int chunkX, final int chunkZ) {
-        return this.fullChunks.get(CoordinateUtils.getChunkKey(chunkX, chunkZ));
+        if (!this.level.getServer().isSameThread()) {
+            return this.fullChunks.get(CoordinateUtils.getChunkKey(chunkX, chunkZ));
+        }
+        final int index = (chunkX & 31) | ((chunkZ & 31) << 5);
+        LevelChunk chunk = this.youer$nearbyFull[index];
+        if (chunk != null && chunk.getPos().x == chunkX && chunk.getPos().z == chunkZ) return chunk;
+        chunk = this.fullChunks.get(CoordinateUtils.getChunkKey(chunkX, chunkZ));
+        if (chunk != null) this.youer$nearbyFull[index] = chunk;
+        return chunk;
     }
 
     @Unique
@@ -138,7 +152,7 @@ abstract class ServerChunkCacheMixin extends ChunkSource implements ChunkSystemS
     public ChunkAccess getChunk(final int chunkX, final int chunkZ, final ChunkStatus toStatus,
                                 final boolean load) {
         if (toStatus == ChunkStatus.FULL) {
-            final LevelChunk ret = this.fullChunks.get(CoordinateUtils.getChunkKey(chunkX, chunkZ));
+            final LevelChunk ret = this.moonrise$getFullChunkIfLoaded(chunkX, chunkZ);
 
             if (ret != null) {
                 return ret;
@@ -157,7 +171,7 @@ abstract class ServerChunkCacheMixin extends ChunkSource implements ChunkSystemS
     @Override
     @Overwrite
     public LevelChunk getChunkNow(final int chunkX, final int chunkZ) {
-        final LevelChunk ret = this.fullChunks.get(CoordinateUtils.getChunkKey(chunkX, chunkZ));
+        final LevelChunk ret = this.moonrise$getFullChunkIfLoaded(chunkX, chunkZ);
         if (!PlatformHooks.get().hasCurrentlyLoadingChunk()) {
             return ret;
         }

@@ -189,6 +189,17 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
         require(world.getPluginChunkTickets().get(this).size() == 2, "Unexpected plugin ticket count");
         require(Arrays.stream(world.getLoadedChunks()).anyMatch(c -> c.getX() == 63 && c.getZ() == 64), "Loaded chunk missing");
         require(source.isEntitiesLoaded(), "Missing entity snapshot");
+        var first = world.getChunkAtAsync(63, 64, false, false);
+        require(first.isDone() && first.join() != null, "Warm lookup was deferred");
+        first.obtrudeValue(null);
+        require(world.getChunkAtAsync(63, 64, false, false).getNow(null) != null, "Shared mutable future");
+        // Collide two positions in the direct-mapped cache, including a negative coordinate.
+        Chunk alias = world.getChunkAt(-1, 64);
+        for (int repeat = 0; repeat < 32; ++repeat) {
+            require(world.getChunkAtAsync(63, 64, false, false).getNow(null).getX() == 63, "Positive cache alias");
+            require(world.getChunkAtAsync(-1, 64, false, false).getNow(null).getX() == -1, "Negative cache alias");
+        }
+        world.unloadChunkRequest(alias.getX(), alias.getZ());
         NamespacedKey entityKey = new NamespacedKey(this, "entity");
         if (write) {
             stand = world.spawn(new Location(world, 1031.5, 107, 1030.5), ArmorStand.class);
@@ -257,6 +268,8 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
             getLogger().info("CHUNK_PROBE Bukkit loads=" + loads + " unloads=" + unloads
                     + " entityLoads=" + entityLoads + " entityUnloads=" + entityUnloads + " teleports=" + teleports);
             require(!badThread, "An event was delivered off the main thread");
+            require(!world.isChunkLoaded(63, 64) && world.isChunkGenerated(63, 64), "Stale cache or missing generated chunk");
+            require(!world.isChunkGenerated(8192, 8192), "Missing terrain reported as generated");
             require(loads == 1 && unloads == 1 && entityLoads == 1 && entityUnloads == 1, "Unbalanced chunk events");
             if (write) getLogger().info("CHUNK_PROBE LOGIN_READY");
             else complete();

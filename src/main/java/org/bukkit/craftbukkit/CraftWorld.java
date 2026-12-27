@@ -306,7 +306,7 @@ public class CraftWorld extends CraftRegionAccessor implements World {
     @Override
     public Chunk getChunkAt(int x, int z) {
         net.minecraft.world.level.chunk.LevelChunk chunk = (net.minecraft.world.level.chunk.LevelChunk) this.world.getChunk(x, z, ChunkStatus.FULL, true);
-        return new CraftChunk(chunk);
+        return chunk.youer$getBukkitChunk();
     }
 
     @NotNull
@@ -339,10 +339,19 @@ public class CraftWorld extends CraftRegionAccessor implements World {
 
     @Override
     public boolean isChunkGenerated(int x, int z) {
+        if (this.isChunkLoaded(x, z)) return true;
+        if ((Object)this.world instanceof ChunkSystemServerLevel level) {
+            ChunkAccess present = level.moonrise$getAnyChunkIfLoaded(x, z);
+            if (present != null) return present.getPersistedStatus() == ChunkStatus.FULL;
+        }
         try {
-            return this.isChunkLoaded(x, z) || this.world.getChunkSource().chunkMap.read(new ChunkPos(x, z)).get().isPresent();
-        } catch (InterruptedException | ExecutionException ex) {
-            throw new RuntimeException(ex);
+            var data = this.world.getChunkSource().chunkMap.read(new ChunkPos(x, z)).get();
+            return data.isPresent() && ChunkStatus.byName(data.get().getString("Status")) == ChunkStatus.FULL;
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            throw new RuntimeException(interrupted);
+        } catch (ExecutionException ex) {
+            throw new RuntimeException(ex.getCause());
         }
     }
 
@@ -351,7 +360,7 @@ public class CraftWorld extends CraftRegionAccessor implements World {
         if ((Object)this.world instanceof ChunkSystemServerLevel level) {
             var loaded = level.moonrise$getLoadedChunks();
             Chunk[] chunks = new Chunk[loaded.size()];
-            for (int i = 0; i < chunks.length; ++i) chunks[i] = new CraftChunk(loaded.getUnchecked(i).chunk());
+            for (int i = 0; i < chunks.length; ++i) chunks[i] = loaded.getUnchecked(i).chunk().youer$getBukkitChunk();
             return chunks;
         }
         Long2ObjectLinkedOpenHashMap<ChunkHolder> chunks = this.world.getChunkSource().chunkMap.visibleChunkMap;
@@ -2444,7 +2453,7 @@ public class CraftWorld extends CraftRegionAccessor implements World {
         if (this.world.getServer().isSameThread()) {
             net.minecraft.world.level.chunk.LevelChunk immediate = chunkSource.getChunkAtIfLoadedImmediately(x, z);
             if (immediate != null) {
-                return java.util.concurrent.CompletableFuture.completedFuture(new CraftChunk(immediate));
+                return java.util.concurrent.CompletableFuture.completedFuture(immediate.youer$getBukkitChunk());
             }
         }
 
@@ -2463,7 +2472,7 @@ public class CraftWorld extends CraftRegionAccessor implements World {
                     try {
                         if (access instanceof net.minecraft.world.level.chunk.LevelChunk chunk) {
                             chunkSource.addRegionTicket(TicketType.PLUGIN, chunk.getPos(), 0, Unit.INSTANCE);
-                            ret.complete(new CraftChunk(chunk));
+                            ret.complete(chunk.youer$getBukkitChunk());
                         } else if (!gen && access == null) {
                             ret.complete(null);
                         } else {
@@ -2509,7 +2518,7 @@ public class CraftWorld extends CraftRegionAccessor implements World {
         io.papermc.paper.util.MCUtil.scheduleChunkLoads(this.world, java.util.List.of(new ChunkPos(x, z)), chunk -> {
             if (chunk instanceof net.minecraft.world.level.chunk.LevelChunk levelChunk) {
                 this.addTicket(x, z); // Paper keeps the chunk loaded after a successful async request
-                ret.complete(new CraftChunk(levelChunk));
+                ret.complete(levelChunk.youer$getBukkitChunk());
             } else {
                 ret.complete(null);
             }
