@@ -10,6 +10,7 @@ import select
 import socket
 import statistics
 import struct
+import subprocess
 import tempfile
 import threading
 import time
@@ -294,11 +295,28 @@ def summarize(output, clients):
     return dict(samples=samples, clients=clients, summary=summary)
 
 
+def variants(args, driver):
+    if args.control:
+        for index in range(args.pairs):
+            order = ("control", "youer")
+            if (index % 2 == 1) != args.reverse:
+                order = order[::-1]
+            for flavor in order:
+                yield flavor, "/pair" + str(index + 1)
+    else:
+        entries = SERVERS[driver]
+        for flavor in (reversed(entries) if args.reverse else entries):
+            if not args.servers or flavor in args.servers:
+                yield flavor, ""
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--accept-eula", required=True, action="store_true",
                         help="You must have agreed to https://aka.ms/MinecraftEULA")
     parser.add_argument("--original", type=Path)
+    parser.add_argument("--control", type=Path, help="Pair this Moonrise Youer build with --youer, alternating order")
+    parser.add_argument("--pairs", type=int, default=3, choices=range(1, 9))
     parser.add_argument("--profile", action="store_true", help="Collect diagnostic profiles outside comparative runs")
     parser.add_argument("--drivers", nargs="+", choices=tuple(SERVERS), default=tuple(SERVERS))
     parser.add_argument("--reverse", action="store_true", help="Reverse the JVM order in each driver")
@@ -307,23 +325,24 @@ def main():
     parser.add_argument("--servers", choices=("youer", "original", "paper", "purpur", "neoforge"), nargs="+")
     parser.add_argument("--layout", choices=("dense", "spread"), nargs="+", default=("spread", "dense"))
     args = parser.parse_args()
-    if not args.original and (not args.servers or "original" in args.servers):
+    if args.control and (args.profile or args.servers or args.original):
+        parser.error("--control runs only the two supplied jars without JFR")
+    if not args.control and not args.original and (not args.servers or "original" in args.servers):
         parser.error("--original is required when the baseline is selected")
     args.rounds, args.side = 0, 0
     destination = Path("players-profile.json" if args.profile else "players-results.json")
     environment = dict(cpu=os.cpu_count(), platform=platform.platform(), commit=os.getenv("GITHUB_SHA"),
-                       players=CLIENTS, profiled=args.profile, reverse=args.reverse, entities=CLIENTS * PER_CLIENT, distance=4, seed=417109)
+                       players=CLIENTS, profiled=args.profile, reverse=args.reverse, entities=CLIENTS * PER_CLIENT, distance=4,
+                       seed=417109, pairs=args.pairs if args.control else None, drivers=args.drivers, layouts=args.layout,
+                       java=subprocess.check_output(["java", "-version"], stderr=subprocess.STDOUT, text=True))
     if Path("/proc/cpuinfo").exists():
         environment["model"] = next(line for line in Path("/proc/cpuinfo").read_text().splitlines() if line.startswith("model name"))
     print("PLAYERS ENV", environment, flush=True)
     results, failures = {}, []
     for layout in args.layout:
         for driver in args.drivers:
-            variants = SERVERS[driver]
-            for flavor in (reversed(variants) if args.reverse else variants):
-                if args.servers and flavor not in args.servers:
-                    continue
-                label = f"{layout}/{driver}/{flavor}"
+            for flavor, suffix in variants(args, driver):
+                label = f"{layout}/{driver}/{flavor}{suffix}"
                 print("PLAYERS START", label, flush=True)
                 entry = results[label] = {}
                 try:
@@ -333,7 +352,8 @@ def main():
                         clients = Clients(root, layout == "dense")
                         settings = ("-Dbench.players=true", "-Dbench.dense=" + str(clients.dense).lower(),
                                     "-Dbench.session=" + clients.token)
-                        output = run(root, launch, flavor, "players", args, settings, clients=clients)
+                        server = "youer" if flavor == "control" else flavor
+                        output = run(root, launch, server, "players", args, settings, clients=clients)
                         entry.update(summarize(output, clients.results))
                         if args.profile:
                             for values in entry["summary"].values():
@@ -349,7 +369,9 @@ def main():
                               "removed", sum(row["removed"] for row in clients.results),
                               "paired_again", sum(row["paired_again"] for row in clients.results),
                               "before_chunk", early, flush=True)
-                        if early and flavor == "youer":
+                        if args.control and any(not data["comparable"] for data in entry["summary"].values()):
+                            raise AssertionError("Unmatched packets or movement between controls")
+                        if early and server == "youer":
                             raise AssertionError("Entity spawn before its chunk")
                         for phase, values in entry["summary"].items():
                             print("PLAYERS RESULT", label, phase, values, flush=True)
@@ -361,6 +383,23 @@ def main():
                     destination.write_text(json.dumps(dict(environment=environment, results=results), indent=2) + "\n")
     if failures:
         raise SystemExit(f"Incomplete or invalid runs: {failures}")
+    if args.control:
+        # Keep every sample and paired ratio. Do not mix machines or layouts.
+        for layout in args.layout:
+            for driver in args.drivers:
+                def pair(flavor, n):
+                    return results[f"{layout}/{driver}/{flavor}/pair{n}"]
+                for phase in pair("youer", 1)["summary"]:
+                    for metric in ("p50_ms", "p95_ms", "main_ms_tick", "cpu_ms_tick", "main_bytes_tick"):
+                        ratios = []
+                        for n in range(1, args.pairs + 1):
+                            old, new = pair("control", n), pair("youer", n)
+                            if old["jar_sha256"] == new["jar_sha256"]:
+                                raise AssertionError("Identical binaries in paired comparison")
+                            ratios.append(new["summary"][phase][metric] / old["summary"][phase][metric])
+                        print("PAIRED", layout, driver, phase, metric,
+                              "new/control", [round(r, 4) for r in ratios],
+                              "median", round(statistics.median(ratios), 4), flush=True)
 
 
 if __name__ == "__main__":
