@@ -1,0 +1,12 @@
+--- a/net/minecraft/world/level/levelgen/synth/PerlinNoise.java
++++ b/net/minecraft/world/level/levelgen/synth/PerlinNoise.java
+@@ -190,4 +_,8 @@
+ 
+     public static double wrap(double p_75407_) {
+-        return p_75407_ - (double)Mth.lfloor(p_75407_ / 3.3554432E7 + 0.5) * 3.3554432E7;
++        // Test the rounded offset, including values within one ulp of a
++        // period boundary. They need the same wrap as the vanilla expression.
++        double period = p_75407_ / 3.3554432E7 + 0.5;
++        if (period >= 0.0 && period < 1.0) return p_75407_;
++        return p_75407_ - (double)Mth.lfloor(period) * 3.3554432E7;
+     }

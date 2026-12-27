@@ -6,6 +6,34 @@
      private final Map<DensityFunction, DensityFunction> wrapped = new HashMap<>();
 +    private final java.util.function.Function<DensityFunction, DensityFunction> youer$wrapNew = this::wrapNew;
      private final Long2IntMap preliminarySurfaceLevel = new Long2IntOpenHashMap();
+@@ -283,3 +_,5 @@
+     public void selectCellYZ(int p_188811_, int p_188812_) {
+-        this.interpolators.forEach(p_209205_ -> p_209205_.selectCellYZ(p_188811_, p_188812_));
++        for (int i = 0, size = this.interpolators.size(); i < size; ++i) {
++            this.interpolators.get(i).selectCellYZ(p_188811_, p_188812_);
++        }
+         this.fillingCell = true;
+@@ -299,3 +_,5 @@
+         this.inCellY = p_209192_ - this.cellStartBlockY;
+-        this.interpolators.forEach(p_209238_ -> p_209238_.updateForY(p_209193_));
++        for (int i = 0, size = this.interpolators.size(); i < size; ++i) {
++            this.interpolators.get(i).updateForY(p_209193_);
++        }
+     }
+@@ -304,3 +_,5 @@
+         this.inCellX = p_209231_ - this.cellStartBlockX;
+-        this.interpolators.forEach(p_209229_ -> p_209229_.updateForX(p_209232_));
++        for (int i = 0, size = this.interpolators.size(); i < size; ++i) {
++            this.interpolators.get(i).updateForX(p_209232_);
++        }
+     }
+@@ -310,3 +_,5 @@
+         this.interpolationCounter++;
+-        this.interpolators.forEach(p_209188_ -> p_209188_.updateForZ(p_209243_));
++        for (int i = 0, size = this.interpolators.size(); i < size; ++i) {
++            this.interpolators.get(i).updateForZ(p_209243_);
++        }
+     }
 @@ -349,4 +_,4 @@
  
      protected DensityFunction wrap(DensityFunction p_209214_) {

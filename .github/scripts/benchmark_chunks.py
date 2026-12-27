@@ -146,14 +146,22 @@ def profile(path, require_worker=True):
         if event["type"] == "jdk.ExecutionSample":
             thread = (value.get("sampledThread") or {}).get("javaName") or "other"
             group = "main" if thread == "Server thread" else "worker" if "Worker" in thread else "other"
-            categories[group + "_leaf"][name(frames[0])] += 1
-            categories[group + "_inclusive"].update(set(map(name, frames)))
+            methods = list(map(name, frames))
+            categories[group + "_leaf"][methods[0]] += 1
+            categories[group + "_inclusive"].update(set(methods))
+            if len(methods) > 1:
+                categories[group + "_caller"][methods[1] + " -> " + methods[0]] += 1
         else:
             categories["allocation_bytes"][value["objectClass"]["name"]] += value["weight"]
             thread = (value.get("eventThread") or {}).get("javaName") or "other"
-            caller = next((name(f) for f in frames if name(f).startswith(
-                ("ca.spottedleaf.", "net.minecraft.", "net.neoforged.", "org.bukkit.", "com.mohistmc.", "org.spigotmc.", "io.papermc."))), None)
+            code = ("ca.spottedleaf.", "net.minecraft.", "net.neoforged.", "org.bukkit.",
+                    "com.mohistmc.", "org.spigotmc.", "io.papermc.")
+            callers = (method for method in map(name, frames) if method.startswith(code))
+            caller = next(callers, None)
             if caller:
+                parent = next((method for method in callers if method != caller), None)
+                if parent:
+                    categories["allocation_call_bytes"][parent + " -> " + caller] += value["weight"]
                 categories["allocation_site_bytes"][caller] += value["weight"]
                 if thread == "Server thread":
                     categories["main_allocation_site_bytes"][caller] += value["weight"]

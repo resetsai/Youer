@@ -45,7 +45,34 @@ final class TerrainCheck {
     private ChunkStatus stage;
 
     TerrainCheck() {
+        if (write) checkWrap();
         NeoForge.EVENT_BUS.addListener(this::loaded);
+    }
+
+    private static void verifyWrap(double x) {
+        double reference = x - (double)net.minecraft.util.Mth.lfloor(x / 3.3554432E7 + 0.5) * 3.3554432E7;
+        double actual = net.minecraft.world.level.levelgen.synth.PerlinNoise.wrap(x);
+        if (Double.doubleToLongBits(reference) != Double.doubleToLongBits(actual)) {
+            throw new AssertionError("Perlin wrap differs at " + Double.toHexString(x));
+        }
+    }
+
+    private static void checkWrap() {
+        for (double value : new double[] {0.0, -0.0, Double.MIN_VALUE, -Double.MIN_VALUE,
+                Double.MAX_VALUE, -Double.MAX_VALUE, Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY, Double.NaN}) {
+            verifyWrap(value);
+        }
+        for (int k = -128; k <= 128; ++k) {
+            double edge = (k + 0.5) * 3.3554432E7;
+            verifyWrap(Math.nextDown(edge));
+            verifyWrap(edge);
+            verifyWrap(Math.nextUp(edge));
+        }
+        var random = new java.util.Random(417109L);
+        for (int i = 0; i < 100_000; ++i) {
+            verifyWrap(Double.longBitsToDouble(random.nextLong()));
+            verifyWrap((random.nextDouble() - 0.5) * 60_000_000);
+        }
     }
 
     private void loaded(ChunkEvent.Load event) {

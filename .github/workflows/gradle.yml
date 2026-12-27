@@ -72,6 +72,34 @@ jobs:
         chmod +x ./gradlew
         ./gradlew setup
 
+    - name: Locate generated density and tick patch anchors
+      run: |
+        python3 - <<'PY'
+        import pathlib, zipfile
+        lookups = {
+            'world/level/levelgen/DensityFunctions.java': ['double[] adouble = new double[p_208414_', 'this.argument2.fillArray(adouble'],
+            'server/level/ServerLevel.java': ['.isRandomlyTicking()', 'levelchunksection =', 'levelchunksection.getBlockState'],
+            'world/level/chunk/LevelChunkSection.java': ['this.tickingFluidCount', 'this.tickingBlockCount'],
+            'world/level/levelgen/synth/ImprovedNoise.java': ['private int p(', 'public ImprovedNoise('],
+            'server/commands/TeleportCommand.java': ['performTeleport(', '.teleportTo(', 'private static int teleport'],
+            'server/level/ServerPlayer.java': ['public void teleportTo(', 'public boolean teleportTo(', 'this.teleportTo(p_265564_'],
+        }
+        def inspect(name, data):
+            for i, line in enumerate(data.decode().splitlines(), 1):
+                for key in lookups[name]:
+                    if key in line:
+                        print('ANCHOR', name, i, key)
+        for base in [pathlib.Path('projects/youer/build'), pathlib.Path('build')]:
+            for path in base.rglob('*'):
+                if path.suffix not in ('.jar', '.zip') or not path.is_file() or not zipfile.is_zipfile(path): continue
+                with zipfile.ZipFile(path) as archive:
+                    for name in lookups:
+                        full = 'net/minecraft/' + name
+                        if full in archive.NameToInfo:
+                            print('ARCHIVE', path.name, name)
+                            inspect(name, archive.read(full))
+        PY
+
     - name: Build with Gradle Wrapper
       run: ./gradlew youerJar
 
@@ -159,7 +187,7 @@ jobs:
         python3 -u .github/scripts/benchmark_chunks.py --accept-eula \
           --youer projects/youer/build/libs/*-server.jar --fixtures projects/youer/build/benchmark \
           --original "$RUNNER_TEMP/original" --fixed "$RUNNER_TEMP/fixed" \
-          --servers youer paper purpur neoforge fixed original --original-neo-only --rounds 7 --side 10 --matched --direct --support --resident --reverse
+          --servers youer paper purpur neoforge fixed original --original-neo-only --rounds 7 --side 10 --matched --direct --support --resident
 
     - name: Check entity tracking and tick cost with six loopback players
       if: >-
@@ -169,7 +197,7 @@ jobs:
         ./gradlew --no-configuration-cache -I .github/chunk-probe/probe.gradle :youer:chunkBenchmarkJar
         python3 -u .github/scripts/check_players.py --accept-eula \
           --youer projects/youer/build/libs/*-server.jar --fixtures projects/youer/build/benchmark \
-          --original "$RUNNER_TEMP/original"
+          --original "$RUNNER_TEMP/original" --reverse
 
     - name: Preserve player samples
       if: always() && hashFiles('players-results.json') != ''
