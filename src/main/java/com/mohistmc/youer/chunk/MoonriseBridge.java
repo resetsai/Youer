@@ -29,9 +29,20 @@ public final class MoonriseBridge {
         if (relighting != null) relighting.close();
     }
 
+    public static <T> CompletableFuture<T> future() {
+        return new ManagedFuture<>();
+    }
+
+    /** Even a cache hit may be composed with another load that needs the tick thread. */
+    public static <T> CompletableFuture<T> completed(T value) {
+        ManagedFuture<T> result = new ManagedFuture<>();
+        result.complete(value);
+        return result;
+    }
+
     public <T> CompletableFuture<T> track() {
         if (closed) return CompletableFuture.failedFuture(closedError());
-        CompletableFuture<T> request = new CompletableFuture<>();
+        CompletableFuture<T> request = future();
         pending.add(request);
         request.whenComplete((ignored, error) -> pending.remove(request));
         if (closed) request.completeExceptionally(closedError());
@@ -280,24 +291,36 @@ public final class MoonriseBridge {
 
         @Override public <V> CompletableFuture<V> newIncompleteFuture() {
             ManagedFuture<V> child = new ManagedFuture<>();
-            if (root == null) root = new java.lang.ref.WeakReference<>(owner());
+            if (root == null && this instanceof Request<?> request) root = new java.lang.ref.WeakReference<>(request);
             child.root = root;
             return child;
         }
 
         private void pump(boolean interruptible, boolean timed, long deadline) {
             if (isDone()) return;
+            var server = net.minecraft.server.MinecraftServer.getServer();
+            if (server == null || !server.isSameThread()) return;
             Request<?> request = owner();
-            if (request == null || !request.scheduler.world.getServer().isSameThread()) return;
-            ChunkTaskScheduler.pushChunkWait(request.scheduler.world, request.x, request.z);
-            try {
-                if (!request.isDone() && !request.stopped()) request.resolveVisible();
-                request.scheduler.world.getChunkSource().mainThreadProcessor.managedBlock(() ->
-                        isDone() || request.stopped() || (timed && System.nanoTime() - deadline >= 0)
-                                || (interruptible && Thread.currentThread().isInterrupted()));
-                if (!isDone() && request.stopped()) completeExceptionally(closedError());
-            } finally {
-                ChunkTaskScheduler.popChunkWait();
+            if (request != null && !request.isDone()) {
+                ChunkTaskScheduler.pushChunkWait(request.scheduler.world, request.x, request.z);
+                try {
+                    if (!request.stopped()) request.resolveVisible();
+                    request.scheduler.world.getChunkSource().mainThreadProcessor.managedBlock(() ->
+                            isDone() || request.isDone() || request.stopped() || (timed && System.nanoTime() - deadline >= 0)
+                                    || (interruptible && Thread.currentThread().isInterrupted()));
+                    if (!isDone() && !request.isDone() && request.stopped()) completeExceptionally(closedError());
+                } finally {
+                    ChunkTaskScheduler.popChunkWait();
+                }
+            }
+
+            // A composed stage can depend on an entirely different world, including
+            // after its original world was released. Pump live chunk sources only.
+            if (!isDone()) {
+                server.youer$awaitChunks(() -> isDone() || server.hasStopped()
+                        || (timed && System.nanoTime() - deadline >= 0)
+                        || (interruptible && Thread.currentThread().isInterrupted()));
+                if (!isDone() && server.hasStopped()) completeExceptionally(closedError());
             }
         }
 

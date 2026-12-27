@@ -5,7 +5,6 @@ import com.google.common.base.Predicates;
 import com.mojang.serialization.Codec;
 import java.util.Arrays;
 import java.util.Collection;
-import java.util.Objects;
 import java.util.concurrent.locks.LockSupport;
 import java.util.function.BooleanSupplier;
 import java.util.function.Predicate;
@@ -121,9 +120,21 @@ public class CraftChunk implements Chunk {
 
     @Override
     public Entity[] getEntities() {
-        return com.mohistmc.youer.chunk.MoonriseBridge.loadedEntities(this.worldServer, new ChunkPos(this.x, this.z))
-                .stream().map(net.minecraft.world.entity.Entity::getBukkitEntity)
-                .filter(Objects::nonNull).toArray(Entity[]::new);
+        var level = (ca.spottedleaf.moonrise.patches.chunk_system.level.ChunkSystemServerLevel)(Object)this.worldServer;
+        var slices = com.mohistmc.youer.chunk.MoonriseBridge.entities(level, this.x, this.z);
+        if (slices == null) {
+            // Chunk#getEntities explicitly loads persisted entities, even for a cold handle.
+            slices = level.moonrise$getChunkTaskScheduler().chunkHolderManager.getOrCreateEntityChunk(this.x, this.z, false);
+        }
+        if (slices.isEmpty()) return new Entity[0];
+        var snapshot = slices.getAllEntities();
+        Entity[] result = new Entity[snapshot.size()];
+        int count = 0;
+        for (int i = 0; i < snapshot.size(); ++i) {
+            Entity entity = snapshot.get(i).getBukkitEntity();
+            if (entity != null) result[count++] = entity;
+        }
+        return count == result.length ? result : java.util.Arrays.copyOf(result, count);
     }
 
     @Override

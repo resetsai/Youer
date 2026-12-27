@@ -1091,7 +1091,7 @@ public abstract class CraftEntity implements org.bukkit.entity.Entity {
         location.checkFinite();
         final Location target = location.clone();
         final var flags = teleportFlags.clone();
-        final var result = new java.util.concurrent.CompletableFuture<Boolean>();
+        final var result = com.mohistmc.youer.chunk.MoonriseBridge.<Boolean>future();
         final var minecraft = this.server.getServer();
         if (minecraft.hasStopped()) return java.util.concurrent.CompletableFuture.completedFuture(false);
         try {

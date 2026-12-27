@@ -2422,7 +2422,7 @@ public class CraftWorld extends CraftRegionAccessor implements World {
         if (this.world.getServer().isSameThread()) {
             net.minecraft.world.level.chunk.LevelChunk immediate = chunkSource.getChunkAtIfLoadedImmediately(x, z);
             if (immediate != null) {
-                return java.util.concurrent.CompletableFuture.completedFuture(immediate.youer$getBukkitChunk());
+                return com.mohistmc.youer.chunk.MoonriseBridge.completed(immediate.youer$getBukkitChunk());
             }
         }
 

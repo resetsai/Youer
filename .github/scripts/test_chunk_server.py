@@ -107,6 +107,8 @@ def boot(root, phase, port, releases, migrate=False):
     if (process.returncode != 0 or errors or f"CHUNK_PROBE PASS {phase}" not in output
             or client_error is not None or (phase == "write" and "CHUNK_PROBE PLAYER" not in output)
             or (releases and f"CHUNK_PROBE CHUNKY {phase} 25" not in output)
+            or (releases and "CHUNK_PROBE COMPOSE" not in output)
+            or (phase == "read" and "CHUNK_PROBE COLD_ENTITIES" not in output)
             or (phase != "legacy" and "CHUNK_PROBE QUEUE" not in output)
             or (phase == "write" and "CHUNK_PROBE TRACKING" not in output)
             or required.difference(events) or any(event.startswith("FAIL") for event in events)

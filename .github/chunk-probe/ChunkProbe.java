@@ -159,6 +159,20 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
         World extra = Bukkit.createWorld(creator);
         require(extra != null && !extra.equals(world), "Failed to open secondary world");
         Block marker = extra.getBlockAt(7, 80, 7);
+        try {
+            var warm = extra.getChunkAtAsync(0, 0, true, false);
+            require(warm.isDone(), "Expected an immediate result");
+            var cross = warm.thenCompose(a -> extra.getChunkAtAsync(-80, -89, write, true));
+            require(cross.get(10, java.util.concurrent.TimeUnit.SECONDS) != null, "Warm to cold chain failed");
+            var switched = extra.getChunkAtAsync(-81, -89, write, false)
+                    .thenCompose(a -> world.getChunkAtAsync(-176, -105, write, true));
+            require(switched.get(10, java.util.concurrent.TimeUnit.SECONDS).getWorld().equals(world),
+                    "Cross-world chain failed");
+            world.unloadChunkRequest(-176, -105);
+            getLogger().info("CHUNK_PROBE COMPOSE");
+        } catch (Exception failure) {
+            throw new AssertionError("Composed chunk wait", failure);
+        }
         if (write) {
             marker.setType(Material.GOLD_BLOCK, false);
             require(Bukkit.unloadWorld(extra, true), "Cannot save and unload a plugin world");
@@ -239,6 +253,13 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
     }
 
     private void runMain() {
+        if (!write) {
+            Chunk cold = world.getChunkAt(-1, 64, false);
+            require(!cold.isEntitiesLoaded(), "Entity test position unexpectedly warm");
+            long count = Arrays.stream(cold.getEntities()).filter(entity -> entity.getScoreboardTags().contains("cold-probe")).count();
+            require(cold.isEntitiesLoaded() && count == 1, "Cold entity query returned " + count);
+            getLogger().info("CHUNK_PROBE COLD_ENTITIES");
+        }
         if (!Boolean.getBoolean("youer.probe.releases")) {
             checkQueue();
             return;
@@ -390,6 +411,12 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
         // Collide two positions in the direct-mapped cache, including a negative coordinate.
         Chunk alias = world.getChunkAt(-1, 64);
         require(world.loadChunk(-1, 64, false), "Cannot retain generated terrain");
+        if (write) {
+            var persisted = world.spawn(new Location(world, -7.5, 107, 1030.5), ArmorStand.class);
+            persisted.setGravity(false);
+            persisted.setPersistent(true);
+            persisted.addScoreboardTag("cold-probe");
+        }
         require(!world.loadChunk(8192, 8192, false), "Non-generating load created terrain");
         for (int repeat = 0; repeat < 32; ++repeat) {
             require(world.getChunkAtAsync(63, 64, false, false).getNow(null).getX() == 63, "Positive cache alias");

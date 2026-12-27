@@ -1512,7 +1512,7 @@
                  }
              }
          }
-@@ -1707,11 +_,37 @@
+@@ -1707,11 +_,50 @@
      }
  
      public ProfilerFiller getProfiler() {
@@ -1539,6 +1539,19 @@
 +    public synchronized void markWorldsDirty() {
 +        worldArrayMarker++;
 +    }
++    public void youer$awaitChunks(BooleanSupplier done) {
++        this.managedBlock(() -> {
++            if (done.getAsBoolean()) return true;
++            // The server's ordinary task poll may decline work once the tick budget
++            // expires. Explicit waits must keep advancing all live chunk queues.
++            for (ServerLevel level : this.getWorldArray()) {
++                var source = level.getChunkSource();
++                if (!source.youerRequests.isClosed() && source.pollTask() && done.getAsBoolean()) return true;
++            }
++            return done.getAsBoolean();
++        });
++    }
++
 +    private ServerLevel[] getWorldArray() {
 +        if (worldArrayMarker == worldArrayLast && worldArray != null)
 +            return worldArray;
