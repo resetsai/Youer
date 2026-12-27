@@ -203,10 +203,15 @@ public final class ProbeMod {
             } finally {
                 buffer.release();
             }
+            var packed = palette.pack(ids, net.minecraft.world.level.chunk.PalettedContainer.Strategy.SECTION_STATES);
+            if (packed.paletteEntries().size() != count || packed.storage().isPresent() != (count != 1)) {
+                throw new AssertionError("Wrong packed palette size at " + count);
+            }
             var copy = palette.copy();
             for (int i = 0; i < count; ++i) {
                 int x = i & 15, y = i >>> 8, z = (i >>> 4) & 15;
-                if (palette.get(x, y, z) != ids.byId(i) || copy.get(x, y, z) != ids.byId(i)
+                if (packed.paletteEntries().get(i) != ids.byId(i)
+                        || palette.get(x, y, z) != ids.byId(i) || copy.get(x, y, z) != ids.byId(i)
                         || decoded.get(x, y, z) != ids.byId(i)) {
                     throw new AssertionError("Palette alias at " + i + " of " + count);
                 }

@@ -1,0 +1,34 @@
+--- a/net/minecraft/world/level/chunk/PalettedContainer.java
++++ b/net/minecraft/world/level/chunk/PalettedContainer.java
+@@ -234,9 +_,28 @@
+         PalettedContainerRO.PackedData palettedcontainerro$packeddata;
+         try {
+-            HashMapPalette<T> hashmappalette = new HashMapPalette<>(p_188065_, this.data.storage.getBits(), this.dummyPaletteResize);
++            Data<T> current = this.data;
++            if (current.storage instanceof ZeroBitStorage && current.palette.getSize() == 1
++                    && p_188066_.calculateBitsForSerialization(p_188065_, 1) == 0) {
++                return new PalettedContainerRO.PackedData<>(List.of(current.palette.valueFor(0)), Optional.empty());
++            }
++            int bits = current.storage.getBits();
++            HashMapPalette<T> hashmappalette = new HashMapPalette<>(p_188065_, bits, this.dummyPaletteResize);
+             int i = p_188066_.size();
+             int[] aint = new int[i];
+-            this.data.storage.unpack(aint);
+-            swapPalette(aint, p_198178_ -> hashmappalette.idFor(this.data.palette.valueFor(p_198178_)));
++            current.storage.unpack(aint);
++            if (bits > 0 && bits <= 8 && i >= 256) {
++                // Preserve first-use order and omit unused entries. Map a local ID only once.
++                int[] remap = new int[1 << bits];
++                for (int index = 0; index < i; ++index) {
++                    int old = aint[index];
++                    int mapped = remap[old];
++                    if (mapped == 0) {
++                        remap[old] = mapped = hashmappalette.idFor(current.palette.valueFor(old)) + 1;
++                    }
++                    aint[index] = mapped - 1;
++                }
++            } else {
++                swapPalette(aint, id -> hashmappalette.idFor(current.palette.valueFor(id)));
++            }
+             int j = p_188066_.calculateBitsForSerialization(p_188065_, hashmappalette.getSize());
+             Optional<LongStream> optional;
