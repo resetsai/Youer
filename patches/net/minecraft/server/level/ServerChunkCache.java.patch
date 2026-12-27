@@ -208,7 +208,7 @@
                          levelchunk1.incrementInhabitedTime(j);
                          if (flag1 && (this.spawnEnemies || this.spawnFriendlies) && this.level.getWorldBorder().isWithinBounds(chunkpos)) {
                              NaturalSpawner.spawnForChunk(this.level, levelchunk1, naturalspawner$spawnstate, this.spawnFriendlies, this.spawnEnemies, flag);
-@@ -375,6 +_,8 @@
+@@ -376,6 +_,8 @@
  
              profilerfiller.popPush("broadcast");
              list.forEach(p_184022_ -> p_184022_.holder.broadcastChanges(p_184022_.chunk));

@@ -1,6 +1,7 @@
 // Standalone integration fixture. Never put test classes or plugin.yml in the server.
 gradle.projectsEvaluated {
-    def server = gradle.rootProject.project(':youer')
+    def server = gradle.rootProject.findProject(':youer')
+    if (server == null) return
     def fixture = gradle.rootProject.file('.github/chunk-probe')
     def compile = server.tasks.register('compileChunkProbe', JavaCompile) {
         source = server.fileTree(fixture) { include '*.java' }
