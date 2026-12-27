@@ -410,6 +410,9 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
         NamespacedKey key = new NamespacedKey(this, "persist");
         Block lamp = world.getBlockAt(1023, 100, 1030);
         Block neighbor = world.getBlockAt(1024, 100, 1030);
+        if (write) world.setBiome(1018, 114, 1030, org.bukkit.block.Biome.DESERT);
+        require(world.getBiome(1018, 114, 1030) == org.bukkit.block.Biome.DESERT, "Biome write lost");
+        require(world.getBiome(1010, 114, 1030) == org.bukkit.block.Biome.PLAINS, "Biome write leaked");
         if (write) {
             require(neighbor.getLightFromBlocks() == 0, "Unexpected initial block light");
             source.getPersistentDataContainer().set(key, PersistentDataType.INTEGER, 42);

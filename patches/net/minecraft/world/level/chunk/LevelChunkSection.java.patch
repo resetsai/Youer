@@ -67,14 +67,26 @@
                      this.nonEmptyBlockCount += p_204445_;
                      if (p_204444_.isRandomlyTicking()) {
                          this.tickingBlockCount += p_204445_;
-@@ -176,6 +_,12 @@
+@@ -176,6 +_,24 @@
      public Holder<Biome> getNoiseBiome(int p_204434_, int p_204435_, int p_204436_) {
          return this.biomes.get(p_204434_, p_204435_, p_204436_);
      }
 +
 +    // CraftBukkit start
 +    public void setBiome(int i, int j, int k, Holder<Biome> biome) {
-+        this.biomes.recreate().set(i, j, k, biome);
++        if (this.biomes instanceof PalettedContainer<Holder<Biome>> writable) {
++            writable.set(i, j, k, biome);
++            return;
++        }
++        // A mod can supply a read-only view. recreate() constructs an empty container.
++        var copy = this.biomes.recreate();
++        for (int y = 0; y < 4; ++y) {
++            for (int z = 0; z < 4; ++z) {
++                for (int x = 0; x < 4; ++x) copy.set(x, y, z, this.biomes.get(x, y, z));
++            }
++        }
++        copy.set(i, j, k, biome);
++        this.biomes = copy;
 +    }
 +    // CraftBukkit end
  

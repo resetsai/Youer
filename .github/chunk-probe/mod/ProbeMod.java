@@ -197,7 +197,7 @@ public final class ProbeMod {
         mark(valid ? "SEEDS" : "FAIL shared structure salt");
     }
 
-    private void verifyPalette() {
+    private void verifyPalette(ServerLevel level) {
         var ids = Block.BLOCK_STATE_REGISTRY;
         var air = net.minecraft.world.level.block.Blocks.AIR.defaultBlockState();
         var palette = new net.minecraft.world.level.chunk.PalettedContainer<>(
@@ -268,7 +268,7 @@ public final class ProbeMod {
                 || frozen[0] != 0x2222222222222210L || frozen[255] != 0x2222222222222222L) {
             throw new AssertionError("Reordered or aliased block section");
         }
-        var registry = probedLevel.registryAccess().registryOrThrow(net.minecraft.core.registries.Registries.BIOME);
+        var registry = level.registryAccess().registryOrThrow(net.minecraft.core.registries.Registries.BIOME);
         var names = new net.minecraft.nbt.ListTag();
         names.add(net.minecraft.nbt.StringTag.valueOf("minecraft:plains"));
         var biomes = new CompoundTag();
@@ -457,7 +457,7 @@ public final class ProbeMod {
                 mark(net.neoforged.fml.ModList.get().isLoaded("lithium") ? "LITHIUM" : "FAIL Lithium missing");
             }
             verifyStructureSeeds(level);
-            verifyPalette();
+            verifyPalette(level);
             referenceLists();
             storage(level);
             level.setChunkForced(LATE_CHUNK.x, LATE_CHUNK.z, true);
