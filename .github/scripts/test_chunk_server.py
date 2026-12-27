@@ -62,7 +62,7 @@ def boot(root, phase, port, releases, migrate=False):
     markers = [line for line in output.splitlines() if "CHUNK_PROBE" in line]
     print(*markers, sep="\n", flush=True)
     for line in output.splitlines():
-        if ("Multiverse-Core" in line or "Loaded configuration file for ModernFix" in line or
+        if ("Multiverse-Core" in line or "Chunky" in line or "Loaded configuration file for ModernFix" in line or
                 "lithium" in line.lower() and any(word in line for word in ("Loaded", "WARN", "ERROR", "disabled"))):
             print(line[:300])
     events = [line.split("CHUNK_PROBE MOD ")[1].strip() for line in markers if "CHUNK_PROBE MOD " in line]
@@ -80,6 +80,7 @@ def boot(root, phase, port, releases, migrate=False):
     print(f"NeoForge {phase}: {events} missing={sorted(required.difference(events))}")
     if (process.returncode != 0 or f"CHUNK_PROBE PASS {phase}" not in output
             or client_error is not None or (phase == "write" and "CHUNK_PROBE PLAYER" not in output)
+            or (releases and f"CHUNK_PROBE CHUNKY {phase} 25" not in output)
             or (phase != "legacy" and "CHUNK_PROBE QUEUE" not in output)
             or (phase == "write" and "CHUNK_PROBE TRACKING" not in output)
             or required.difference(events) or any(event.startswith("FAIL") for event in events)
@@ -105,7 +106,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--accept-eula", required=True, action="store_true",
                         help="You must have agreed to https://aka.ms/MinecraftEULA")
-    parser.add_argument("--releases", action="store_true", help="Include pinned Multiverse-Core, ModernFix and Lithium distributions")
+    parser.add_argument("--releases", action="store_true", help="Include pinned Chunky, Multiverse-Core, ModernFix and Lithium distributions")
     parser.add_argument("--legacy", type=Path, help="Original server jar or extracted artifact for a save migration test")
     parser.add_argument("server", type=Path)
     parser.add_argument("plugin", type=Path)

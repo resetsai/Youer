@@ -42,3 +42,6 @@ def install_releases(root):
              "lithium-neoforge-0.15.4%2Bmc1.21.1.jar",
              root / "mods/lithium.jar",
              "488f33216030c1cb0baa33e59de3d657d08d5795a6c2080c8c8bbbc133fc8757")
+    download("https://cdn.modrinth.com/data/fALzjamp/versions/P3y2MXnd/Chunky-Bukkit-1.4.40.jar",
+             root / "plugins/Chunky.jar",
+             "2a5477fc80f71012e15ade1ce34dbeb836e17623b28db112492c0f1443c09721")

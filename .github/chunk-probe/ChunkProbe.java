@@ -112,7 +112,15 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
         return true;
     }
 
-    @EventHandler public void loaded(ChunkLoadEvent event) { if (target(event.getChunk())) ++loads; }
+    private final java.util.BitSet generated = new java.util.BitSet(25);
+    @EventHandler public void loaded(ChunkLoadEvent event) {
+        var chunk = event.getChunk();
+        if (target(chunk)) ++loads;
+        if (chunk.getWorld().equals(world) && chunk.getX() >= 254 && chunk.getX() <= 258
+                && chunk.getZ() >= 254 && chunk.getZ() <= 258) {
+            generated.set((chunk.getX() - 254) * 5 + chunk.getZ() - 254);
+        }
+    }
     @EventHandler public void unloaded(ChunkUnloadEvent event) { if (target(event.getChunk())) ++unloads; }
     @EventHandler public void loaded(EntitiesLoadEvent event) { if (target(event.getChunk())) ++entityLoads; }
     @EventHandler public void unloaded(EntitiesUnloadEvent event) { if (target(event.getChunk())) ++entityUnloads; }
@@ -218,7 +226,50 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
     }
 
     private void runMain() {
-        if (Boolean.getBoolean("youer.probe.releases")) extraWorld();
+        if (!Boolean.getBoolean("youer.probe.releases")) {
+            checkQueue();
+            return;
+        }
+        extraWorld();
+        require(Bukkit.getPluginManager().isPluginEnabled("Chunky"), "Chunky missing");
+        if (write) {
+            for (int i = 0; i < 25; ++i) {
+                require(!world.isChunkGenerated(254 + i / 5, 254 + i % 5), "Chunky sample was already generated");
+            }
+            require(Bukkit.dispatchCommand(Bukkit.getConsoleSender(), "chunky start " + world.getName()
+                    + " square 4104 4104 32"), "Could not dispatch Chunky");
+            awaitChunky(0);
+        } else {
+            var samples = new ArrayList<CompletableFuture<Chunk>>();
+            for (int i = 0; i < 25; ++i) {
+                samples.add(world.getChunkAtAsync(254 + i / 5, 254 + i % 5, false, false));
+            }
+            CompletableFuture.allOf(samples.toArray(CompletableFuture[]::new)).whenComplete((ignored, failure) ->
+                    later(1, () -> {
+                        if (failure != null) throw new AssertionError(failure);
+                        for (int i = 0; i < 25; ++i) {
+                            Chunk chunk = samples.get(i).join();
+                            require(chunk != null && chunk.getX() == 254 + i / 5 && chunk.getZ() == 254 + i % 5,
+                                    "Lost Chunky sample " + i);
+                            world.unloadChunkRequest(chunk.getX(), chunk.getZ());
+                        }
+                        getLogger().info("CHUNK_PROBE CHUNKY read 25");
+                        checkQueue();
+                    }));
+        }
+    }
+
+    private void awaitChunky(int attempts) {
+        require(attempts < 120, "Chunky did not load the full selection " + generated);
+        if (generated.cardinality() < 25) {
+            later(5, () -> awaitChunky(attempts + 1));
+            return;
+        }
+        getLogger().info("CHUNK_PROBE CHUNKY write 25");
+        checkQueue();
+    }
+
+    private void checkQueue() {
         // Queue three requests for one cold holder. Cancel the middle one. The first
         // callback must be able to wait for its sibling without holding up the scheduler.
         var first = world.getChunkAtAsync(-96, -96, write, false);
