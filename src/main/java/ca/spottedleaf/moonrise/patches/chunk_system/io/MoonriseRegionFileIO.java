@@ -186,6 +186,11 @@ public final class MoonriseRegionFileIO {
             Thread.yield();
             failures = ConcurrentUtil.linearLongBackoff(failures, 125_000L, 5_000_000L); // 125us, 5ms
         }
+        final int failed = taskController.failedCoordinates.get();
+        if (failed != 0) {
+            LOGGER.error("Incomplete region flush for world '{}' ({}): {} unsaved coordinates remain in memory",
+                    WorldUtil.getWorldName(world), type, failed);
+        }
     }
 
     public static void partialFlush(final ServerLevel world, final int tasksRemaining) {
@@ -451,8 +456,9 @@ public final class MoonriseRegionFileIO {
     /** Completion covers compression and the region write. A subsequent flush is still required for fsync. */
     public static CompletableFuture<Void> writeAsync(final ServerLevel world, final int x, final int z,
                                                       final CompoundTag data, final RegionFileType type) {
-        // Keep cancellation local to this writer when several updates are coalesced.
-        return enqueueWrite(world, x, z, data, type, Priority.NORMAL, true).writeAck.copy();
+        // Isolate cancellation and keep arbitrary continuations off the serial region queue.
+        // A caller may synchronously wait for another write to this same region.
+        return enqueueWrite(world, x, z, data, type, Priority.NORMAL, true).writeAck.whenCompleteAsync((v, t) -> {});
     }
 
     private static ChunkIOTask enqueueWrite(final ServerLevel world, final int chunkX, final int chunkZ, final CompoundTag data,
@@ -470,11 +476,13 @@ public final class MoonriseRegionFileIO {
                         world, taskController, chunkX, chunkZ, priority, new ChunkIOTask.InProgressRead(), data
                 );
                 created[0] = true;
+                newTask.replacesFailedWrite = taskRunning != null;
                 if (track) newTask.writeAck = new CompletableFuture<>();
                 return newTask;
             }
 
             if (track && taskRunning.writeAck == null) taskRunning.writeAck = new CompletableFuture<>();
+            taskRunning.retried = false;
             taskRunning.inProgressWrite = data;
 
             return taskRunning;
@@ -886,6 +894,8 @@ public final class MoonriseRegionFileIO {
         private RegionDataController.ReadData readData;
         private RegionDataController.WriteData writeData;
         private boolean failedWrite;
+        private boolean replacesFailedWrite;
+        private boolean retried;
 
         public ChunkIOTask(final ServerLevel world, final RegionDataController regionDataController,
                            final int chunkX, final int chunkZ, final Priority priority, final InProgressRead inProgressRead,
@@ -1125,15 +1135,7 @@ public final class MoonriseRegionFileIO {
                 try {
                     writeData = this.regionDataController.startWrite(this.chunkX, this.chunkZ, write);
                 } catch (final Throwable thr) {
-                    // TODO implement this?
-                    /*if (thr instanceof RegionFileStorage.RegionFileSizeException) {
-                        final int maxSize = RegionFile.MAX_CHUNK_SIZE / (1024 * 1024);
-                        LOGGER.error("Chunk at (" + this.chunkX + "," + this.chunkZ + ") in '" + WorldUtil.getWorldName(this.world) + "' exceeds max size of " + maxSize + "MiB, it has been deleted from disk.");
-                    } else */
-                    {
-                        failure = thr;
-                        LOGGER.error("Failed to write chunk data for task: " + this.toString(), thr);
-                    }
+                    failure = thr;
                 }
 
                 if (writeData == null) {
@@ -1176,7 +1178,6 @@ public final class MoonriseRegionFileIO {
                 this.regionDataController.finishWrite(this.chunkX, this.chunkZ, writeData);
             } catch (final Throwable thr) {
                 failure = thr;
-                LOGGER.error("Failed to write chunk data for task: " + this.toString(), thr);
             }
 
             if (!this.tryCompleteWrite(writeData.input(), failure)) {
@@ -1200,6 +1201,14 @@ public final class MoonriseRegionFileIO {
                     throw new IllegalStateException("Chunk task mismatch, expected this task: " + ChunkIOTask.this.toString() + ", got: " + valueInMap.toString() + ", report this!");
                 }
                 if (valueInMap.inProgressWrite == written) {
+                    // Retry a transient I/O failure once, never a superseded snapshot.
+                    if (failure instanceof IOException && !this.retried) {
+                        this.retried = true;
+                        return valueInMap;
+                    }
+                    if (failedWrite != this.replacesFailedWrite) {
+                        this.regionDataController.failedCoordinates.addAndGet(failedWrite ? 1 : -1);
+                    }
                     valueInMap.failedWrite = failedWrite;
                     done[0] = true;
                     // keep the data in map if we failed the write so we can try to prevent data loss
@@ -1210,6 +1219,7 @@ public final class MoonriseRegionFileIO {
             });
 
             if (done[0]) {
+                if (failedWrite) LOGGER.error("Failed to write chunk data for task: " + this, failure);
                 this.regionDataController.endTask(this);
                 // Never run user continuations while holding the per-coordinate map lock.
                 if (this.writeAck != null) {
@@ -1279,6 +1289,8 @@ public final class MoonriseRegionFileIO {
         private final ConcurrentLong2ReferenceChainedHashTable<ChunkIOTask> chunkTasks = new ConcurrentLong2ReferenceChainedHashTable<>();
 
         private final AtomicLong inProgressTasks = new AtomicLong();
+        // One entry per failed coordinate is already retained in chunkTasks.
+        private final AtomicInteger failedCoordinates = new AtomicInteger();
 
         public RegionDataController(final RegionFileType type, final PrioritisedExecutor ioExecutor,
                                     final PrioritisedExecutor compressionExecutor) {

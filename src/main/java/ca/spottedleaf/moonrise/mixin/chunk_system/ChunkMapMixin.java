@@ -522,7 +522,8 @@ abstract class ChunkMapMixin extends ChunkStorage implements ChunkSystemChunkMap
             }, false
         );
 
-        return ret;
+        // Only the public API goes through this boundary. Internal reads use direct callbacks.
+        return ret.isDone() ? ret : ret.whenCompleteAsync((v, t) -> {});
     }
 
     @Override

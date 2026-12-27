@@ -139,6 +139,16 @@ public final class ProbeMod {
             second.putString("Probe", "second");
             ready = map.write(pos, second);
             first.cancel(false); // Must not cancel a newer coalesced write.
+            ready = ready.thenRun(() -> {
+                // Synchronous work inside a public completion must not block the region queue.
+                var neighbour = new ChunkPos(pos.x + 1, pos.z);
+                var other = second.copy();
+                other.putInt("xPos", neighbour.x);
+                map.write(neighbour, other).orTimeout(5, java.util.concurrent.TimeUnit.SECONDS).join();
+                if (map.read(neighbour).orTimeout(5, java.util.concurrent.TimeUnit.SECONDS).join().isEmpty()) {
+                    throw new AssertionError("Reentrant region write missing");
+                }
+            });
         } else {
             ready = java.util.concurrent.CompletableFuture.completedFuture(null);
         }

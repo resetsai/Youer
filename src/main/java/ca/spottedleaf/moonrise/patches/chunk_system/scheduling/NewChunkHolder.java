@@ -837,6 +837,7 @@ public final class NewChunkHolder {
     }
 
     private UnloadState unloadState;
+    private boolean entityUnloadCommitted;
 
     // holds schedule lock
     UnloadState unloadStage1() {
@@ -875,6 +876,7 @@ public final class NewChunkHolder {
             this.entityDataUnload = new UnloadTask(new CallbackCompletable<>(), null, null);
         }
 
+        this.entityUnloadCommitted = false;
         return this.unloadState = (chunk != null || entityChunk != null || poiChunk != null) ? new UnloadState(this, chunk, entityChunk, poiChunk) : null;
     }
 
@@ -927,6 +929,9 @@ public final class NewChunkHolder {
             final CompoundTag lastEntityUnload = this.lastEntityUnload;
             this.lastEntityUnload = null;
 
+            // After detach starts, the slices may be partially or entirely empty.
+            // A shutdown retry must not replace the queued entity snapshot with a deletion.
+            this.entityUnloadCommitted = true;
             if (entityChunk.unload()) {
                 final ReentrantAreaLock.Node schedulingLock = this.scheduler.schedulingLockArea.lock(this.chunkX, this.chunkZ);
                 try {
@@ -1702,7 +1707,7 @@ public final class NewChunkHolder {
                 // must have errored during unload
                 chunk = this.unloadState.chunk();
                 poi = this.unloadState.poiChunk();
-                entities = this.unloadState.entityChunk();
+                entities = this.entityUnloadCommitted ? null : this.unloadState.entityChunk();
             }
             for (final MoonriseRegionFileIO.RegionFileType regionFileType : REGION_FILE_TYPES) {
                 final UnloadTask unloadTask = this.getUnloadTask(regionFileType);
@@ -1864,8 +1869,7 @@ public final class NewChunkHolder {
                 try {
                     mergeFrom = MoonriseRegionFileIO.loadData(this.world, this.chunkX, this.chunkZ, MoonriseRegionFileIO.RegionFileType.ENTITY_DATA, Priority.BLOCKING);
                 } catch (final Exception ex) {
-                    LOGGER.error("Cannot merge transient entities for chunk (" + this.chunkX + "," + this.chunkZ + ") in world '" + WorldUtil.getWorldName(this.world) + "', preserving existing data", ex);
-                    return false;
+                    throw new IllegalStateException("Cannot merge transient entities with existing data", ex);
                 }
             }
 
