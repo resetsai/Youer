@@ -72,20 +72,6 @@ jobs:
         chmod +x ./gradlew
         ./gradlew setup
 
-    - name: Match source lines for the next patch set
-      run: |
-        python3 - <<'PY'
-        import pathlib, zipfile, zlib
-        ranges = {"world/level/block/entity/JigsawBlockEntity":[134,175],"util/CubicSpline":[170,332],"world/level/levelgen/Aquifer":[130,328],"world/level/levelgen/Beardifier":[10,201],"world/level/levelgen/DensityFunctions":[400,1200],"world/level/levelgen/NoiseChunk":[1,399],"world/level/levelgen/XoroshiroRandomSource":[1,146],"world/entity/LivingEntity":[2520,2820],"world/phys/Vec3":[1,220],"world/level/Level":[910,1090],"world/entity/Entity":[650,950],"world/level/material/FlowingFluid":[55,505]}
-        for path in pathlib.Path('.').rglob('base-sources.jar'):
-            with zipfile.ZipFile(path) as archive:
-                for name, (start, end) in ranges.items():
-                    key = f'net/minecraft/{name}.java'
-                    if key not in archive.NameToInfo: continue
-                    rows = archive.read(key).splitlines()[start-1:end]
-                    print('LINES', name.split('/')[-1], start, ''.join(f'{zlib.crc32(line):08x}' for line in rows))
-        PY
-
     - name: Build with Gradle Wrapper
       run: ./gradlew youerJar
 

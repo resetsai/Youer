@@ -1,0 +1,51 @@
+--- a/net/minecraft/world/level/levelgen/NoiseBasedChunkGenerator.java
++++ b/net/minecraft/world/level/levelgen/NoiseBasedChunkGenerator.java
+@@ -352,3 +_,26 @@
+ 
++    // Reuse the exact quotients (including non-powers of two). Multiplying by
++    // a reciprocal instead would round some interpolation coordinates differently.
++    private static double[] youer$fractions(int size) {
++        double[] table = new double[size];
++        for (int i = 0; i < size; ++i) table[i] = (double)i / (double)size;
++        return table;
++    }
++
++    private static final double[] youer$four = youer$fractions(4);
++    private static final double[] youer$eight = youer$fractions(8);
++    private static final double[] youer$twelve = youer$fractions(12);
++    private static final double[] youer$sixteen = youer$fractions(16);
++
++    private static double[] youer$cellFractions(int size) {
++        return switch (size) {
++            case 4 -> youer$four;
++            case 8 -> youer$eight;
++            case 12 -> youer$twelve;
++            case 16 -> youer$sixteen;
++            default -> youer$fractions(size);
++        };
++    }
++
+     private ChunkAccess doFill(Blender p_224285_, StructureManager p_224286_, RandomState p_224287_, ChunkAccess p_224288_, int p_224289_, int p_224290_) {
+         NoiseChunk noisechunk = p_224288_.getOrCreateNoiseChunk(p_224255_ -> this.createNoiseChunk(p_224255_, p_224286_, p_224285_, p_224287_));
+@@ -365,4 +_,6 @@
+         int i1 = 16 / k;
+         int j1 = 16 / k;
++        double[] horizontal = youer$cellFractions(k);
++        double[] vertical = youer$cellFractions(l);
+ 
+         for (int k1 = 0; k1 < i1; k1++) {
+@@ -386,3 +_,3 @@
+ 
+-                        double d0 = (double)k2 / (double)l;
++                        double d0 = vertical[k2];
+                         noisechunk.updateForY(l2, d0);
+@@ -392,3 +_,3 @@
+                             int i4 = l3 & 15;
+-                            double d1 = (double)k3 / (double)k;
++                            double d1 = horizontal[k3];
+                             noisechunk.updateForX(l3, d1);
+@@ -398,3 +_,3 @@
+                                 int l4 = k4 & 15;
+-                                double d2 = (double)j4 / (double)k;
++                                double d2 = horizontal[j4];
+                                 noisechunk.updateForZ(k4, d2);
