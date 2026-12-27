@@ -174,6 +174,40 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
         later(2400, () -> { throw new AssertionError("Timed out waiting for chunk callbacks"); });
     }
 
+    private void checkPersistentTransfers(World extra) {
+        var key = new NamespacedKey(this, "crossworld");
+        world.loadChunk(8, 8);
+        var target = new Location(world, 138.5, 108, 134.5);
+        if (write) {
+            for (String id : new String[]{"move", "stay"}) {
+                var spawn = new Location(extra, id.equals("move") ? 9.5 : 10.5, 108, 9.5);
+                extra.spawn(spawn, ArmorStand.class, org.bukkit.event.entity.CreatureSpawnEvent.SpawnReason.CUSTOM, false, entity -> {
+                    entity.setGravity(false);
+                    entity.setPersistent(true);
+                    entity.addScoreboardTag("probe-world-" + id);
+                    entity.getPersistentDataContainer().set(key, PersistentDataType.STRING, id);
+                });
+            }
+            // Leave a real snapshot of both entities on the source disk before transferring.
+            extra.save();
+        }
+        var original = extra.getChunkAt(0, 0).getEntities();
+        var destination = world.getChunkAt(8, 8).getEntities();
+        for (String id : new String[]{"move", "stay"}) {
+            boolean move = id.equals("move");
+            var list = Arrays.stream(!write && move ? destination : original)
+                    .filter(e -> id.equals(e.getPersistentDataContainer().get(key, PersistentDataType.STRING))).toList();
+            require(list.size() == 1 && list.get(0) instanceof ArmorStand, "Lost transfer PDC for " + id);
+            var entity = list.get(0);
+            var uuid = entity.getUniqueId();
+            if (write) require(entity.teleport(target) == move, "Unexpected transfer result for " + id);
+            require((move ? world : extra).getEntity(uuid) == entity && (move ? extra : world).getEntity(uuid) == null
+                    && entity.getScoreboardTags().contains("probe-world-" + id)
+                    && id.equals(entity.getPersistentDataContainer().get(key, PersistentDataType.STRING)), "Transfer owner " + id);
+            getLogger().info("CHUNK_PROBE PERSISTED_" + id + " " + uuid);
+        }
+    }
+
     private void checkEntityTasks(World extra) {
         world.loadChunk(8, 8);
         var actor = extra.spawn(new Location(extra, 5.5, 90, 5.5), ArmorStand.class);
@@ -309,6 +343,7 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
         } catch (Exception failure) {
             throw new AssertionError("Composed chunk wait", failure);
         }
+        checkPersistentTransfers(extra);
         checkEntityTasks(extra);
         if (write) {
             marker.setType(Material.GOLD_BLOCK, false);

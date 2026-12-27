@@ -12,7 +12,7 @@ import tempfile
 import time
 import zipfile
 
-from check_regions import check_transfer
+from check_regions import check_transfer, check_world_transfer
 from chunk_client import walk
 from server_artifacts import install_releases
 
@@ -156,6 +156,16 @@ def boot(root, phase, port, releases, migrate=False):
     if phase != "legacy":
         value, = [line.split("CHUNK_PROBE TRANSFER ", 1)[1].strip() for line in markers if "CHUNK_PROBE TRANSFER " in line]
         check_transfer(root / "async-ci", value, phase == "write")
+        if releases:
+            ids = {}
+            for role in ("move", "stay"):
+                prefix = "CHUNK_PROBE PERSISTED_" + role + " "
+                ident, = [line.split(prefix, 1)[1].strip() for line in markers if prefix in line]
+                ids[role] = ident
+            if events.count("REJECT_PERSISTED") != int(phase == "write"):
+                raise AssertionError("Wrong number of vetoed persistent transfers")
+            check_world_transfer(root, ids)
+            return value, ids
         return value
 
 

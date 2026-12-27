@@ -1492,7 +1492,7 @@
 +                    }
                  }
  
-@@ -2595,8 +_,88 @@
+@@ -2595,8 +_,95 @@
  
 +    private boolean youer$canTransfer(ServerLevel destination) {
 +        return this.level() instanceof ServerLevel source && source.getServer() == destination.getServer()
@@ -1522,6 +1522,13 @@
 +                if (t.replacement == entity || t.source == entity) return t;
 +            }
 +            return null;
++        }
++
++        public static boolean involves(ServerLevel level) {
++            for (PendingTransfer t = level.getServer().youer$transfer; t != null; t = t.previous) {
++                if (t.source.level() == level || t.replacement.level() == level) return true;
++            }
++            return false;
 +        }
 +
 +        private static boolean uncommitted(Entity entity) {

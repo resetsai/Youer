@@ -1552,7 +1552,7 @@ public final class CraftServer implements Server {
         ServerLevel handle = ((CraftWorld) world).getHandle();
 
         if (this.console.getLevel(handle.dimension()) != handle || handle.youer$unloaded
-                || handle.youer$incoming != null || handle.youer$saveStage != ServerLevel.SaveStage.IDLE) {
+                || net.minecraft.world.entity.Entity.PendingTransfer.involves(handle) || handle.youer$saveStage != ServerLevel.SaveStage.IDLE) {
             return false;
         }
 

@@ -115,6 +115,18 @@ public final class ProbeMod {
             }
         });
         bus.addListener((net.neoforged.neoforge.event.entity.EntityJoinLevelEvent event) -> {
+            var owner = event.getEntity();
+            boolean moving = owner.getTags().contains("probe-world-move");
+            if (moving || owner.getTags().contains("probe-world-stay")) {
+                int token = moving ? 81 : 82;
+                if (WRITE && !event.getLevel().dimension().equals(Level.OVERWORLD) && !event.loadedFromDisk()) {
+                    owner.setData(TOKEN, token);
+                } else if (!Integer.valueOf(token).equals(owner.getExistingDataOrNull(TOKEN))) mark("FAIL transfer attachment");
+                if (!moving && event.getLevel().dimension().equals(Level.OVERWORLD)) {
+                    mark("REJECT_PERSISTED");
+                    event.setCanceled(true);
+                }
+            }
             if (event.getLevel() instanceof ServerLevel level && level.dimension().equals(Level.OVERWORLD)
                     && event.getEntity().removeTag("probe-join-twice")) {
                 mark(level.addFreshEntity(event.getEntity()) ? "FAIL recursive entity add" : "REJOIN");

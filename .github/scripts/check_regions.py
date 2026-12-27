@@ -94,9 +94,7 @@ def chunk(directory: Path, x, z, keys=None):
     return nbt.read(10, keys=keys)
 
 
-def check_transfer(world, value, present):
-    target = uuid.UUID(value).bytes
-    matches, witnesses = [], []
+def saved_entities(world):
     empty = 0
     for path in sorted((world / "entities").glob("r.*.*.mca")):
         _, rx, rz, _ = path.name.split(".")
@@ -121,17 +119,47 @@ def check_transfer(world, value, present):
             while entities:
                 entity = entities.pop()
                 entities.extend(entity.get("Passengers", ()))
-                if "cold-probe" in entity.get("Tags", ()):
-                    witnesses.append((x, z, entity["id"], entity["Pos"]))
-                if entity.get("UUID") == target:
-                    matches.append((x, z, entity["id"], entity["Pos"]))
+                yield x, z, entity
+    print("CHUNK_PROBE ENTITY_REGIONS", world.name, "empty", empty, flush=True)
+
+
+def check_transfer(world, value, present):
+    target = uuid.UUID(value).bytes
+    matches, witnesses = [], []
+    for x, z, entity in saved_entities(world):
+        if "cold-probe" in entity.get("Tags", ()):
+            witnesses.append((x, z, entity["id"], entity["Pos"]))
+        if entity.get("UUID") == target:
+            matches.append((x, z, entity["id"], entity["Pos"]))
     expected = [(63, 64, "minecraft:armor_stand", [1023.75, 107.0, 1030.5])] if present else []
     if matches != expected:
         raise AssertionError(f"Unexpected stored entity {value} {matches}, expected {expected}")
     # Still require a positive match after the transferred entity is removed.
     if witnesses != [(-1, 64, "minecraft:armor_stand", [-7.5, 107.0, 1030.5])]:
         raise AssertionError(f"Cold entity missing or duplicated: {witnesses}")
-    print("CHUNK_PROBE DISK_ENTITY matches", len(matches), "cold", len(witnesses), "empty", empty, flush=True)
+    print("CHUNK_PROBE DISK_ENTITY matches", len(matches), "cold", len(witnesses), flush=True)
+
+
+def check_world_transfer(root, ids):
+    roles = {uuid.UUID(value).bytes: role for role, value in ids.items()}
+    if len(roles) != 2:
+        raise AssertionError("Expected distinct transfer UUIDs")
+    matches = {"move": [], "stay": []}
+    for name in ("probe-extra", "async-ci"):
+        for x, z, entity in saved_entities(root / name):
+            role = roles.get(entity.get("UUID"))
+            label = entity.get("BukkitValues", {}).get("chunkprobe:crossworld")
+            if role is None and label is None:
+                continue
+            if label != role or entity.get("id") != "minecraft:armor_stand":
+                raise AssertionError(f"Transfer identity mismatch in {name}, role={role}, PDC={label}")
+            token = entity.get("neoforge:attachments", {}).get("youer_probe:token")
+            matches[role].append((name, x, z, entity["Pos"], token))
+    expected = {"move": [("async-ci", 8, 8, [138.5, 108.0, 134.5], 81)],
+                "stay": [("probe-extra", 0, 0, [10.5, 108.0, 9.5], 82)]}
+    if matches != expected:
+        raise AssertionError(f"Cross-world duplicates, data loss or misplaced entities: {matches}")
+    print("CHUNK_PROBE DISK_TRANSFER verified two worlds and both data formats", flush=True)
 
 
 def check_terrain(world, rounds, side):
