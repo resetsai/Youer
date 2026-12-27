@@ -47,6 +47,19 @@ public final class ProbeMod {
     private static final Supplier<AttachmentType<Integer>> TOKEN = TYPES.register("token",
             () -> AttachmentType.builder(() -> 0).serialize(Codec.INT).build());
     private static final DeferredRegister.Blocks BLOCKS = DeferredRegister.createBlocks("youer_probe");
+    private static final Supplier<AttachmentType<CompoundTag>> MUTABLE = TYPES.register("mutable", () ->
+            AttachmentType.builder(() -> new CompoundTag()).serialize(
+                    new net.neoforged.neoforge.attachment.IAttachmentSerializer<CompoundTag, CompoundTag>() {
+                        public CompoundTag read(net.neoforged.neoforge.attachment.IAttachmentHolder owner, CompoundTag tag,
+                                net.minecraft.core.HolderLookup.Provider provider) { return tag; }
+                        public CompoundTag write(CompoundTag value, net.minecraft.core.HolderLookup.Provider provider) {
+                            if (value.getBoolean("throw")) throw new IllegalStateException("injected fixture failure");
+                            return value;
+                        }
+                    }).build());
+    private ChunkDataEvent.Save keptEvent;
+    private CompoundTag keptData;
+    private int snapshotMode;
     private static final Supplier<Block> LAMP = BLOCKS.register("lamp", () ->
             new Block(BlockBehaviour.Properties.of().noOcclusion()) {
                 @Override public boolean hasDynamicLightEmission(BlockState state) {
@@ -150,6 +163,14 @@ public final class ProbeMod {
 
     private void save(ChunkDataEvent.Save event) {
         if (!target(event)) return;
+        if (snapshotMode != 0) {
+            keptEvent = event;
+            if (snapshotMode == 1) {
+                keptData = event.getData();
+                keptData.putInt("probeEdit", 123);
+            }
+            return;
+        }
         var nbt = event.getData();
         if (nbt.getCompound("neoforge:attachments").getInt("youer_probe:token") == 73
                 && nbt.contains("ChunkBukkitValues")
@@ -252,6 +273,51 @@ public final class ProbeMod {
                     == reduction.shouldGenerate(seed, 902, i, z, 0.5F, null);
         });
         mark(valid ? "SEEDS" : "FAIL shared structure salt");
+    }
+
+    private void verifySnapshot(ServerLevel level, LevelChunk chunk) {
+        var mutable = chunk.getData(MUTABLE);
+        mutable.putInt("value", 41);
+        try {
+            var data = ChunkSerializer.write(level, chunk);
+            mutable.putInt("value", 42);
+            if (data.getCompound("neoforge:attachments").getCompound("youer_probe:mutable").getInt("value") != 41) {
+                throw new AssertionError("Mutable attachment shared with output");
+            }
+            snapshotMode = 1;
+            var early = ChunkDataEvent.Save.postAndSnapshot(chunk, level, data);
+            keptData.putInt("probeEdit", 0);
+            if (keptEvent.getData() != keptData || early.getInt("probeEdit") != 123) {
+                throw new AssertionError("Retained save tag affected snapshot");
+            }
+            snapshotMode = 2;
+            var late = ChunkDataEvent.Save.postAndSnapshot(chunk, level, ChunkSerializer.write(level, chunk));
+            keptEvent.getData().putInt("probeEdit", 1);
+            if (late.contains("probeEdit")) throw new AssertionError("Retained event affected snapshot");
+        } finally {
+            chunk.removeData(MUTABLE);
+            snapshotMode = 0;
+            keptEvent = null;
+            keptData = null;
+        }
+        var chest = POS.offset(-3, 10, 0);
+        var before = level.getBlockState(chest);
+        try {
+            level.setBlockAndUpdate(chest, net.minecraft.world.level.block.Blocks.CHEST.defaultBlockState());
+            var block = level.getBlockEntity(chest);
+            block.getData(MUTABLE).putBoolean("throw", true);
+            try {
+                ChunkSerializer.write(level, chunk);
+                throw new AssertionError("Silently dropped block entity");
+            } catch (IllegalStateException expected) {
+                if (!expected.getMessage().contains(chest.toString())) throw expected;
+            } finally {
+                block.removeData(MUTABLE);
+            }
+        } finally {
+            level.setBlockAndUpdate(chest, before);
+        }
+        mark("SNAPSHOT");
     }
 
     private void verifyPalette(ServerLevel level) {
@@ -570,6 +636,7 @@ public final class ProbeMod {
                 mark(net.neoforged.fml.ModList.get().isLoaded("lithium") ? "LITHIUM" : "FAIL Lithium missing");
             }
             verifyStructureSeeds(level);
+            verifySnapshot(level, chunk);
             verifyPalette(level);
             referenceLists();
             storage(level);

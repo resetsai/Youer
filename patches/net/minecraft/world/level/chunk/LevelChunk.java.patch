@@ -244,7 +244,7 @@
          }
      }
  
-@@ -412,9 +_,14 @@
+@@ -412,9 +_,13 @@
      public CompoundTag getBlockEntityNbtForSaving(BlockPos p_62932_, HolderLookup.Provider p_323699_) {
          BlockEntity blockentity = this.getBlockEntity(p_62932_);
          if (blockentity != null && !blockentity.isRemoved()) {
@@ -253,8 +253,7 @@
              compoundtag1.putBoolean("keepPacked", false);
              return compoundtag1;
 +            } catch (Exception e) {
-+                LOGGER.error("A BlockEntity type {} has thrown an exception trying to write state. It will not persist, Report this to the mod author", blockentity.getClass().getName(), e);
-+                return null;
++                throw new IllegalStateException("Cannot serialize " + blockentity.getClass().getName() + " at " + p_62932_, e);
 +            }
          } else {
              CompoundTag compoundtag = this.pendingBlockEntities.get(p_62932_);

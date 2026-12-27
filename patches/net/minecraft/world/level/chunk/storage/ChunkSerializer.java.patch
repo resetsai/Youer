@@ -271,6 +271,24 @@
  
          ListTag listtag1 = new ListTag();
  
+@@ -353,15 +_,15 @@
+         for (BlockPos blockpos : p_63456_.getBlockEntitiesPos()) {
+             CompoundTag compoundtag3 = p_63456_.getBlockEntityNbtForSaving(blockpos, p_63455_.registryAccess());
+             if (compoundtag3 != null) {
+-                listtag1.add(compoundtag3);
++                listtag1.add(p_63456_ instanceof ProtoChunk ? compoundtag3.copy() : compoundtag3);
+             }
+         }
+ 
+         compoundtag.put("block_entities", listtag1);
+         if (p_63456_.getPersistedStatus().getChunkType() == ChunkType.PROTOCHUNK) {
+             ProtoChunk protochunk = (ProtoChunk)p_63456_;
+             ListTag listtag2 = new ListTag();
+-            listtag2.addAll(protochunk.getEntities());
++            for (CompoundTag entity : protochunk.getEntities()) listtag2.add(entity.copy());
+             compoundtag.put("entities", listtag2);
+             CompoundTag compoundtag4 = new CompoundTag();
+ 
 @@ -374,22 +_,37 @@
  
              compoundtag.put("CarvingMasks", compoundtag4);

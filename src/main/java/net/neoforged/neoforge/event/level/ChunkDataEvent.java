@@ -78,8 +78,38 @@ public abstract class ChunkDataEvent extends ChunkEvent {
      * This event is fired on the {@link NeoForge#EVENT_BUS}.<br>
      **/
     public static class Save extends ChunkDataEvent {
+        private boolean exposed;
+        private boolean handedOff;
+        private CompoundTag lateCopy;
+
         public Save(ChunkAccess chunk, LevelAccessor world, CompoundTag data) {
             super(chunk, world, data);
+        }
+
+        @Override
+        public synchronized CompoundTag getData() {
+            if (handedOff) {
+                if (lateCopy == null) lateCopy = super.getData().copy();
+                return lateCopy;
+            }
+            exposed = true;
+            return super.getData();
+        }
+
+        /**
+         * Synchronous edits belong in the save. After dispatch, a listener may keep
+         * either the tag or the event itself. Let the writer own the original when
+         * no listener inspected it, and detach on the first late access.
+         */
+        @org.jetbrains.annotations.ApiStatus.Internal
+        public static CompoundTag postAndSnapshot(ChunkAccess chunk, LevelAccessor world, CompoundTag data) {
+            Save event = new Save(chunk, world, data);
+            NeoForge.EVENT_BUS.post(event);
+            synchronized (event) {
+                if (event.exposed) return data.copy();
+                event.handedOff = true;
+                return data;
+            }
         }
     }
 }

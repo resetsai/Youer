@@ -113,8 +113,8 @@ public final class NeoForgeHooks implements PlatformHooks {
     }
 
     @Override
-    public void chunkSyncSave(final ServerLevel world, final ChunkAccess chunk, final CompoundTag data) {
-        NeoForge.EVENT_BUS.post(new ChunkDataEvent.Save(chunk, world, data));
+    public CompoundTag chunkSyncSave(final ServerLevel world, final ChunkAccess chunk, final CompoundTag data) {
+        return ChunkDataEvent.Save.postAndSnapshot(chunk, world, data);
     }
 
     @Override

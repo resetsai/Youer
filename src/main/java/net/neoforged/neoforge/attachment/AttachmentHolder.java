@@ -135,11 +135,17 @@ public abstract class AttachmentHolder implements IAttachmentHolder {
                     if (serialized != null) {
                         if (tag == null)
                             tag = new CompoundTag();
-                        tag.put(key.toString(), serialized);
+                        tag.put(key.toString(), serialized.copy());
                     }
                 } catch (Exception exception) {
                     if (getExposedHolder() instanceof net.minecraft.world.level.chunk.ChunkAccess chunk) {
                         throw new IllegalStateException("Cannot serialize chunk attachment " + key + " at " + chunk.getPos(), exception);
+                    }
+                    if (getExposedHolder() instanceof net.minecraft.world.level.block.entity.BlockEntity block) {
+                        throw new IllegalStateException("Cannot serialize block entity attachment " + key + " at " + block.getBlockPos(), exception);
+                    }
+                    if (getExposedHolder() instanceof net.minecraft.world.entity.Entity entity) {
+                        throw new IllegalStateException("Cannot serialize entity attachment " + key + " for " + entity.getUUID(), exception);
                     }
                     LOGGER.error("Failed to serialize data attachment {}. Skipping.", key, exception);
                 }

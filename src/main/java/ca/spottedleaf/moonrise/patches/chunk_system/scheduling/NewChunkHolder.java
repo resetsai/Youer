@@ -1835,8 +1835,7 @@ public final class NewChunkHolder {
 
             // Mod callbacks may write new state while observing the serialized snapshot.
             chunk.setUnsaved(false);
-            final CompoundTag save = ChunkSerializer.write(this.world, chunk);
-            PlatformHooks.get().chunkSyncSave(this.world, chunk, save);
+            final CompoundTag save = PlatformHooks.get().chunkSyncSave(this.world, chunk, ChunkSerializer.write(this.world, chunk));
 
             if (unloading) {
                 this.completeAsyncUnloadDataSave(MoonriseRegionFileIO.RegionFileType.CHUNK_DATA, save);
