@@ -1,6 +1,7 @@
 package ci.modprobe;
 
 import com.mohistmc.youer.chunk.SectionPalettes;
+import com.mohistmc.youer.chunk.ChunkRelighter;
 import com.mojang.serialization.Codec;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.NbtOps;
@@ -33,7 +34,7 @@ public final class ProbeMod {
     private static final boolean WRITE = "write".equals(System.getProperty("youer.probe.phase"));
     private static final BlockPos POS = new BlockPos(1023, 130, 1030);
     private static final ChunkPos TARGET = new ChunkPos(POS);
-    private static final BlockPos LATE = new BlockPos(319, 145, 164);
+    private static final BlockPos LATE = new BlockPos(383, 145, 164);
     private static final ChunkPos LATE_CHUNK = new ChunkPos(LATE);
     private boolean shuttingDown;
     private static final DeferredRegister<AttachmentType<?>> TYPES =
@@ -163,10 +164,40 @@ public final class ProbeMod {
         } else if (event instanceof net.neoforged.neoforge.event.level.ChunkWatchEvent.Sent) {
             if (!Boolean.FALSE.equals(watchers.put(key, true))) mark("FAIL sent before watch " + key);
             ++sentCount;
+            if (WRITE && event.getPos().equals(new ChunkPos(31, 5))) {
+                event.getLevel().getServer().scheduleOnMain(() -> verifyRepair(event.getLevel(), event.getPlayer()));
+            }
         } else if (event instanceof net.neoforged.neoforge.event.level.ChunkWatchEvent.UnWatch) {
             if (!Boolean.TRUE.equals(watchers.remove(key))) mark("FAIL drop before send " + key);
             ++droppedCount;
         }
+    }
+
+    private void verifyRepair(ServerLevel level, net.minecraft.server.level.ServerPlayer player) {
+        var beside = new ChunkPos(LATE.east());
+        var visible = new ChunkPos(31, 5);
+        var targets = java.util.List.of(LATE_CHUNK, beside, visible, visible);
+        ChunkRelighter.run(level, targets, true).thenCompose(result -> {
+            LevelChunk damaged = level.getChunk(LATE_CHUNK.x, LATE_CHUNK.z);
+            if (!level.getServer().isSameThread() || result.chunks() != 3 || result.packets() != 1
+                    || level.getBrightness(LightLayer.BLOCK, LATE.east()) != 0
+                    || ChunkSerializer.write(level, damaged).contains("starlight.light_version")) {
+                throw new AssertionError("Corruption was persisted or incorrectly delivered: " + result);
+            }
+            return ChunkRelighter.run(level, targets, false);
+        }).whenComplete((result, error) -> {
+            if (error == null && level.getServer().isSameThread() && result.chunks() == 3 && result.packets() == 1
+                    && level.getBrightness(LightLayer.BLOCK, LATE.east()) == 10
+                    && ChunkSerializer.write(level, level.getChunk(LATE_CHUNK.x, LATE_CHUNK.z))
+                            .getInt("starlight.light_version") == 9) {
+                mark("REPAIR");
+                player.sendSystemMessage(net.minecraft.network.chat.Component.literal("CHUNK_PROBE_REPAIRED"));
+            } else {
+                mark("FAIL light repair " + error + " " + result);
+                if (error != null) error.printStackTrace();
+                player.sendSystemMessage(net.minecraft.network.chat.Component.literal("CHUNK_PROBE_REPAIR_FAILED"));
+            }
+        });
     }
 
     private void stopping(net.neoforged.neoforge.event.server.ServerStoppingEvent event) {

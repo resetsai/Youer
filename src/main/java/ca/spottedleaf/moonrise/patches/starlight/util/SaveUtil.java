@@ -1,4 +1,4 @@
-// From Tuinity/Moonrise @ 2eae1b1f (GPL-3.0). See LICENCE/Moonrise.md.
+// Adapted for Youer on 2026-12-27 from Tuinity/Moonrise @ 2eae1b1f (GPL-3.0). See LICENCE/Moonrise.md.
 package ca.spottedleaf.moonrise.patches.starlight.util;
 
 import ca.spottedleaf.moonrise.common.util.WorldUtil;
@@ -50,7 +50,11 @@ public final class SaveUtil {
         SWMRNibbleArray[] blockNibbles = ((StarlightChunk)chunk).starlight$getBlockNibbles();
         SWMRNibbleArray[] skyNibbles = ((StarlightChunk)chunk).starlight$getSkyNibbles();
 
-        boolean lit = chunk.isLightCorrect() || !(world instanceof ServerLevel);
+        boolean lit = !chunk.youer$deferLightSave && (chunk.isLightCorrect() || !(world instanceof ServerLevel));
+        if (!lit) {
+            tag.remove("isLightOn");
+            tag.remove(STARLIGHT_VERSION_TAG);
+        }
         // diff start - store our tag for whether light data is init'd
         if (lit) {
             tag.putBoolean("isLightOn", false);

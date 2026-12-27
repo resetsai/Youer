@@ -74,7 +74,7 @@ def boot(root, phase, port, releases, migrate=False):
     if releases:
         required |= {"MODERNFIX", "LITHIUM"}
     if phase == "write":
-        required |= {"WATCH", "UNLIT"}
+        required |= {"WATCH", "UNLIT", "REPAIR"}
     if phase == "read":
         required |= {"READ", "DARK", "RELIT"}
     print(f"NeoForge {phase}: {events} missing={sorted(required.difference(events))}")

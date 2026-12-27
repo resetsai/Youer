@@ -107,6 +107,8 @@ def walk(port):
         next_move = 0
         steps = 0
         pairs = 0
+        light_packets = 0
+        repaired = False
         while time.monotonic() < deadline:
             now = time.monotonic()
             if location is not None and now >= next_move:
@@ -114,7 +116,7 @@ def walk(port):
                 if x >= 625.5 and (39, 5) in centers and (39, 5) in loaded and (31, 5) in unloaded:
                     print(f"CHUNK_CLIENT PASS moves={steps} loaded={len(loaded)} centers={len(centers)} unloaded={len(unloaded)}", flush=True)
                     return
-                if pairs == 1 and x < 625.5 and (31, 5) in (loaded | unloaded) and (int(x + 1) >> 4, 5) in loaded:
+                if repaired and pairs == 1 and x < 625.5 and (31, 5) in (loaded | unloaded) and (int(x + 1) >> 4, 5) in loaded:
                     x += 1
                     steps += 1
                     send(0x1A, struct.pack(">ddd?", x, y, z, True))
@@ -157,6 +159,19 @@ def walk(port):
                 if (x, z) in loaded:
                     unloaded.add((x, z))
                     loaded.remove((x, z))
+            elif kind == 0x2A:
+                position = BytesIO(payload)
+                if (read_int(position), read_int(position)) == (31, 5):
+                    if (31, 5) not in loaded:
+                        raise AssertionError("Light packet without its chunk")
+                    light_packets += 1
+            elif kind == 0x6C and b"CHUNK_PROBE_REPAIR_FAILED" in payload:
+                raise AssertionError("Light repair failed on server")
+            elif kind == 0x6C and b"CHUNK_PROBE_REPAIRED" in payload:
+                if light_packets < 2:
+                    raise AssertionError("Repair completed before both light packets")
+                print(f"CHUNK_CLIENT repair delivered packets={light_packets}", flush=True)
+                repaired = True
             elif kind == 0x54:
                 position = BytesIO(payload)
                 centers.add((read_int(position), read_int(position)))

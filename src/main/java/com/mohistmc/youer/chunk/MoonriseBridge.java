@@ -22,6 +22,7 @@ import net.minecraft.world.level.chunk.status.ChunkStatus;
 public final class MoonriseBridge {
     private final Set<CompletableFuture<?>> pending = ConcurrentHashMap.newKeySet();
     private volatile boolean closed;
+    boolean relighting; // server thread only
 
     public <T> CompletableFuture<T> track() {
         if (closed) return CompletableFuture.failedFuture(closedError());
