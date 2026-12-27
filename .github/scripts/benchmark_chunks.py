@@ -267,6 +267,9 @@ def summarize(rows):
     count = sum(r["unique"] for r in batches)
     elapsed = sum(r["elapsed_ms"] for r in batches)
     settle = [r for r in rows if r["kind"] == "settle"]
+    if any(r["hold_ticks"] and (r["phase"] != f'hold-{int(r["hold_ticks"])}'
+                                or r["timed_releases"] != batches[i]["unique"]) for i, r in enumerate(settle)):
+        raise AssertionError("Incomplete fixed-duration ticket batch")
     if any(r["ticks"] != 12 for r in settle):
         raise AssertionError("Unequal post-release observation window")
     cost_floor = sum(max(r["cpu_ms"] / 4, r["main_ms"]) for r in batches)
@@ -306,8 +309,9 @@ def compare_builds(args, results):
         phases.append("direct")
     if args.resident:
         phases.append("resident")
+    phases.extend(f"hold-{n}" for n in args.hold_ticks)
     kind = "GEN" if args.generation else "READ"
-    metrics = ("chunks_s", "cpu_ms_chunk", "main_ms_chunk", "main_bytes_chunk", "loads_at_callbacks",
+    metrics = ("chunks_s", "through_release_s", "through_observation_s", "cpu_observed_ms_chunk", "cpu_ms_chunk", "main_ms_chunk", "main_bytes_chunk", "loads_at_callbacks",
                "loads_before_release", "median_callbacks_ms", "median_batch_p95_ms", "median_gap95_ms")
     options = ("-Dbench.support=true",)
     results["environment"]["pairs"] = args.pairs
@@ -378,16 +382,25 @@ def main():
     parser.add_argument("--profile", action="store_true", help="Collect JFR method and allocation samples during batches")
     parser.add_argument("--support", action="store_true", help="Pre-generate the ticket footprint after write timing and require zero fresh loads on restart")
     parser.add_argument("--direct", action="store_true", help="Replay Bukkit reads on a copy of the pre-read world without plugin tickets")
+    parser.add_argument("--hold-ticks", type=int, nargs="+", choices=(1, 5, 20), default=[],
+                        help="Measure Bukkit tickets released individually N ticks after their callbacks")
+    parser.add_argument("--matched-only", action="store_true", help="Use only matched 2-worker Paper and Purpur")
     parser.add_argument("--resident", action="store_true", help="Hold tickets until both rings are FULL and the centre square is entity-ticking")
     parser.add_argument("--reverse", action="store_true", help="Reverse server and read-phase order on a repeat run")
     parser.add_argument("--matched", action="store_true", help="Also test Paper and Purpur with two verified worker threads")
     parser.add_argument("--tune", action="store_true", help="Compare worker counts using the same server binary")
     args = parser.parse_args()
+    if args.hold_ticks and (not args.support or "bukkit" not in args.drivers or args.tune
+                            or len(args.hold_ticks) != len(set(args.hold_ticks))):
+        parser.error("--hold-ticks needs unique durations, --support and a Bukkit driver without --tune")
+    if args.matched_only and not args.matched:
+        parser.error("--matched-only requires --matched")
     if args.resident and not args.support:
         parser.error("--resident requires --support to verify zero fresh terrain")
     metadata = dict(platform=platform.platform(), cpu_count=os.cpu_count(), seed=417109, profiled=args.profile, prepared=args.support,
                     commit=os.getenv("GITHUB_SHA"), rounds=args.rounds, side=args.side,
                     reverse=args.reverse, resident=args.resident, direct=args.direct, matched=args.matched,
+                    hold_ticks=args.hold_ticks, matched_only=args.matched_only,
                     drivers=args.drivers, servers=args.servers, tuning=args.tune, original_neo_only=args.original_neo_only,
                     java=subprocess.check_output(["java", "-version"], stderr=subprocess.STDOUT, text=True))
     if Path("/proc/cpuinfo").exists():
@@ -399,7 +412,7 @@ def main():
         if (not args.support or args.matched or args.tune or args.profile
                 or len(args.drivers) != 1 or list(args.servers) != ["youer"]):
             parser.error("--control requires a single driver, --servers youer --support and ordinary JVM settings")
-        if (args.generation or "neo" in args.drivers) and (args.direct or args.resident):
+        if (args.generation or "neo" in args.drivers) and (args.direct or args.resident or args.hold_ticks):
             parser.error("--direct and --resident apply only to paired Bukkit reads")
     results = {"environment": metadata, "results": {}}
     if args.control:
@@ -409,6 +422,8 @@ def main():
     for driver in args.drivers:
         candidates = [(flavor, "", ()) for flavor in args.servers]
         if args.matched and driver == "bukkit":
+            if args.matched_only:
+                candidates = [entry for entry in candidates if entry[0] not in ("paper", "purpur")]
             for flavor in ("purpur", "paper"):
                 if flavor in args.servers:
                     candidates.append((flavor, "/2-workers", ()))
@@ -447,6 +462,7 @@ def main():
                             phases.append("direct")
                         if args.resident:
                             phases.append("resident")
+                        phases.extend(f"hold-{n}" for n in args.hold_ticks)
                     if args.reverse:
                         phases.reverse()
                     backup = Path(directory) / "pre-read"

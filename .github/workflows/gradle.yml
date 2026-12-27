@@ -30,6 +30,10 @@ on:
         description: "Compare worker and population settings (requires accepting https://aka.ms/MinecraftEULA)"
         type: boolean
         default: false
+      hold_tickets:
+        description: "Compare Bukkit ticket lifetimes (requires accepting https://aka.ms/MinecraftEULA)"
+        type: boolean
+        default: false
       benchmark:
         description: "Benchmark disposable servers (requires accepting https://aka.ms/MinecraftEULA)"
         type: boolean
@@ -122,6 +126,8 @@ jobs:
 
     - name: Fetch the corrected classic baseline (d1968c07)
       if: >-
+        inputs.hold_tickets || (github.event_name == 'push' && contains(github.event.head_commit.message, 'Hold-Server: ephemeral')) ||
+        (github.event_name == 'push' && contains(github.event.head_commit.message, 'Wide-Server: ephemeral')) ||
         inputs.benchmark || (github.event_name == 'push' && contains(github.event.head_commit.message, 'Benchmark-Server: ephemeral'))
       id: fetch_fixed
       continue-on-error: true
@@ -149,6 +155,30 @@ jobs:
         ./gradlew youerJar
         mkdir -p "$RUNNER_TEMP/fixed"
         cp projects/youer/build/libs/*-server.jar "$RUNNER_TEMP/fixed/"
+
+    - name: Compare fixed Bukkit ticket lifetimes on the same runner
+      if: >-
+        inputs.hold_tickets || (github.event_name == 'push' && contains(github.event.head_commit.message, 'Hold-Server: ephemeral')) ||
+        (github.event_name == 'push' && contains(github.event.head_commit.message, 'Wide-Server: ephemeral'))
+      timeout-minutes: 90
+      env:
+        LARGE_BATCH: ${{ github.event_name == 'push' && contains(github.event.head_commit.message, 'Wide-Server: ephemeral') }}
+      run: |
+        ./gradlew --no-configuration-cache -I .github/chunk-probe/probe.gradle :youer:chunkBenchmarkJar
+        shape=(--side 10 --rounds 7)
+        if [[ "$LARGE_BATCH" == true ]]; then shape=(--side 16 --rounds 5 --reverse); fi
+        python3 -u .github/scripts/benchmark_chunks.py --accept-eula \
+          --youer projects/youer/build/libs/*-server.jar --fixtures projects/youer/build/benchmark \
+          --fixed "$RUNNER_TEMP/fixed" --drivers bukkit --servers youer paper purpur fixed \
+          --matched --matched-only --support --hold-ticks 1 5 20 "${shape[@]}"
+        mv benchmark-results.json ticket-results.json
+
+    - name: Preserve ticket lifetime samples
+      if: always() && hashFiles('ticket-results.json') != ''
+      uses: actions/upload-artifact@v6
+      with:
+        name: chunk-tickets
+        path: ticket-results.json
 
     - name: Compare chunk workloads on the same runner
       if: >-

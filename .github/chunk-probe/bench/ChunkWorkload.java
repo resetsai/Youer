@@ -21,6 +21,7 @@ public abstract class ChunkWorkload {
     protected final boolean reading = !"write".equals(phase);
     protected final boolean direct = "direct".equals(phase);
     protected final boolean resident = "resident".equals(phase);
+    private final int holdTicks = phase.startsWith("hold-") ? Integer.parseInt(phase.substring(5)) : 0;
     private static final int WIDTH = SIDE + 4, FOOTPRINT = WIDTH * WIDTH;
     private final boolean[] observed = new boolean[(ROUNDS + 1) * FOOTPRINT];
     private final int[] fullByRing = new int[3];
@@ -171,6 +172,8 @@ public abstract class ChunkWorkload {
         long serverThread, cpuStart, mainStart, cpuUsed, mainUsed, allocatedStart, allocated;
         long firstTick = -1, callbacks, releasedTick = -1, releaseEnd, releaseCpu, releaseMain;
         int loadedAtCallbacks;
+        final long[] releaseAt = holdTicks > 0 ? new long[unique] : null;
+        int outstanding, removed;
         volatile long finish;
 
         void submit() {
@@ -195,6 +198,11 @@ public abstract class ChunkWorkload {
                 if (urgent) duplicate[index - unique] = time - start;
                 else {
                     if (firstTick < 0) firstTick = tick;
+                    if (releaseAt != null && valid) {
+                        if (Thread.currentThread().threadId() != serverThread) throw new AssertionError("Off-thread plugin ticket");
+                        releaseAt[index] = tick + holdTicks;
+                        ++outstanding;
+                    }
                     latency[index] = time - start;
                     submitted[index] = time - sent;
                 }
@@ -214,7 +222,25 @@ public abstract class ChunkWorkload {
             finish = end;
         }
 
+        // A ticket's lifetime starts at its own successful callback. Waiting
+        // for the last callback first would favour slower implementations.
+        void releaseDue() {
+            if (outstanding == 0) return;
+            for (int i = 0; i < unique; ++i) {
+                long deadline = releaseAt[i];
+                if (deadline == 0 || deadline > tick) continue;
+                int x = x(round, i), z = z(i);
+                if (deadline != tick || !loaded(x, z) || !marker(x, z, false) || !release(x, z)) {
+                    throw new AssertionError("Invalid timed release at " + x + "," + z + " tick=" + tick + " due=" + deadline);
+                }
+                releaseAt[i] = 0;
+                --outstanding;
+                ++removed;
+            }
+        }
+
         boolean ready() {
+            if (releaseAt != null) return outstanding == 0;
             if (!resident || round < 0 || errors.get() != 0) return true;
             if (System.nanoTime() - callbacks > 60_000_000_000L) {
                 throw new AssertionError("Ticket footprint timed out at " + perBatch[round + 1] + "/" + FOOTPRINT);
@@ -238,9 +264,9 @@ public abstract class ChunkWorkload {
             long now = System.nanoTime();
             long process = CPU.getProcessCpuTime();
             long main = THREADS.getThreadCpuTime(serverThread);
-            report("settle phase=%s round=%d removed_ms=%.3f removed_cpu_ms=%.3f removed_main_ms=%.3f observed_ms=%.3f observed_cpu_ms=%.3f observed_main_ms=%.3f observed_full=%d ticks=%d",
+            report("settle phase=%s round=%d removed_ms=%.3f removed_cpu_ms=%.3f removed_main_ms=%.3f observed_ms=%.3f observed_cpu_ms=%.3f observed_main_ms=%.3f observed_full=%d ticks=%d hold_ticks=%d timed_releases=%d",
                     phase, round, ms(releaseEnd - start), ms(releaseCpu - cpuStart), ms(releaseMain - mainStart),
-                    ms(now - start), ms(process - cpuStart), ms(main - mainStart), perBatch[round + 1], tick - releasedTick);
+                    ms(now - start), ms(process - cpuStart), ms(main - mainStart), perBatch[round + 1], tick - releasedTick, holdTicks, removed);
         }
 
         void validate() {
@@ -252,7 +278,9 @@ public abstract class ChunkWorkload {
             boolean write = phase.equals("write");
             // Both Bukkit read groups verify markers in each callback. Only explicit
             // plugin tickets guarantee residency afterwards. Release grace tickets in both.
-            if (!direct) {
+            if (releaseAt != null) {
+                releaseErrors = unique - removed;
+            } else if (!direct) {
                 for (int i = 0; i < unique; ++i) {
                     int x = x(round, i), z = z(i);
                     if (!loaded(x, z)) ++absent;
@@ -261,7 +289,9 @@ public abstract class ChunkWorkload {
             }
             long releasedAt = System.nanoTime();
             int beforeRelease = perBatch[round + 1];
-            for (int i = 0; i < unique; ++i) if (!release(x(round, i), z(i))) ++releaseErrors;
+            if (releaseAt == null) {
+                for (int i = 0; i < unique; ++i) if (!release(x(round, i), z(i))) ++releaseErrors;
+            }
             releasedTick = tick;
             releaseEnd = System.nanoTime();
             releaseCpu = CPU.getProcessCpuTime();
@@ -325,8 +355,9 @@ public abstract class ChunkWorkload {
                         pinTargets(true);
                         remainingWait = 130;
                     }
-                } else if (batch.finish != 0 && batch.ready()) {
-                    batch.validate();
+                } else {
+                    if (holdTicks > 0) batch.releaseDue();
+                    if (batch.finish != 0 && batch.ready()) batch.validate();
                 }
                 return;
             }
