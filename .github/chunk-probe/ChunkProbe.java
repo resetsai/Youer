@@ -40,7 +40,77 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
     private boolean badThread;
     private boolean joined, reached, firstSent, lastSent, firstDropped, ticking, sawSpawnCheck;
 
+    private World warpWorld;
+    private int warpStep, worldChanges, warpTeleports;
+
+    private void prepareWarp() {
+        warpWorld = Bukkit.createWorld(new org.bukkit.WorldCreator("probe-warp").type(org.bukkit.WorldType.FLAT)
+                .generateStructures(false).seed(41L)
+                .generatorSettings("{\"biome\":\"minecraft:plains\",\"layers\":[{\"block\":\"minecraft:bedrock\",\"height\":1}]}"));
+        require(warpWorld != null && warpWorld != world, "Missing transfer world");
+        for (int x = 5; x <= 10; ++x) for (int z = 5; z <= 9; ++z) {
+            warpWorld.getBlockAt(x, 89, z).setType(Material.STONE, false);
+        }
+        getLogger().info("CHUNK_PROBE WARP_READY " + warpWorld.getKey());
+    }
+
+    private void checkOwner(org.bukkit.entity.Player player, World level, World other) {
+        var id = player.getUniqueId();
+        require(player.isValid() && player.isOnline() && Bukkit.getPlayer(id) == player
+                && player.getWorld() == level && level.getEntity(id) == player && other.getEntity(id) == null
+                && level.getPlayers().contains(player) && !other.getPlayers().contains(player)
+                && player.getInventory().getItem(3) != null && player.getInventory().getItem(3).getAmount() == 2
+                && player.getInventory().getItem(3).getType() == Material.DIAMOND, "Player identity or inventory lost " + warpStep);
+    }
+
+    @EventHandler public void warpEvent(org.bukkit.event.player.PlayerTeleportEvent event) {
+        if (event.getPlayer().getName().equals("WarpCI") && event.getTo() != null
+                && event.getTo().getWorld() == warpWorld) ++warpTeleports;
+    }
+
+    @EventHandler public void changed(org.bukkit.event.player.PlayerChangedWorldEvent event) {
+        if (event.getPlayer().getName().equals("WarpCI")) {
+            if (event.getFrom() != world || event.getPlayer().getWorld() != warpWorld) badThread = true;
+            ++worldChanges;
+        }
+    }
+
+    private void moveWarp(org.bukkit.entity.Player player, Location destination) {
+        if (warpStep == 1 && destination.getWorld() == world && destination.getX() >= 137.4) {
+            warpStep = 2;
+            later(1, () -> {
+                checkOwner(player, world, warpWorld);
+                require(!player.teleport(new Location(warpWorld, 7.5, 90, 7.5)), "Join veto reported success");
+                checkOwner(player, world, warpWorld);
+                require(worldChanges == 0 && warpTeleports == 1, "Event on rejected transfer");
+                warpStep = 3;
+                player.sendMessage("CHUNK_PROBE_WARP_DENIED");
+            });
+        } else if (warpStep == 3 && destination.getWorld() == world && destination.getX() >= 138.4) {
+            warpStep = 4;
+            later(1, () -> {
+                checkOwner(player, world, warpWorld);
+                require(player.teleport(new Location(warpWorld, 7.5, 90, 7.5)), "Approved transfer failed");
+                checkOwner(player, warpWorld, world);
+                require(worldChanges == 1 && warpTeleports == 2 && !badThread, "Wrong change event count");
+                warpStep = 5;
+                player.sendMessage("CHUNK_PROBE_WARP_APPROVED");
+            });
+        } else if (warpStep == 5 && destination.getWorld() == warpWorld && destination.getX() >= 8.4) {
+            warpStep = 6;
+            later(2, () -> {
+                checkOwner(player, warpWorld, world);
+                require(Math.abs(player.getLocation().getX() - 8.5) < 0.01, "Movement rejected after transfer");
+                warpStep = 7;
+                player.sendMessage("CHUNK_PROBE_WARP_DONE");
+            });
+        }
+    }
+
     @EventHandler public void spawn(org.spigotmc.event.player.PlayerSpawnLocationEvent event) {
+        if (event.getPlayer().getName().equals("WarpCI")) {
+            event.setSpawnLocation(new Location(world, 136.5, -60, 136.5));
+        }
         if (event.getPlayer().getName().equals("ChunkCI")) {
             event.setSpawnLocation(new Location(world, 511.5, -60, 80.5));
         }
@@ -56,6 +126,15 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
     }
 
     @EventHandler public void join(org.bukkit.event.player.PlayerJoinEvent event) {
+        if (event.getPlayer().getName().equals("WarpCI")) {
+            var player = event.getPlayer();
+            player.getInventory().setItem(3, new org.bukkit.inventory.ItemStack(Material.DIAMOND, 2));
+            later(12, () -> {
+                warpStep = 1;
+                player.sendMessage("CHUNK_PROBE_WARP_START");
+            });
+            return;
+        }
         if (!event.getPlayer().getName().equals("ChunkCI")) return;
         joined = true;
         Chunk origin = world.getChunkAt(31, 5);
@@ -76,6 +155,7 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
     }
 
     @EventHandler public void move(org.bukkit.event.player.PlayerMoveEvent event) {
+        if (event.getPlayer().getName().equals("WarpCI") && event.getTo() != null) moveWarp(event.getPlayer(), event.getTo());
         if (event.getPlayer().getName().equals("ChunkCI") && event.getTo() != null
                 && event.getTo().getBlockX() >= 624) reached = true;
     }
@@ -92,6 +172,16 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
     }
 
     @EventHandler public void quit(org.bukkit.event.player.PlayerQuitEvent event) {
+        if (event.getPlayer().getName().equals("WarpCI")) {
+            later(10, () -> {
+                require(warpStep == 7 && worldChanges == 1 && warpTeleports == 2 && warpWorld.getPlayers().isEmpty(),
+                        "Incomplete player transfer " + warpStep + "/" + worldChanges + "/" + warpTeleports);
+                require(Bukkit.unloadWorld(warpWorld, false), "Transfer world retained a player");
+                getLogger().info("CHUNK_PROBE WARP_PASS");
+                complete();
+            });
+            return;
+        }
         if (!event.getPlayer().getName().equals("ChunkCI")) return;
         later(10, () -> {
             require(joined && reached && firstSent && lastSent && firstDropped,
@@ -102,7 +192,7 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
             hidden.remove();
             world.removePluginChunkTicket(31, 5, this);
             getLogger().info("CHUNK_PROBE PLAYER");
-            complete();
+            prepareWarp();
         });
     }
 

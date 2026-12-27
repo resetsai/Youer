@@ -473,6 +473,12 @@ public abstract class EntityLookup implements LevelEntityGetter<Entity> {
         return true;
     }
 
+    public boolean youer$canAdmit(final Entity entity, final int x, final int z) {
+        if (this.entityById.get((long)entity.getId()) != null || this.entityByUUID.containsKey(entity.getUUID())) return false;
+        final ChunkEntitySlices slices = this.getChunk(x, z);
+        return slices == null || !slices.isPreventingStatusUpdates();
+    }
+
     public boolean canRemoveEntity(final Entity entity) {
         if (((ChunkSystemEntity)entity).moonrise$isUpdatingSectionStatus()) {
             return false;

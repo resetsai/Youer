@@ -744,7 +744,7 @@
          if (!p_11238_) {
              BlockPos blockpos = BlockPos.containing(dimensiontransition.pos());
              BlockState blockstate = serverlevel.getBlockState(blockpos);
-@@ -486,20 +_,187 @@
+@@ -486,20 +_,211 @@
                          new ClientboundSoundPacket(
                              SoundEvents.RESPAWN_ANCHOR_DEPLETE,
                              SoundSource.BLOCKS,
@@ -801,9 +801,32 @@
 +    }
 +
 +    public ServerPlayer respawn(ServerPlayer entityplayer, boolean flag, Entity.RemovalReason entity_removalreason, PlayerRespawnEvent.RespawnReason reason, Location location) {
-+        entityplayer.stopRiding(); // CraftBukkit
-+        this.players.remove(entityplayer);
-+        this.playersByName.remove(entityplayer.getScoreboardName().toLowerCase(java.util.Locale.ROOT)); // Spigot
++        if (location != null && location.getWorld() != entityplayer.getBukkitEntity().getWorld()) {
++            Location destination = location.clone();
++            var target = ((CraftWorld)destination.getWorld()).getHandle();
++            try (var transfer = com.mohistmc.youer.chunk.PlayerTransfer.begin(entityplayer, target, CraftLocation.toVec3D(destination))) {
++                if (transfer != null) this.youer$teleport(entityplayer, destination, transfer);
++                return entityplayer;
++            }
++        }
++        return this.youer$respawn(entityplayer, flag, entity_removalreason, reason, location, null);
++    }
++
++    public boolean youer$teleport(ServerPlayer player, Location destination, com.mohistmc.youer.chunk.PlayerTransfer transfer) {
++        if (transfer == null || !transfer.ready(player, ((CraftWorld)destination.getWorld()).getHandle())) return false;
++        this.youer$respawn(player, true, Entity.RemovalReason.CHANGED_DIMENSION, null, destination, transfer);
++        return transfer.succeeded();
++    }
++
++    private ServerPlayer youer$respawn(ServerPlayer entityplayer, boolean flag, Entity.RemovalReason entity_removalreason,
++                                       PlayerRespawnEvent.RespawnReason reason, Location location, com.mohistmc.youer.chunk.PlayerTransfer transfer) {
++        entityplayer.stopRiding();
++        if (transfer == null) {
++            this.players.remove(entityplayer);
++            this.playersByName.remove(entityplayer.getScoreboardName().toLowerCase(java.util.Locale.ROOT));
++        } else if (!transfer.ready(entityplayer, ((CraftWorld)location.getWorld()).getHandle())) {
++            return entityplayer;
++        }
 +        entityplayer.serverLevel().removePlayerImmediately(entityplayer, entity_removalreason);
 +
 +        ServerPlayer entityplayer1 = entityplayer;
@@ -811,14 +834,10 @@
 +        entityplayer.wonGame = false;
 +        // CraftBukkit end
 +
-+        entityplayer1.connection = entityplayer.connection;
-+        entityplayer1.restoreFrom(entityplayer, flag);
-+        entityplayer1.setId(entityplayer.getId());
-+        entityplayer1.setMainArm(entityplayer.getMainArm());
-+
-+        for (String s : entityplayer.getTags()) {
-+            entityplayer1.addTag(s);
-+        }
++        // A live world transfer keeps the same inventory, attachments, player
++        // object and global indexes. Cloning the player into itself fires spurious
++        // respawn callbacks and can replace state owned by a mod.
++        if (transfer == null) entityplayer1.restoreFrom(entityplayer, flag);
 +        // Paper start - Add PlayerPostRespawnEvent
 +        boolean isBedSpawn = false;
 +        boolean isRespawn = false;
@@ -851,7 +870,8 @@
 +
 +        ServerLevel worldserver = dimensiontransition.newLevel();
 +        entityplayer1.spawnIn(worldserver);
-+        entityplayer1.unsetRemoved();
++        if (transfer != null) entityplayer1.revive();
++        else entityplayer1.unsetRemoved();
 +        entityplayer1.setShiftKeyDown(false);
 +        Vec3 vec3d = dimensiontransition.pos();
 +
@@ -879,10 +899,14 @@
 +        this.sendPlayerPermissionLevel(entityplayer1);
 +        if (!entityplayer.connection.isDisconnected()) {
 +            worldserver.addRespawnedPlayer(entityplayer1);
-+            this.players.add(entityplayer1);
-+            this.playersByName.put(entityplayer1.getScoreboardName().toLowerCase(java.util.Locale.ROOT), entityplayer1); // Spigot
-+            this.playersByUUID.put(entityplayer1.getUUID(), entityplayer1);
-+        }
++            if (transfer != null) {
++                if (!transfer.succeeded()) return entityplayer1;
++            } else {
++                this.players.add(entityplayer1);
++                this.playersByName.put(entityplayer1.getScoreboardName().toLowerCase(java.util.Locale.ROOT), entityplayer1);
++                this.playersByUUID.put(entityplayer1.getUUID(), entityplayer1);
++            }
++        } else if (transfer != null) return entityplayer1;
 +        // entityplayer1.initInventoryMenu();
 +        entityplayer1.setHealth(entityplayer1.getHealth());
 +        net.neoforged.neoforge.attachment.AttachmentSync.syncInitialPlayerAttachments(entityplayer1);
@@ -907,7 +931,7 @@
 +        }
 +
 +        // Fire advancement trigger
-+        entityplayer.triggerDimensionChangeTriggers(worldserver);
++        entityplayer.triggerDimensionChangeTriggers((ServerLevel)fromWorld);
 +
 +        // Don't fire on respawn
 +        if (fromWorld != worldserver) {

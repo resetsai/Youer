@@ -238,7 +238,7 @@
          @Override
          public void dataChanged(AbstractContainerMenu p_143462_, int p_143463_, int p_143464_) {
          }
-@@ -276,6 +_,42 @@
+@@ -276,6 +_,43 @@
      public final Object object;
      private int containerCounter;
      public boolean wonGame;
@@ -267,6 +267,7 @@
 +    public boolean initialize;
 +    public @Nullable PlayerRespawnEvent.RespawnReason respawn$reason = null;
 +    public @Nullable Location respawn$location = null;
++    public com.mohistmc.youer.chunk.PlayerTransfer youer$transfer;
 +    // Youer end
 +    public boolean isRealPlayer; // Paper
 +    public long loginTime; // Paper - Replace OfflinePlayer#getLastPlayed
@@ -788,10 +789,13 @@
          if (!this.wonGame) {
              this.wonGame = true;
              this.connection.send(new ClientboundGameEventPacket(ClientboundGameEventPacket.WIN_GAME, 0.0F));
-@@ -854,6 +_,15 @@
+@@ -854,6 +_,18 @@
      @Nullable
      @Override
      public Entity changeDimension(DimensionTransition p_350472_) {
++        boolean crossing = p_350472_.newLevel() != this.level();
++        try (var transfer = crossing ? com.mohistmc.youer.chunk.PlayerTransfer.begin(this, p_350472_.newLevel(), p_350472_.pos()) : null) {
++        if (crossing && transfer == null) return null;
 +        // Youer start - Allow dimension change during sleep (e.g. mod dream sequences)
 +        if (this.isSleeping()) {
 +            this.stopSleepInBed(true, false);
@@ -800,7 +804,7 @@
 +            }
 +        }
 +        // Youer end
-+        if (!CommonHooks.onTravelToDimension(this, p_350472_.newLevel().dimension())) return null;
++        if (crossing ? !transfer.ready(this, p_350472_.newLevel()) : !CommonHooks.onTravelToDimension(this, p_350472_.newLevel().dimension())) return null;
          if (this.isRemoved()) {
              return null;
          } else {
@@ -839,7 +843,8 @@
                  serverlevel1.getProfiler().push("moving");
                  if (resourcekey == Level.OVERWORLD && serverlevel.dimension() == Level.NETHER) {
                      this.enteredNetherPosition = this.position();
-@@ -895,14 +_,39 @@
+@@ -895,14 +_,41 @@
++                if (transfer == null || !transfer.succeeded()) return null;
                  playerlist.sendLevelInfo(this, serverlevel);
                  playerlist.sendAllPlayerInfo(this);
                  playerlist.sendActivePlayerEffects(this);
@@ -862,6 +867,7 @@
                  return this;
              }
          }
++        }
      }
 +
 +    // CraftBukkit start

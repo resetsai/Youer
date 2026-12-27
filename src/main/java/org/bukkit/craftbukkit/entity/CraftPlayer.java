@@ -1496,6 +1496,7 @@ public class CraftPlayer extends CraftHumanEntity implements Player {
             return false;
         }
 
+        ServerLevel fromWorld = entity.serverLevel();
         // From = Players current Location
         Location from = this.getLocation();
         // To = Players new Location if Teleport is Successful
@@ -1504,47 +1505,32 @@ public class CraftPlayer extends CraftHumanEntity implements Player {
         PlayerTeleportEvent event = new PlayerTeleportEvent(this, from, to, cause, Set.copyOf(relativeArguments)); // Paper - Teleport API
         this.server.getPluginManager().callEvent(event);
 
-        // Return False to inform the Plugin that the Teleport was unsuccessful/cancelled.
-        if (event.isCancelled()) {
-            return false;
-        }
-
-        // If this player is riding another entity, we must dismount before teleporting.
-        if (dismount) entity.stopRiding(); // Paper - Teleport API
-
-        // SPIGOT-5509: Wakeup, similar to riding
-        if (this.isSleeping()) {
-            this.wakeup(false);
-        }
-
-        // Update the From Location
-        from = event.getFrom();
-        // Grab the new To Location dependent on whether the event was cancelled.
-        to = event.getTo();
-        // Grab the To and From World Handles.
-        ServerLevel fromWorld = ((CraftWorld) from.getWorld()).getHandle();
+        if (event.isCancelled() || event.getTo() == null || event.getTo().getWorld() == null
+                || this.getHandle() != entity || entity.isRemoved() || entity.serverLevel() != fromWorld) return false;
+        to = event.getTo().clone();
+        to.checkFinite();
         ServerLevel toWorld = ((CraftWorld) to.getWorld()).getHandle();
-
-        // Close any foreign inventory
-        if (this.getHandle().containerMenu != this.getHandle().inventoryMenu && !allFlags.contains(io.papermc.paper.entity.TeleportFlag.EntityState.RETAIN_OPEN_INVENTORY)) { // Paper
-            this.getHandle().closeContainer(org.bukkit.event.inventory.InventoryCloseEvent.Reason.TELEPORT); // Paper - Inventory close reason
-        }
-
-        // Check if the fromWorld and toWorld are the same.
-        if (fromWorld == toWorld) {
-            // Paper start - Teleport API
+        boolean crossing = fromWorld != toWorld;
+        if (crossing && ((ignorePassengers && entity.isVehicle()) || (!dismount && entity.isPassenger()))) return false;
+        try (var transfer = crossing ? com.mohistmc.youer.chunk.PlayerTransfer.begin(entity, toWorld, CraftLocation.toVec3D(to)) : null) {
+            if (crossing && transfer == null) return false;
+            if (dismount) entity.stopRiding();
+            if (this.isSleeping()) this.wakeup(false);
+            if (entity.containerMenu != entity.inventoryMenu && !allFlags.contains(io.papermc.paper.entity.TeleportFlag.EntityState.RETAIN_OPEN_INVENTORY)) {
+                entity.closeContainer(org.bukkit.event.inventory.InventoryCloseEvent.Reason.TELEPORT);
+            }
+            if (entity.isRemoved() || entity.serverLevel() != fromWorld || entity.connection.isDisconnected()) return false;
+            if (crossing) {
+                entity.portalProcess = null;
+                return this.server.getHandle().youer$teleport(entity, to, transfer);
+            }
             final Set<net.minecraft.world.entity.RelativeMovement> nms = java.util.EnumSet.noneOf(net.minecraft.world.entity.RelativeMovement.class);
             for (final io.papermc.paper.entity.TeleportFlag.Relative bukkit : relativeArguments) {
                 nms.add(toNmsRelativeFlag(bukkit));
             }
             entity.connection.internalTeleport(to.getX(), to.getY(), to.getZ(), to.getYaw(), to.getPitch(), nms);
-            // Paper end - Teleport API
-        } else {
-            entity.portalProcess = null; // SPIGOT-7785: there is no need to carry this over as it contains the old world/location and we might run into trouble if there is a portal in the same spot in both worlds
-            // The respawn reason should never be used if the passed location is non null.
-            this.server.getHandle().respawn(entity, true, Entity.RemovalReason.CHANGED_DIMENSION, null, to); // Youer TODO
+            return true;
         }
-        return true;
     }
 
     @Override

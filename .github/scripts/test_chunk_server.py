@@ -13,7 +13,7 @@ import time
 import zipfile
 
 from check_regions import check_transfer, check_world_transfer
-from chunk_client import walk
+from chunk_client import walk, warp
 from server_artifacts import install_releases
 
 
@@ -46,6 +46,15 @@ def boot(root, phase, port, releases, migrate=False):
                     if b"CHUNK_PROBE LOGIN_READY" in log.read_bytes():
                         try:
                             walk(port)
+                            ready = time.monotonic() + 40
+                            while process.poll() is None and time.monotonic() < ready:
+                                match = re.search(rb"CHUNK_PROBE WARP_READY ([a-z0-9._:/-]+)", log.read_bytes())
+                                if match:
+                                    warp(port, match[1].decode("ascii"))
+                                    break
+                                time.sleep(0.1)
+                            else:
+                                raise AssertionError("Missing world transfer barrier")
                         except Exception as error:
                             client_error = repr(error)
                             print("CHUNK_CLIENT FAIL", client_error, flush=True)
@@ -80,7 +89,7 @@ def boot(root, phase, port, releases, migrate=False):
     if releases:
         required |= {"MODERNFIX", "LITHIUM", "DENY_TRAVEL", "DENY_JOIN", "DISCARD_JOIN"}
     if phase == "write":
-        required |= {"WATCH", "UNLIT", "REPAIR", "CANCEL", "EDITED"}
+        required |= {"WATCH", "UNLIT", "REPAIR", "CANCEL", "EDITED", "PLAYER_DENY", "PLAYER_ALLOW", "PLAYER_CHANGED"}
     if phase == "read":
         required |= {"READ", "DARK", "RELIT"}
     print(f"NeoForge {phase}: {events} missing={sorted(required.difference(events))}")
@@ -94,6 +103,10 @@ def boot(root, phase, port, releases, migrate=False):
                 errors.remove(matches[0])
             else:
                 errors.append(f"Expected one injected {operation} failure at {position}, saw {len(matches)}")
+    if phase == "write":
+        if "CHUNK_PROBE WARP_PASS" not in output or any(
+                events.count(label) != 1 for label in ("PLAYER_DENY", "PLAYER_ALLOW", "PLAYER_CHANGED")):
+            errors.append("Unexpected player transfer callbacks")
     if phase != "legacy":
         callbacks = [line for line in output.splitlines() if "Light completion failed at " in line]
         if len(callbacks) != 1 or "[39, 30]" not in callbacks[0] or "injected fixture light callback failure" not in output:

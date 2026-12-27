@@ -144,13 +144,14 @@
  
  public class ServerLevel extends Level implements WorldGenLevel {
      public static final BlockPos END_SPAWN_POINT = new BlockPos(100, 50, 0);
-@@ -184,6 +_,12 @@
+@@ -184,6 +_,13 @@
      public final PersistentEntitySectionManager<Entity> entityManager;
      private final GameEventDispatcher gameEventDispatcher;
      public boolean noSave;
 +    // Youer - persistent ephemeral-world flag; survives the shutdown force-save that clears noSave
 +    public boolean youerNoSave;
 +    public volatile boolean youer$unloaded;
++    public int youer$transfers;
 +    // Tick-thread ownership. Another dimension can still save during this world's callbacks.
 +    public enum SaveStage { IDLE, WORLD, CHUNKS, HOLDER }
 +    public SaveStage youer$saveStage = SaveStage.IDLE;
@@ -988,21 +989,25 @@
      public void addNewPlayer(ServerPlayer p_8835_) {
          this.addPlayer(p_8835_);
      }
-@@ -896,6 +_,7 @@
+@@ -896,6 +_,10 @@
      }
  
      private void addPlayer(ServerPlayer p_8854_) {
-+        if (net.neoforged.neoforge.common.NeoForge.EVENT_BUS.post(new net.neoforged.neoforge.event.entity.EntityJoinLevelEvent(p_8854_, this)).isCanceled()) return;
++        var transfer = p_8854_.youer$transfer;
++        if (transfer != null) {
++            if (!transfer.consume(this)) return;
++        } else if (net.neoforged.neoforge.common.NeoForge.EVENT_BUS.post(new net.neoforged.neoforge.event.entity.EntityJoinLevelEvent(p_8854_, this)).isCanceled()) return;
          Entity entity = this.getEntities().get(p_8854_.getUUID());
          if (entity != null) {
              LOGGER.warn("Force-added player with duplicate UUID {}", p_8854_.getUUID());
-@@ -903,15 +_,67 @@
+@@ -903,15 +_,68 @@
              this.removePlayerImmediately((ServerPlayer)entity, Entity.RemovalReason.DISCARDED);
          }
  
 -        this.entityManager.addNewEntity(p_8854_);
-+        this.entityManager.addNewEntityWithoutEvent(p_8854_);
++        if (!this.entityManager.addNewEntityWithoutEvent(p_8854_)) return;
 +        p_8854_.onAddedToLevel();
++        if (transfer != null) transfer.attached(this);
      }
  
      private boolean addEntity(Entity p_8873_) {
@@ -1487,7 +1492,7 @@
              ServerLevel.this.getChunkSource().removeEntity(p_143375_);
              if (p_143375_ instanceof ServerPlayer serverplayer) {
                  ServerLevel.this.players.remove(serverplayer);
-@@ -1730,27 +_,125 @@
+@@ -1730,27 +_,131 @@
              }
  
              if (p_143375_ instanceof Mob mob) {
@@ -1525,7 +1530,13 @@
 +                new EntityRemoveFromWorldEvent(p_143375_.getBukkitEntity(), ServerLevel.this.getWorld()).callEvent(); // Paper - fire while valid
 +            }
 +            p_143375_.onRemovedFromLevel();
-+            net.neoforged.neoforge.common.NeoForge.EVENT_BUS.post(new net.neoforged.neoforge.event.entity.EntityLeaveLevelEvent(p_143375_, ServerLevel.this));
++            try {
++                net.neoforged.neoforge.common.NeoForge.EVENT_BUS.post(new net.neoforged.neoforge.event.entity.EntityLeaveLevelEvent(p_143375_, ServerLevel.this));
++            } catch (RuntimeException failure) {
++                if (!(p_143375_ instanceof ServerPlayer moving) || moving.youer$transfer == null
++                        || p_143375_.getRemovalReason() != Entity.RemovalReason.CHANGED_DIMENSION) throw failure;
++                LOGGER.error("Player leave listener failed during transfer of {}", moving.getUUID(), failure);
++            }
          }
  
          public void onSectionChange(Entity p_215086_) {

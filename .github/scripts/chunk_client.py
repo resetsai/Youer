@@ -219,3 +219,78 @@ def walk(port):
             elif kind == 0x1D:
                 raise RuntimeError(f"Play disconnect {payload[:220]!r}")
         raise TimeoutError(f"Movement timed out {pairs=} {steps=} {location=} {centers=} chunks={len(loaded)} unloaded={len(unloaded)}")
+
+
+def warp(port, target):
+    """Observe the actual respawn packets, centre, chunk and movement after a mod veto."""
+    with session(port, "WarpCI", uuid.UUID("249e9798-a268-48d0-b008-abeb02a2b11c"), 3) as (client, send, receive):
+        deadline = time.monotonic() + 55
+        state = "login"
+        teleports = 0
+        respawns = 0
+        approved = False
+        centers, chunks = set(), set()
+        while time.monotonic() < deadline:
+            if state == "ready" and teleports == 1 and (8, 8) in centers & chunks:
+                send(0x1A, struct.pack(">ddd?", 137.5, -60.0, 136.5, True))
+                state = "veto"
+            if state == "target" and approved and teleports == 2 and (0, 0) in centers & chunks:
+                send(0x1A, struct.pack(">ddd?", 8.5, 90.0, 7.5, True))
+                state = "moved"
+            if not select.select([client], [], [], 0.1)[0]:
+                continue
+            kind, payload = receive()
+            if kind == 0x40:
+                position = struct.unpack_from(">ddd", payload)
+                expected = (7.5, 90.0, 7.5) if respawns else (136.5, -60.0, 136.5)
+                if position != expected or teleports != respawns:
+                    raise AssertionError(f"Unexpected transfer correction {position} during {state}")
+                send(0, payload[33:])
+                send(0x1A, struct.pack(">ddd?", *position, True))
+                teleports += 1
+            elif kind == 0x47:
+                info = BytesIO(payload)
+                read_int(info)
+                world = info.read(read_int(info)).decode()
+                if world != target or state != "allowed" or respawns:
+                    raise AssertionError(f"Unexpected respawn {world} during {state}, expected {target}")
+                centers.clear()
+                chunks.clear()
+                respawns += 1
+                state = "target"
+            elif kind == 0x6C:
+                if b"CHUNK_PROBE_WARP_START" in payload:
+                    if state != "login":
+                        raise AssertionError(f"Duplicate startup barrier {state}")
+                    state = "ready"
+                elif b"CHUNK_PROBE_WARP_DENIED" in payload:
+                    if state != "veto" or respawns or teleports != 1:
+                        raise AssertionError("Veto lost the original client world")
+                    send(0x1A, struct.pack(">ddd?", 138.5, -60.0, 136.5, True))
+                    state = "allowed"
+                elif b"CHUNK_PROBE_WARP_APPROVED" in payload:
+                    if state != "target" or not respawns:
+                        raise AssertionError("Player moved before respawn")
+                    approved = True
+                elif b"CHUNK_PROBE_WARP_DONE" in payload:
+                    if state != "moved" or (teleports, respawns) != (2, 1):
+                        raise AssertionError(f"Bad transfer sequence {state} {teleports} {respawns}")
+                    print("CHUNK_CLIENT WARP_PASS veto=1 respawn=1 movement=3", flush=True)
+                    return
+            elif kind == 0x54:
+                position = BytesIO(payload)
+                centers.add((read_int(position), read_int(position)))
+            elif kind == 0x27:
+                chunks.add(struct.unpack_from(">ii", payload))
+            elif kind == 0x21:
+                z, x = struct.unpack(">ii", payload)
+                chunks.discard((x, z))
+            elif kind == 0x0C:
+                send(8, struct.pack(">f", 8.0))
+            elif kind == 0x26:
+                send(0x18, payload)
+            elif kind == 0x35:
+                send(0x27, payload)
+            elif kind == 0x1D:
+                raise RuntimeError(f"Player transfer disconnect {payload[:220]!r}")
+        raise TimeoutError(f"Transfer stalled {state=} {respawns=} {teleports=} {centers=} chunks={len(chunks)}")

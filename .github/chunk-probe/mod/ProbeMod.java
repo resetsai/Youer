@@ -48,6 +48,7 @@ public final class ProbeMod {
     private int saveStage;
     private CompoundTag retainedTag;
     private boolean shuttingDown;
+    private int playerTransfers;
     private static final DeferredRegister<AttachmentType<?>> TYPES =
             DeferredRegister.create(NeoForgeRegistries.ATTACHMENT_TYPES, "youer_probe");
     private static final Supplier<AttachmentType<Integer>> TOKEN = TYPES.register("token",
@@ -115,8 +116,24 @@ public final class ProbeMod {
                 throw new IllegalStateException("injected fixture leave failure");
             }
         });
+        bus.addListener((net.neoforged.neoforge.event.entity.player.PlayerEvent.PlayerChangedDimensionEvent event) -> {
+            if (event.getEntity().getGameProfile().getName().equals("WarpCI")) {
+                mark(playerTransfers == 2 && event.getFrom().equals(Level.OVERWORLD)
+                        && event.getTo().equals(event.getEntity().level().dimension()) ? "PLAYER_CHANGED" : "FAIL player change dimension");
+            }
+        });
         bus.addListener((net.neoforged.neoforge.event.entity.EntityJoinLevelEvent event) -> {
             var owner = event.getEntity();
+            if (owner instanceof net.minecraft.server.level.ServerPlayer player && player.getGameProfile().getName().equals("WarpCI")
+                    && !event.getLevel().dimension().equals(Level.OVERWORLD)) {
+                if (player.serverLevel() != probedLevel || probedLevel.getEntity(player.getUUID()) != player) {
+                    mark("FAIL source lost before player veto");
+                }
+                if (++playerTransfers == 1) {
+                    event.setCanceled(true);
+                    mark("PLAYER_DENY");
+                } else mark(playerTransfers == 2 ? "PLAYER_ALLOW" : "FAIL duplicate Join");
+            }
             boolean moving = owner.getTags().contains("probe-world-move");
             if (moving || owner.getTags().contains("probe-world-stay")) {
                 int token = moving ? 81 : 82;
