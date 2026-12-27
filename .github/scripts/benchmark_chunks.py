@@ -311,6 +311,8 @@ def main():
         parser.error("--resident requires --support to verify zero fresh terrain")
     metadata = dict(platform=platform.platform(), cpu_count=os.cpu_count(), seed=417109, profiled=args.profile, prepared=args.support,
                     commit=os.getenv("GITHUB_SHA"), rounds=args.rounds, side=args.side,
+                    reverse=args.reverse, resident=args.resident, direct=args.direct, matched=args.matched,
+                    drivers=args.drivers, servers=args.servers, tuning=args.tune, original_neo_only=args.original_neo_only,
                     java=subprocess.check_output(["java", "-version"], stderr=subprocess.STDOUT, text=True))
     if Path("/proc/cpuinfo").exists():
         metadata["cpu"] = next(line for line in Path("/proc/cpuinfo").read_text().splitlines() if line.startswith("model name"))
