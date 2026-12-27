@@ -424,7 +424,7 @@
  
 +    // Youer start - per-chunk tick cost for /shows chunk
 +    public final ChunkProfiler youerChunkProfiler = new ChunkProfiler();
-+    // Keep the synthetic tick lambda's descriptor stable for the Moonrise redirect.
++    // Bind once per level, outside the per-entity loop.
 +    private final java.util.function.Consumer<Entity> youer$tickNonPassenger = this::tickNonPassenger;
 +    // Youer end
 +
@@ -508,16 +508,37 @@
                  if (!p_308566_.isRemoved()) {
                      if (this.shouldDiscardEntity(p_308566_)) {
                          p_308566_.discard();
-@@ -412,19 +_,25 @@
-                             }
- 
-                             profilerfiller.push("tick");
+@@ -402,29 +_,33 @@
+                         p_308566_.checkDespawn();
+                         profilerfiller.pop();
+-                        if (this.chunkSource.chunkMap.getDistanceManager().inEntityTickingRange(p_308566_.chunkPosition().toLong())) {
+-                            Entity entity = p_308566_.getVehicle();
+-                            if (entity != null) {
+-                                if (!entity.isRemoved() && entity.hasPassenger(p_308566_)) {
+-                                    return;
+-                                }
+-
+-                                p_308566_.stopRiding();
+-                            }
+-
+-                            profilerfiller.push("tick");
 -                            this.guardEntityTick(this::tickNonPassenger, p_308566_);
-+                            if (!p_308566_.isRemoved() && !(p_308566_ instanceof net.neoforged.neoforge.entity.PartEntity)) {
-+                                this.guardEntityTick(this.youer$tickNonPassenger, p_308566_);
+-                            profilerfiller.pop();
+-                        }
++                        // Moonrise admits only ticking entities to this list.
++                        Entity vehicle = p_308566_.getVehicle();
++                        if (vehicle != null) {
++                            if (!vehicle.isRemoved() && vehicle.hasPassenger(p_308566_)) {
++                                return;
 +                            }
-                             profilerfiller.pop();
-                         }
++                            p_308566_.stopRiding();
++                        }
++
++                        profilerfiller.push("tick");
++                        if (!p_308566_.isRemoved() && !(p_308566_ instanceof net.neoforged.neoforge.entity.PartEntity)) {
++                            this.guardEntityTick(this.youer$tickNonPassenger, p_308566_);
++                        }
++                        profilerfiller.pop();
                      }
                  }
              });
