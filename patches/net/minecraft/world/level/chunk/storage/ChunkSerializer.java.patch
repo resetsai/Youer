@@ -57,13 +57,14 @@
      public static ProtoChunk read(ServerLevel p_188231_, PoiManager p_188232_, RegionStorageInfo p_352213_, ChunkPos p_188233_, CompoundTag p_188234_) {
          ChunkPos chunkpos = new ChunkPos(p_188234_.getInt("xPos"), p_188234_.getInt("zPos"));
          if (!Objects.equals(p_188233_, chunkpos)) {
-@@ -98,31 +_,38 @@
+@@ -97,32 +_,37 @@
+-        boolean flag1 = p_188231_.dimensionType().hasSkyLight();
          ChunkSource chunksource = p_188231_.getChunkSource();
          LevelLightEngine levellightengine = chunksource.getLightEngine();
          Registry<Biome> registry = p_188231_.registryAccess().registryOrThrow(Registries.BIOME);
 -        Codec<PalettedContainerRO<Holder<Biome>>> codec = makeBiomeCodec(registry);
 +        Codec<PalettedContainerRO<Holder<Biome>>> codec = null;
-         boolean flag2 = false;
+-        boolean flag2 = false;
  
          for (int j = 0; j < listtag.size(); j++) {
              CompoundTag compoundtag = listtag.getCompound(j);
@@ -103,6 +104,29 @@
                      palettedcontainerro = new PalettedContainer<>(
                          registry.asHolderIdMap(), registry.getHolderOrThrow(Biomes.PLAINS), PalettedContainer.Strategy.SECTION_BIOMES
                      );
+@@ -134,22 +_,5 @@
+                 p_188232_.checkConsistencyWithBlocks(sectionpos, levelchunksection);
+             }
+-
+-            boolean flag3 = compoundtag.contains("BlockLight", 7);
+-            boolean flag4 = flag1 && compoundtag.contains("SkyLight", 7);
+-            if (flag3 || flag4) {
+-                if (!flag2) {
+-                    levellightengine.retainData(p_188233_, true);
+-                    flag2 = true;
+-                }
+-
+-                if (flag3) {
+-                    levellightengine.queueSectionData(LightLayer.BLOCK, SectionPos.of(p_188233_, k), new DataLayer(compoundtag.getByteArray("BlockLight")));
+-                }
+-
+-                if (flag4) {
+-                    levellightengine.queueSectionData(LightLayer.SKY, SectionPos.of(p_188233_, k), new DataLayer(compoundtag.getByteArray("SkyLight")));
+-                }
+-            }
+         }
+ 
+         long k1 = p_188234_.getLong("InhabitedTime");
 @@ -183,6 +_,8 @@
                  postLoadChunk(p_188231_, p_188234_),
                  blendingdata
@@ -189,6 +213,64 @@
      public static CompoundTag write(ServerLevel p_63455_, ChunkAccess p_63456_) {
          ChunkPos chunkpos = p_63456_.getPos();
          CompoundTag compoundtag = NbtUtils.addCurrentDataVersion(new CompoundTag());
+@@ -314,39 +_,42 @@
+         Registry<Biome> registry = p_63455_.registryAccess().registryOrThrow(Registries.BIOME);
+         Codec<PalettedContainerRO<Holder<Biome>>> codec = makeBiomeCodec(registry);
+-        boolean flag = p_63456_.isLightCorrect();
++        var light = (ca.spottedleaf.moonrise.patches.starlight.chunk.StarlightChunk)(Object)p_63456_;
++        boolean lit = !p_63456_.youer$deferLightSave && p_63456_.isLightCorrect()
++                && p_63456_.getPersistedStatus().isOrAfter(ChunkStatus.LIGHT);
++        var blockLight = light.starlight$getBlockNibbles();
++        var skyLight = light.starlight$getSkyNibbles();
++        int first = levellightengine.getMinLightSection();
+ 
+-        for (int i = levellightengine.getMinLightSection(); i < levellightengine.getMaxLightSection(); i++) {
++        for (int i = first, end = levellightengine.getMaxLightSection(); i < end; i++) {
+             int j = p_63456_.getSectionIndexFromSectionY(i);
+             boolean flag1 = j >= 0 && j < alevelchunksection.length;
+-            DataLayer datalayer = levellightengine.getLayerListener(LightLayer.BLOCK).getDataLayerData(SectionPos.of(chunkpos, i));
+-            DataLayer datalayer1 = levellightengine.getLayerListener(LightLayer.SKY).getDataLayerData(SectionPos.of(chunkpos, i));
+-            if (flag1 || datalayer != null || datalayer1 != null) {
++            if (flag1 || lit) {
+                 CompoundTag compoundtag1 = new CompoundTag();
+                 if (flag1) {
+                     LevelChunkSection levelchunksection = alevelchunksection[j];
+                     compoundtag1.put("block_states", BLOCK_STATE_CODEC.encodeStart(NbtOps.INSTANCE, levelchunksection.getStates()).getOrThrow());
+                     compoundtag1.put("biomes", codec.encodeStart(NbtOps.INSTANCE, levelchunksection.getBiomes()).getOrThrow());
+                 }
+ 
+-                if (datalayer != null && !datalayer.isEmpty()) {
+-                    compoundtag1.putByteArray("BlockLight", datalayer.getData());
+-                }
+-
+-                if (datalayer1 != null && !datalayer1.isEmpty()) {
+-                    compoundtag1.putByteArray("SkyLight", datalayer1.getData());
+-                }
++                if (lit) {
++                    try {
++                        ca.spottedleaf.moonrise.patches.starlight.util.SaveUtil.saveLightSection(
++                                compoundtag1, blockLight[i - first], skyLight[i - first]);
++                    } catch (RuntimeException error) {
++                        lit = false;
++                        LOGGER.warn("Could not save lighting for {}, it will be recalculated on load", chunkpos, error);
++                    }
++                }
+ 
+                 if (!compoundtag1.isEmpty()) {
+                     compoundtag1.putByte("Y", (byte)i);
+                     listtag.add(compoundtag1);
+                 }
+             }
+         }
+ 
+         compoundtag.put("sections", listtag);
+-        if (flag) {
+-            compoundtag.putBoolean("isLightOn", true);
+-        }
++        if (lit) ca.spottedleaf.moonrise.patches.starlight.util.SaveUtil.markLightSaved(compoundtag);
+ 
+         ListTag listtag1 = new ListTag();
+ 
 @@ -374,22 +_,37 @@
  
              compoundtag.put("CarvingMasks", compoundtag4);

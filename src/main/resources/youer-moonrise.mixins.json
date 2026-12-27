@@ -58,7 +58,6 @@
     "starlight.chunk.ProtoChunkMixin",
     "starlight.lightengine.LevelLightEngineMixin",
     "starlight.lightengine.ThreadedLevelLightEngineMixin",
-    "starlight.world.ChunkSerializerMixin",
     "starlight.world.WorldGenRegionMixin"
   ],
   "injectors": {
