@@ -1,0 +1,66 @@
+package ci.benchmark;
+
+import java.lang.invoke.MethodHandle;
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.MethodType;
+import java.util.concurrent.CompletableFuture;
+import java.util.function.Consumer;
+import net.minecraft.core.BlockPos;
+import net.minecraft.server.level.ChunkResult;
+import net.minecraft.server.level.ServerChunkCache;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.chunk.ChunkAccess;
+import net.minecraft.world.level.chunk.status.ChunkStatus;
+import net.neoforged.fml.common.Mod;
+import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.event.tick.ServerTickEvent;
+
+/** Same mod on the unmodified official NeoForge server, the original fork and Youer. */
+@Mod("chunk_benchmark")
+public final class NeoBenchmark extends ChunkWorkload {
+    private final MethodHandle future;
+    private ServerLevel level;
+    private ServerChunkCache source;
+
+    public NeoBenchmark() throws ReflectiveOperationException {
+        // The fixture's access transformer exposes the non-blocking stage without patching any behavior.
+        future = MethodHandles.lookup().findVirtual(ServerChunkCache.class, "getChunkFutureMainThread",
+                MethodType.methodType(CompletableFuture.class, int.class, int.class, ChunkStatus.class, boolean.class));
+        NeoForge.EVENT_BUS.addListener(this::tickServer);
+    }
+
+    private void tickServer(ServerTickEvent.Post event) {
+        level = event.getServer().overworld();
+        source = level.getChunkSource();
+        tick();
+    }
+
+    @SuppressWarnings("unchecked")
+    @Override protected void request(int x, int z, boolean urgent, Consumer<Boolean> completion) {
+        // Vanilla has no priority parameter. Use the same entry point for all NeoForge runs.
+        try {
+            var task = (CompletableFuture<ChunkResult<ChunkAccess>>)future.invokeExact(source, x, z, ChunkStatus.FULL, true);
+            task.whenComplete((result, error) -> {
+                ChunkAccess chunk = result == null ? null : result.orElse(null);
+                completion.accept(error == null && chunk != null && chunk.getPos().x == x && chunk.getPos().z == z);
+            });
+        } catch (Throwable failure) {
+            throw new IllegalStateException(failure);
+        }
+    }
+
+    @Override protected boolean loaded(int x, int z) { return source.getChunkNow(x, z) != null; }
+    @Override protected boolean hot(int x, int z) {
+        var chunk = source.getChunkNow(x, z);
+        return chunk != null && chunk.getPos().x == x && chunk.getPos().z == z;
+    }
+    @Override protected boolean marker(int x, int z, boolean write) {
+        var pos = new BlockPos(x * 16 + 7, 238, z * 16 + 7);
+        if (write) level.setBlock(pos, Blocks.EMERALD_BLOCK.defaultBlockState(), 18);
+        return level.getBlockState(pos).is(Blocks.EMERALD_BLOCK);
+    }
+    @Override protected void pin(int x, int z, boolean forced) { level.setChunkForced(x, z, forced); }
+    @Override protected long[] tickTimes() { return level.getServer().getTickTimesNanos(); }
+    @Override protected void shutdown() { level.getServer().halt(false); }
+}

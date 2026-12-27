@@ -1,0 +1,162 @@
+package ci.benchmark;
+
+import java.lang.management.ManagementFactory;
+import java.util.Arrays;
+import java.util.Locale;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Consumer;
+
+/** Shared by the Bukkit and NeoForge drivers. No game-specific code or dependencies. */
+public abstract class ChunkWorkload {
+    private static final int SIDE = Integer.getInteger("bench.side", 10);
+    private static final int ROUNDS = Integer.getInteger("bench.rounds", 5);
+    private static final int HOT = 100_000;
+    private static final int COUNT = SIDE * SIDE;
+    private static final int PIN = 16;
+    private final String phase = System.getProperty("bench.phase");
+    private final long[] ticks = new long[16384];
+    private int tickSamples;
+    private long previousTick;
+    private int remainingWait = 50;
+    private int round = -1;
+    private Batch batch;
+    private boolean done;
+    private int failures;
+
+    protected abstract void request(int x, int z, boolean urgent, Consumer<Boolean> completion);
+    protected abstract boolean loaded(int x, int z);
+    protected abstract boolean hot(int x, int z);
+    protected abstract boolean marker(int x, int z, boolean write);
+    protected abstract void pin(int x, int z, boolean forced);
+    protected abstract long[] tickTimes();
+    protected abstract void shutdown();
+
+    private static int x(int round, int i) { return 251 + 32 * round + i % SIDE; }
+    private static int z(int i) { return 251 + i / SIDE; }
+
+    private static long gcMillis() {
+        long time = 0;
+        for (var collector : ManagementFactory.getGarbageCollectorMXBeans()) time += Math.max(0, collector.getCollectionTime());
+        return time;
+    }
+
+    private static double ms(long nanos) { return nanos / 1e6; }
+    private static double quantile(long[] values, int n, int percent) {
+        return n == 0 ? 0 : ms(values[Math.max(0, ((n * percent + 99) / 100) - 1)]);
+    }
+
+    private static void report(String format, Object... args) {
+        System.out.printf(Locale.ROOT, "CHUNK_BENCH " + format + "%n", args);
+    }
+
+    private final class Batch {
+        final int unique = round < 0 ? 25 : COUNT;
+        final int total = unique + (unique + 7) / 8;
+        final AtomicInteger left = new AtomicInteger(total);
+        final AtomicInteger errors = new AtomicInteger();
+        final long[] latency = new long[total];
+        long start;
+        long beforeGC;
+        volatile long finish;
+
+        void submit() {
+            beforeGC = gcMillis();
+            start = System.nanoTime();
+            for (int i = 0; i < unique; ++i) {
+                send(i, i, false);
+                if ((i & 7) == 0) send(i, unique + i / 8, true);
+            }
+        }
+
+        void send(int i, int index, boolean urgent) {
+            long sent = System.nanoTime();
+            request(x(round, i), z(i), urgent, valid -> {
+                long time = System.nanoTime();
+                latency[index] = time - sent;
+                if (!valid) errors.incrementAndGet();
+                if (left.decrementAndGet() == 0) finish = time;
+            });
+        }
+
+        void validate() {
+            int bad = errors.get();
+            boolean write = phase.equals("write");
+            for (int i = 0; i < unique; ++i) {
+                int x = x(round, i), z = z(i);
+                if (!loaded(x, z) || !marker(x, z, write)) ++bad;
+            }
+            failures += bad;
+            if (round < 0) {
+                report("warmup errors=%d", bad);
+                return;
+            }
+            Arrays.sort(latency);
+            Arrays.sort(ticks, 0, tickSamples);
+            report("batch phase=%s round=%d unique=%d total=%d errors=%d elapsed_ms=%.3f rate=%.3f p50_ms=%.3f p95_ms=%.3f p99_ms=%.3f ticks=%d gap95_ms=%.3f gapmax_ms=%.3f gc_ms=%d",
+                    phase, round, unique, total, bad, ms(finish - start), unique * 1e9 / (finish - start),
+                    quantile(latency, total, 50), quantile(latency, total, 95), quantile(latency, total, 99),
+                    tickSamples, quantile(ticks, tickSamples, 95), quantile(ticks, tickSamples, 100), gcMillis() - beforeGC);
+        }
+    }
+
+    public final void tick() {
+        if (done) return;
+        try {
+            long now = System.nanoTime();
+            if (batch != null && previousTick != 0 && tickSamples < ticks.length) ticks[tickSamples++] = now - previousTick;
+            previousTick = now;
+            if (remainingWait > 0) {
+                --remainingWait;
+                return;
+            }
+            if (round < ROUNDS) {
+                if (batch == null) {
+                    tickSamples = 0;
+                    batch = new Batch();
+                    batch.submit();
+                } else if (batch.finish != 0) {
+                    batch.validate();
+                    batch = null;
+                    ++round;
+                    remainingWait = 12;
+                    if (round == ROUNDS) {
+                        for (int i = 0; i < PIN; ++i) pin(x(ROUNDS - 1, i), z(i), true);
+                        remainingWait = 130;
+                    }
+                }
+                return;
+            }
+            if (round == ROUNDS) {
+                long[] samples = tickTimes().clone();
+                Arrays.sort(samples);
+                report("tick phase=%s pinned=%d samples=%d p50_ms=%.4f p95_ms=%.4f p99_ms=%.4f max_ms=%.4f",
+                        phase, PIN, samples.length, quantile(samples, samples.length, 50),
+                        quantile(samples, samples.length, 95), quantile(samples, samples.length, 99),
+                        quantile(samples, samples.length, 100));
+            }
+            int pass = round++ - ROUNDS - 2;
+            if (pass < ROUNDS) {
+                int errors = 0;
+                long start = System.nanoTime();
+                for (int i = 0; i < HOT; ++i) {
+                    int target = i & (PIN - 1);
+                    if (!hot(x(ROUNDS - 1, target), z(target))) ++errors;
+                }
+                long elapsed = System.nanoTime() - start;
+                failures += errors;
+                if (pass >= 0) report("hot phase=%s round=%d calls=%d errors=%d ns_per_op=%.3f", phase, pass, HOT, errors, (double)elapsed / HOT);
+                remainingWait = 2;
+                return;
+            }
+            for (int i = 0; i < PIN; ++i) pin(x(ROUNDS - 1, i), z(i), false);
+            done = true;
+            report("done phase=%s errors=%d", phase, failures);
+            shutdown();
+        } catch (Throwable failure) {
+            done = true;
+            report("FAIL phase=%s type=%s", phase, failure);
+            failure.printStackTrace();
+            shutdown();
+        }
+    }
+}

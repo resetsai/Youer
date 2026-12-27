@@ -23,4 +23,31 @@ gradle.projectsEvaluated {
         archiveFileName.set('ChunkProbe.jar')
         destinationDirectory.set(server.layout.buildDirectory.dir('probe'))
     }
+
+    def benchmark = server.tasks.register('compileChunkBenchmark', JavaCompile) {
+        source = server.fileTree(new File(fixture, 'bench')) { include '*.java' }
+        classpath = server.sourceSets.main.compileClasspath + server.sourceSets.main.output
+        destinationDirectory.set(server.layout.buildDirectory.dir('benchmark/classes'))
+        options.compilerArgs.add('-proc:none')
+        options.encoding = 'UTF-8'
+    }
+    def neo = server.tasks.register('chunkBenchmarkModJar', Jar) {
+        from(benchmark) { include 'ci/benchmark/ChunkWorkload*.class', 'ci/benchmark/NeoBenchmark*.class' }
+        from(new File(fixture, 'mod/neoforge.mods.toml')) {
+            into 'META-INF'
+            filter { it.replace('youer_probe', 'chunk_benchmark').replace('Youer Chunk Integration Probe', 'Chunk Benchmark') }
+        }
+        from(new File(fixture, 'bench/accesstransformer.cfg')) { into 'META-INF' }
+        archiveFileName.set('NeoBenchmark.jar')
+        destinationDirectory.set(server.layout.buildDirectory.dir('benchmark'))
+    }
+    server.tasks.register('chunkBenchmarkJar', Jar) {
+        dependsOn neo
+        from(benchmark) { include 'ci/benchmark/ChunkWorkload*.class', 'ci/benchmark/BukkitBenchmark*.class' }
+        from(new File(fixture, 'plugin.yml')) {
+            filter { it.replace('ci.probe.ChunkProbe', 'ci.benchmark.BukkitBenchmark').replace('ChunkProbe', 'BukkitBenchmark') }
+        }
+        archiveFileName.set('BukkitBenchmark.jar')
+        destinationDirectory.set(server.layout.buildDirectory.dir('benchmark'))
+    }
 }
