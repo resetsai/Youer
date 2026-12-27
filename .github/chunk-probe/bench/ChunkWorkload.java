@@ -18,6 +18,7 @@ public abstract class ChunkWorkload {
     private static final int COUNT = SIDE * SIDE;
     private static final int PIN = 16;
     private final String phase = System.getProperty("bench.phase");
+    protected final boolean reading = !"write".equals(phase);
     protected final boolean direct = "direct".equals(phase);
     private final long[] ticks = new long[16384];
     private int tickSamples;
@@ -27,6 +28,9 @@ public abstract class ChunkWorkload {
     private Batch batch;
     private boolean done;
     private boolean collision;
+    protected final boolean support = Boolean.getBoolean("bench.support");
+    private int preparing = -1;
+    private int fullLoads, freshLoads;
     private jdk.jfr.Recording recording;
 
     private void startProfile() {
@@ -56,6 +60,42 @@ public abstract class ChunkWorkload {
     protected abstract void pin(int x, int z, boolean forced);
     protected abstract long[] tickTimes();
     protected abstract void shutdown();
+    protected abstract void ensureFull(int x, int z);
+
+    // Measure real FULL transitions inside the entire footprint of level-31 tickets.
+    // Exclude the initial spawn area and the post-batch hot-cache tests.
+    protected final void onLoad(int x, int z, boolean fresh) {
+        if (round >= ROUNDS || z < z(0) - 2 || z >= z(0) + SIDE + 2) return;
+        int offset = x - x(-1, 0) + 2;
+        if (offset < 0 || offset / 32 > ROUNDS || offset % 32 >= SIDE + 4) return;
+        ++fullLoads;
+        if (fresh) ++freshLoads;
+    }
+
+    private void prepareSupport() {
+        // Only after every timed write window. Use normal synchronous server APIs so no
+        // engine can skip a neighbouring FULL chunk. Bound main-thread work per tick.
+        int width = SIDE + 4;
+        int area = width * width;
+        int total = area * (ROUNDS + 1);
+        for (int i = 0; i < 8 && preparing < total; ++i, ++preparing) {
+            int group = preparing / area - 1;
+            int local = preparing % area;
+            int x = x(group, 0) + local % width - 2, z = z(0) + local / width - 2;
+            ensureFull(x, z);
+            if (!loaded(x, z)) throw new AssertionError("Missing support chunk at " + x + "," + z);
+        }
+        if (preparing == total) finish();
+    }
+
+    private void finish() {
+        if (support && !"write".equals(phase) && (freshLoads != 0 || fullLoads < COUNT * ROUNDS + 25)) {
+            throw new AssertionError("Expected persisted loads, got " + fullLoads + " total, " + freshLoads + " fresh");
+        }
+        done = true;
+        report("done phase=%s errors=%d full_loads=%d new_loads=%d prepared=%d", phase, failures, fullLoads, freshLoads, preparing);
+        shutdown();
+    }
 
     private static int x(int round, int i) { return 251 + 32 * round + i % SIDE; }
     private static int z(int i) { return 251 + i / SIDE; }
@@ -140,16 +180,16 @@ public abstract class ChunkWorkload {
             int absent = 0;
             int missing = 0;
             boolean write = phase.equals("write");
-            // Direct reads verify the loaded chunk and its marker inside EVERY callback.
-            // There is no ticket to release or residency contract after the callback returns.
+            // Both Bukkit read groups verify markers in each callback. Only explicit
+            // plugin tickets guarantee residency afterwards. Release grace tickets in both.
             if (!direct) {
                 for (int i = 0; i < unique; ++i) {
                     int x = x(round, i), z = z(i);
                     if (!loaded(x, z)) ++absent;
                     else if (!marker(x, z, write)) ++missing;
                 }
-                for (int i = 0; i < unique; ++i) if (!release(x(round, i), z(i))) ++releaseErrors;
             }
+            for (int i = 0; i < unique; ++i) if (!release(x(round, i), z(i))) ++releaseErrors;
             int bad = callbackErrors + absent + missing + releaseErrors;
             if (bad != 0) report("validation phase=%s round=%d callback=%d absent=%d marker=%d release=%d",
                     phase, round, callbackErrors, absent, missing, releaseErrors);
@@ -177,6 +217,10 @@ public abstract class ChunkWorkload {
     public final void tick() {
         if (done) return;
         try {
+            if (preparing >= 0) {
+                prepareSupport();
+                return;
+            }
             long now = System.nanoTime();
             if (batch != null && previousTick != 0 && tickSamples < ticks.length) ticks[tickSamples++] = now - previousTick;
             previousTick = now;
@@ -237,9 +281,8 @@ public abstract class ChunkWorkload {
                 remainingWait = 30;
                 return;
             }
-            done = true;
-            report("done phase=%s errors=%d", phase, failures);
-            shutdown();
+            if (support && "write".equals(phase) && failures == 0) preparing = 0;
+            else finish();
         } catch (Throwable failure) {
             done = true;
             report("FAIL phase=%s type=%s", phase, failure);

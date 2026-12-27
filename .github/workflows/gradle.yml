@@ -151,7 +151,7 @@ jobs:
         python3 -u .github/scripts/benchmark_chunks.py --accept-eula \
           --youer projects/youer/build/libs/*-server.jar --fixtures projects/youer/build/benchmark \
           --original "$RUNNER_TEMP/original" --fixed "$RUNNER_TEMP/fixed" \
-          --servers youer paper purpur neoforge fixed original --original-neo-only --rounds 7 --side 10 --matched --direct
+          --servers youer paper purpur neoforge fixed original --original-neo-only --rounds 7 --side 10 --matched --direct --support
 
     - name: Check entity tracking and tick cost with six loopback players
       if: >-
@@ -195,7 +195,7 @@ jobs:
         ./gradlew --no-configuration-cache -I .github/chunk-probe/probe.gradle :youer:chunkBenchmarkJar
         python3 -u .github/scripts/benchmark_chunks.py --accept-eula \
           --youer projects/youer/build/libs/*-server.jar --fixtures projects/youer/build/benchmark \
-          --profile --servers youer --rounds 5 --side 10
+          --profile --servers youer --rounds 5 --side 10 --support --direct
 
     - name: Preserve aggregated method and allocation samples
       if: always() && hashFiles('profile-results.json') != ''

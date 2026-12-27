@@ -65,6 +65,14 @@ public final class NeoBenchmark extends ChunkWorkload {
         update = MethodHandles.lookup().findVirtual(ServerChunkCache.class, "runDistanceManagerUpdates",
                 MethodType.methodType(boolean.class));
         NeoForge.EVENT_BUS.addListener(this::tickServer);
+        if (support) NeoForge.EVENT_BUS.addListener(this::chunkLoaded);
+    }
+
+    private void chunkLoaded(net.neoforged.neoforge.event.level.ChunkEvent.Load event) {
+        if (event.getLevel() == level) {
+            var pos = event.getChunk().getPos();
+            onLoad(pos.x, pos.z, event.isNewChunk());
+        }
     }
 
     private void tickServer(ServerTickEvent.Post event) {
@@ -106,6 +114,7 @@ public final class NeoBenchmark extends ChunkWorkload {
         }
     }
 
+    @Override protected void ensureFull(int x, int z) { level.getChunk(x, z); }
     @Override protected boolean loaded(int x, int z) { return source.getChunkNow(x, z) != null; }
     @Override protected boolean hot(int x, int z) {
         var chunk = source.getChunkNow(x, z);

@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import re
 import shutil
 import signal
 import socket
@@ -209,8 +210,6 @@ def run(root, launch, flavor, phase, args, settings=(), terrain=False, clients=N
         if client_failure is not None:
             raise client_failure
         raise RuntimeError(f"{phase} startup or workload failed, exit={process.returncode}")
-    if "-DPaper.WorkerThreadCount=2" in settings and "1 I/O threads, 2 worker threads," not in output:
-        raise AssertionError("Server did not confirm the requested two workers and one I/O thread")
     if clients is not None:
         return output
     if terrain:
@@ -220,6 +219,17 @@ def run(root, launch, flavor, phase, args, settings=(), terrain=False, clients=N
         if len(section) != args.rounds:
             raise RuntimeError(f"{kind} returned {len(section)} samples")
     return rows
+
+
+def worker_settings(output, settings):
+    paper = re.search(r"Chunk system is using (\d+) I/O threads, (\d+) worker threads, and population gen parallelism of (\d+)", output)
+    if paper:
+        return dict(io=int(paper[1]), workers=int(paper[2]), population=int(paper[3]))
+    youer = re.search(r"Youer is using (\d+) worker threads, (\d+) I/O threads", output)
+    if youer:
+        count = int(youer[1])
+        return dict(io=int(youer[2]), workers=count, population=count if "-Dyouer.parallelPopulation=true" in settings else 1)
+    return {}
 
 
 def summarize(rows):
@@ -236,6 +246,7 @@ def summarize(rows):
             "tick_gap_max_ms": max(r["gapmax_ms"] for r in rows if r["kind"] == "batch"),
             "pinned_tick95_ms": median("tick", "p95_ms"), "hot_ns": median("hot", "ns_per_op"),
             "hot_bytes": median("hot", "bytes_per_op"), "cores": median("batch", "cores"),
+            "full_loads": int(rows[-1]["full_loads"]), "new_loads": int(rows[-1]["new_loads"]),
             "cpu_bound_rate": round(1000 * count / max(.001, cost_floor), 3),
             "cpu_floor_fraction": round(cost_floor / elapsed, 4),
             "main_bytes_chunk": round(sum(r["main_bytes"] for r in batches) / count),
@@ -259,11 +270,12 @@ def main():
     parser.add_argument("--original-neo-only", action="store_true",
                         help="Omit the original broken Bukkit async API (see run 52131541553)")
     parser.add_argument("--profile", action="store_true", help="Collect JFR method and allocation samples during batches")
+    parser.add_argument("--support", action="store_true", help="Pre-generate the ticket footprint after write timing and require zero fresh loads on restart")
     parser.add_argument("--direct", action="store_true", help="Replay Bukkit reads on a copy of the pre-read world without plugin tickets")
     parser.add_argument("--matched", action="store_true", help="Also test Paper and Purpur with two verified worker threads")
     parser.add_argument("--tune", action="store_true", help="Compare worker counts using the same server binary")
     args = parser.parse_args()
-    metadata = dict(platform=platform.platform(), cpu_count=os.cpu_count(), seed=417109, profiled=args.profile,
+    metadata = dict(platform=platform.platform(), cpu_count=os.cpu_count(), seed=417109, profiled=args.profile, prepared=args.support,
                     commit=os.getenv("GITHUB_SHA"), rounds=args.rounds, side=args.side,
                     java=subprocess.check_output(["java", "-version"], stderr=subprocess.STDOUT, text=True))
     if Path("/proc/cpuinfo").exists():
@@ -276,7 +288,7 @@ def main():
         if args.matched and driver == "bukkit":
             for flavor in ("purpur", "paper"):
                 if flavor in args.servers:
-                    candidates.append((flavor, "/2-workers", ("-DPaper.WorkerThreadCount=2", "-DMoonrise.WorkerThreadCount=2")))
+                    candidates.append((flavor, "/2-workers", ()))
         if args.tune:
             candidates = [("youer", "/default", ())]
             for workers, parallel in ((1, False), (3, False), (3, True), (4, True)):
@@ -290,6 +302,8 @@ def main():
                 continue
             if flavor in ("original", "fixed") and getattr(args, flavor) is None:
                 continue
+            if args.support:
+                settings = (*settings, "-Dbench.support=true")
             label = f"{driver}/{flavor}{suffix}"
             print("BENCH START", label, flush=True)
             result = results["results"][label] = {}
@@ -297,6 +311,11 @@ def main():
                 with tempfile.TemporaryDirectory(prefix="youer-benchmark-") as directory:
                     root = Path(directory) / "server"
                     launch, result["jar_sha256"] = install(root, flavor, driver, args)
+                    matched = suffix == "/2-workers"
+                    if matched:
+                        # Keep Paper's global executor settings identical to its default run.
+                        with (root / "config/paper-global.yml").open("a", encoding="utf-8") as config:
+                            config.write("chunk-system:\n  worker-threads: 2\n  io-threads: 1\n")
                     isolated = args.direct and driver == "bukkit"
                     backup = Path(directory) / "pre-read"
                     for phase in (("write", "read", "direct") if isolated else ("write", "read")):
@@ -306,7 +325,12 @@ def main():
                             (root / "workload").rename(Path(directory) / "after-ticket-read")
                             backup.rename(root / "workload")
                         rows = run(root, launch, flavor, phase, args, settings)
-                        result[phase] = {"summary": summarize(rows), "raw": rows}
+                        output = (root / (phase + ".log")).read_text(errors="replace")
+                        threads = worker_settings(output, settings)
+                        if (matched or (flavor == "youer" and not args.tune)) and (
+                                threads.get("workers") != 2 or threads.get("io") != 1):
+                            raise AssertionError(f"Unverified worker settings {label}: {threads}")
+                        result[phase] = {"summary": summarize(rows), "raw": rows, "threads": threads}
                         print("BENCH RESULT", label, phase, result[phase]["summary"], flush=True)
                         if args.profile:
                             result[phase]["profile"] = profile(root / (phase + ".jfr"))

@@ -53,9 +53,10 @@ public final class BukkitBenchmark extends JavaPlugin {
                             && Bukkit.isPrimaryThread();
                     try {
                         // Bukkit does not promise to keep a chunk resident after its callback returns.
-                        if (valid && direct) {
+                        if (valid && reading) {
                             valid = chunk.isLoaded() && chunk.getBlock(7, 238, 7).getType() == Material.EMERALD_BLOCK;
-                        } else if (valid && !urgent) {
+                        }
+                        if (valid && !direct && !urgent) {
                             valid = world.addPluginChunkTicket(x, z, BukkitBenchmark.this);
                         }
                     } catch (RuntimeException failure) {
@@ -65,9 +66,11 @@ public final class BukkitBenchmark extends JavaPlugin {
                 });
             }
             @Override protected boolean release(int x, int z) {
-                boolean removed = world.removePluginChunkTicket(x, z, BukkitBenchmark.this);
+                if (direct && !world.isChunkLoaded(x, z)) return true;
+                boolean removed = direct || world.removePluginChunkTicket(x, z, BukkitBenchmark.this);
                 return world.unloadChunkRequest(x, z) && removed;
             }
+            @Override protected void ensureFull(int x, int z) { world.getChunkAt(x, z); }
             @Override protected boolean loaded(int x, int z) { return world.isChunkLoaded(x, z); }
             @Override protected boolean hot(int x, int z) {
                 var chunk = world.getChunkAtAsync(x, z, true, false).getNow(null);
@@ -82,6 +85,16 @@ public final class BukkitBenchmark extends JavaPlugin {
             @Override protected long[] tickTimes() { return Bukkit.getServer().getTickTimes(); }
             @Override protected void shutdown() { Bukkit.shutdown(); }
         };
+        if (workload.support) {
+            Bukkit.getPluginManager().registerEvents(new org.bukkit.event.Listener() {
+                @org.bukkit.event.EventHandler
+                public void loaded(org.bukkit.event.world.ChunkLoadEvent event) {
+                    if (event.getWorld() == world) {
+                        workload.onLoad(event.getChunk().getX(), event.getChunk().getZ(), event.isNewChunk());
+                    }
+                }
+            }, this);
+        }
         Bukkit.getScheduler().runTaskTimer(this, workload::tick, 1, 1);
     }
 }
