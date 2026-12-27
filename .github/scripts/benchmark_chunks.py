@@ -125,8 +125,18 @@ def profile(path, require_worker=True):
     output = subprocess.check_output(["jfr", "print", "--json", "--stack-depth", "14",
                                       "--events", "jdk.ExecutionSample,jdk.ObjectAllocationSample", str(path)], timeout=120)
     categories = defaultdict(Counter)
+    sampled_threads = set()
     for event in json.loads(output)["recording"]["events"]:
         value = event["values"]
+        if event["type"] == "jdk.ObjectAllocationSample":
+            # The first weight of an existing thread can span allocations before
+            # recording started. Exclude that partial interval from site rankings.
+            tid = (value.get("eventThread") or {}).get("javaThreadId")
+            if tid is None:
+                continue
+            if tid not in sampled_threads:
+                sampled_threads.add(tid)
+                continue
         frames = (value.get("stackTrace") or {}).get("frames") or []
         if not frames:
             continue
@@ -140,12 +150,15 @@ def profile(path, require_worker=True):
             categories[group + "_inclusive"].update(set(map(name, frames)))
         else:
             categories["allocation_bytes"][value["objectClass"]["name"]] += value["weight"]
+            thread = (value.get("eventThread") or {}).get("javaName") or "other"
             caller = next((name(f) for f in frames if name(f).startswith(
                 ("ca.spottedleaf.", "net.minecraft.", "net.neoforged.", "org.bukkit.", "com.mohistmc.", "org.spigotmc.", "io.papermc."))), None)
             if caller:
                 categories["allocation_site_bytes"][caller] += value["weight"]
-                if (value.get("eventThread") or {}).get("javaName") == "Server thread":
+                if thread == "Server thread":
                     categories["main_allocation_site_bytes"][caller] += value["weight"]
+                elif "Worker" in thread:
+                    categories["worker_allocation_site_bytes"][caller] += value["weight"]
     if not categories.get("main_leaf") or (require_worker and not categories.get("worker_leaf")):
         raise RuntimeError(f"No usable profile in {path.name}")
     result = {}
