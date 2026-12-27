@@ -25,12 +25,30 @@ public abstract class ChunkWorkload {
     private int round = -1;
     private Batch batch;
     private boolean done;
+    private boolean collision;
+    private jdk.jfr.Recording recording;
+
+    private void startProfile() {
+        recording = new jdk.jfr.Recording();
+        recording.enable("jdk.ExecutionSample").withPeriod(java.time.Duration.ofMillis(5)).withStackTrace();
+        recording.enable("jdk.ObjectAllocationSample").with("throttle", "120/s").withStackTrace();
+        recording.start();
+    }
+
+    private void endProfile() throws java.io.IOException {
+        if (recording == null) return;
+        try (var active = recording) {
+            active.stop();
+            active.dump(java.nio.file.Path.of(phase + ".jfr"));
+        }
+        recording = null;
+    }
     private int failures;
 
     protected abstract void request(int x, int z, boolean urgent, Consumer<Boolean> completion);
     protected void prepare(int x, int z) {}
     protected void publish() {}
-    protected abstract void release(int x, int z);
+    protected abstract boolean release(int x, int z);
     protected abstract boolean loaded(int x, int z);
     protected abstract boolean hot(int x, int z);
     protected abstract boolean marker(int x, int z, boolean write);
@@ -40,6 +58,16 @@ public abstract class ChunkWorkload {
 
     private static int x(int round, int i) { return 251 + 32 * round + i % SIDE; }
     private static int z(int i) { return 251 + i / SIDE; }
+
+    private int hotX(int index) {
+        return collision ? x(ROUNDS - 1 - (index & 1), index >>> 1) : x(ROUNDS - 1, index);
+    }
+
+    private int hotZ(int index) { return z(collision ? index >>> 1 : index); }
+
+    private void pinTargets(boolean forced) {
+        for (int i = 0; i < PIN; ++i) pin(hotX(i), hotZ(i), forced);
+    }
 
     private static long gcMillis() {
         long time = 0;
@@ -61,7 +89,9 @@ public abstract class ChunkWorkload {
         final int total = unique + (unique + 7) / 8;
         final AtomicInteger left = new AtomicInteger(total);
         final AtomicInteger errors = new AtomicInteger();
-        final long[] latency = new long[total];
+        final long[] latency = new long[unique];
+        final long[] submitted = new long[unique];
+        final long[] duplicate = new long[total - unique];
         long start;
         long beforeGC;
         long serverThread, cpuStart, mainStart, cpuUsed, mainUsed;
@@ -85,18 +115,25 @@ public abstract class ChunkWorkload {
             long sent = System.nanoTime();
             request(x(round, i), z(i), urgent, valid -> {
                 long time = System.nanoTime();
-                latency[index] = time - sent;
+                if (urgent) duplicate[index - unique] = time - start;
+                else {
+                    latency[index] = time - start;
+                    submitted[index] = time - sent;
+                }
                 if (!valid) errors.incrementAndGet();
                 if (left.decrementAndGet() == 0) {
+                    long end = System.nanoTime();
                     cpuUsed = CPU.getProcessCpuTime() - cpuStart;
                     mainUsed = THREADS.getThreadCpuTime(serverThread) - mainStart;
-                    finish = time;
+                    finish = end;
                 }
             });
         }
 
         void validate() {
+            long gc = gcMillis() - beforeGC;
             int callbackErrors = errors.get();
+            int releaseErrors = 0;
             int absent = 0;
             int missing = 0;
             boolean write = phase.equals("write");
@@ -105,24 +142,27 @@ public abstract class ChunkWorkload {
                 if (!loaded(x, z)) ++absent;
                 else if (!marker(x, z, write)) ++missing;
             }
-            for (int i = 0; i < unique; ++i) release(x(round, i), z(i));
-            int bad = callbackErrors + absent + missing;
-            if (bad != 0) report("validation phase=%s round=%d callback=%d absent=%d marker=%d",
-                    phase, round, callbackErrors, absent, missing);
+            for (int i = 0; i < unique; ++i) if (!release(x(round, i), z(i))) ++releaseErrors;
+            int bad = callbackErrors + absent + missing + releaseErrors;
+            if (bad != 0) report("validation phase=%s round=%d callback=%d absent=%d marker=%d release=%d",
+                    phase, round, callbackErrors, absent, missing, releaseErrors);
             failures += bad;
             if (round < 0) {
                 report("warmup errors=%d", bad);
                 return;
             }
             Arrays.sort(latency);
+            Arrays.sort(submitted);
+            Arrays.sort(duplicate);
             Arrays.sort(ticks, 0, tickSamples);
             // Work bound for this observed CPU cost and the current vCPU allotment.
             // It is local to this workload. GC and JVM compilation are included.
             double lowerBound = Math.max(mainUsed, (double)cpuUsed / Runtime.getRuntime().availableProcessors());
-            report("batch phase=%s round=%d unique=%d total=%d errors=%d elapsed_ms=%.3f rate=%.3f p50_ms=%.3f p95_ms=%.3f p99_ms=%.3f ticks=%d gap95_ms=%.3f gapmax_ms=%.3f gc_ms=%d cpu_ms=%.3f main_ms=%.3f cores=%.3f cpu_bound_rate=%.3f",
+            report("batch phase=%s round=%d unique=%d total=%d errors=%d elapsed_ms=%.3f rate=%.3f p50_ms=%.3f p95_ms=%.3f p99_ms=%.3f submitted95_ms=%.3f duplicate95_ms=%.3f ticks=%d gap95_ms=%.3f gapmax_ms=%.3f gc_ms=%d cpu_ms=%.3f main_ms=%.3f cores=%.3f cpu_bound_rate=%.3f",
                     phase, round, unique, total, bad, ms(finish - start), unique * 1e9 / (finish - start),
-                    quantile(latency, total, 50), quantile(latency, total, 95), quantile(latency, total, 99),
-                    tickSamples, quantile(ticks, tickSamples, 95), quantile(ticks, tickSamples, 100), gcMillis() - beforeGC,
+                    quantile(latency, unique, 50), quantile(latency, unique, 95), quantile(latency, unique, 99),
+                    quantile(submitted, unique, 95), quantile(duplicate, duplicate.length, 95),
+                    tickSamples, quantile(ticks, tickSamples, 95), quantile(ticks, tickSamples, 100), gc,
                     ms(cpuUsed), ms(mainUsed), (double)cpuUsed / (finish - start), unique * 1e9 / Math.max(1, lowerBound));
         }
     }
@@ -139,6 +179,7 @@ public abstract class ChunkWorkload {
             }
             if (round < ROUNDS) {
                 if (batch == null) {
+                    if (round == 0 && Boolean.getBoolean("bench.profile")) startProfile();
                     tickSamples = 0;
                     batch = new Batch();
                     batch.submit();
@@ -148,13 +189,14 @@ public abstract class ChunkWorkload {
                     ++round;
                     remainingWait = 12;
                     if (round == ROUNDS) {
-                        for (int i = 0; i < PIN; ++i) pin(x(ROUNDS - 1, i), z(i), true);
+                        endProfile();
+                        pinTargets(true);
                         remainingWait = 130;
                     }
                 }
                 return;
             }
-            if (round == ROUNDS) {
+            if (round == ROUNDS && !collision) {
                 long[] samples = tickTimes().clone();
                 Arrays.sort(samples);
                 report("tick phase=%s pinned=%d samples=%d p50_ms=%.4f p95_ms=%.4f p99_ms=%.4f max_ms=%.4f",
@@ -169,17 +211,25 @@ public abstract class ChunkWorkload {
                 long start = System.nanoTime();
                 for (int i = 0; i < HOT; ++i) {
                     int target = i & (PIN - 1);
-                    if (!hot(x(ROUNDS - 1, target), z(target))) ++errors;
+                    if (!hot(hotX(target), hotZ(target))) ++errors;
                 }
                 long elapsed = System.nanoTime() - start;
                 long allocated = THREADS.getCurrentThreadAllocatedBytes() - bytes;
                 failures += errors;
-                if (pass >= 0) report("hot phase=%s round=%d calls=%d errors=%d ns_per_op=%.3f bytes_per_op=%.2f",
+                if (pass >= 0) report((collision ? "collision" : "hot") + " phase=%s round=%d calls=%d errors=%d ns_per_op=%.3f bytes_per_op=%.2f",
                         phase, pass, HOT, errors, (double)elapsed / HOT, (double)allocated / HOT);
                 remainingWait = 2;
                 return;
             }
-            for (int i = 0; i < PIN; ++i) pin(x(ROUNDS - 1, i), z(i), false);
+            pinTargets(false);
+            if (!collision) {
+                // Equal number of pinned chunks, alternating x and x - 32 at the same z.
+                collision = true;
+                pinTargets(true);
+                round = ROUNDS;
+                remainingWait = 30;
+                return;
+            }
             done = true;
             report("done phase=%s errors=%d", phase, failures);
             shutdown();

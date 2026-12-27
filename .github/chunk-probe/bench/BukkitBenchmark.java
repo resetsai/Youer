@@ -17,16 +17,16 @@ public final class BukkitBenchmark extends JavaPlugin {
                             && Bukkit.isPrimaryThread();
                     try {
                         // Bukkit does not promise to keep a chunk resident after its callback returns.
-                        if (valid && !urgent) world.addPluginChunkTicket(x, z, BukkitBenchmark.this);
+                        if (valid && !urgent) valid = world.addPluginChunkTicket(x, z, BukkitBenchmark.this);
                     } catch (RuntimeException failure) {
                         valid = false;
                     }
                     completion.accept(valid);
                 });
             }
-            @Override protected void release(int x, int z) {
-                world.removePluginChunkTicket(x, z, BukkitBenchmark.this);
-                world.unloadChunkRequest(x, z);
+            @Override protected boolean release(int x, int z) {
+                boolean removed = world.removePluginChunkTicket(x, z, BukkitBenchmark.this);
+                return world.unloadChunkRequest(x, z) && removed;
             }
             @Override protected boolean loaded(int x, int z) { return world.isChunkLoaded(x, z); }
             @Override protected boolean hot(int x, int z) {

@@ -52,9 +52,10 @@ public final class NeoBenchmark extends ChunkWorkload {
             throw new IllegalStateException(failure);
         }
     }
-    @Override protected void release(int x, int z) {
+    @Override protected boolean release(int x, int z) {
         ChunkPos pos = new ChunkPos(x, z);
         source.removeRegionTicket(TicketType.FORCED, pos, 0, pos);
+        return true; // Vanilla's removal API returns void.
     }
 
     @SuppressWarnings("unchecked")

@@ -1,5 +1,6 @@
 """Run equivalent disposable, loopback-only server workloads sequentially on one Linux runner."""
 import argparse
+from collections import Counter, defaultdict
 import hashlib
 import json
 import os
@@ -107,7 +108,7 @@ def parse(output):
         if "CHUNK_BENCH " not in line:
             continue
         kind, *items = line.split("CHUNK_BENCH ", 1)[1].split()
-        if kind not in {"batch", "hot", "tick", "warmup", "done"}:
+        if kind not in {"batch", "hot", "collision", "tick", "warmup", "done"}:
             continue
         row = dict(kind=kind)
         for item in items:
@@ -117,12 +118,45 @@ def parse(output):
     return rows
 
 
+def profile(path):
+    # The disposable recording only enables two events. Keep aggregated method names and counts.
+    output = subprocess.check_output(["jfr", "print", "--json", "--stack-depth", "14",
+                                      "--events", "jdk.ExecutionSample,jdk.ObjectAllocationSample", str(path)], timeout=120)
+    categories = defaultdict(Counter)
+    for event in json.loads(output)["recording"]["events"]:
+        value = event["values"]
+        frames = (value.get("stackTrace") or {}).get("frames") or []
+        if not frames:
+            continue
+        def name(frame):
+            method = frame["method"]
+            return method["type"]["name"].replace("/", ".") + "." + method["name"]
+        if event["type"] == "jdk.ExecutionSample":
+            thread = (value.get("sampledThread") or {}).get("javaName") or "other"
+            group = "main" if thread == "Server thread" else "worker" if "Worker" in thread else "other"
+            categories[group + "_leaf"][name(frames[0])] += 1
+            categories[group + "_inclusive"].update(set(map(name, frames)))
+        else:
+            categories["allocation_bytes"][value["objectClass"]["name"]] += value["weight"]
+            caller = next((name(f) for f in frames if name(f).startswith(
+                ("ca.spottedleaf.", "net.minecraft.", "net.neoforged.", "org.bukkit.", "com.mohistmc."))), None)
+            if caller:
+                categories["allocation_site_bytes"][caller] += value["weight"]
+    if not categories.get("main_leaf") or not categories.get("worker_leaf"):
+        raise RuntimeError(f"No usable profile in {path.name}")
+    result = {}
+    for key, counts in sorted(categories.items()):
+        result[key] = {"total": counts.total(), "top": counts.most_common(30)}
+        print("PROFILE", path.stem, key, counts.total(), counts.most_common(10), flush=True)
+    return result
+
+
 def run(root, launch, flavor, phase, args, settings=()):
     # All downloads finished. The server sees localhost only through Java's resolver.
     cmd = ["java", "-Xms4G", "-Xmx4G", "-XX:ActiveProcessorCount=4", "-XX:+UseG1GC",
            "-Djava.awt.headless=true", "-Dterminal.jline=false", "-Dterminal.ansi=false",
            "-Dyouer.moonrise=true", "-Duser.language=en", "-Duser.country=US",
-           *settings, "-Dbench.phase=" + phase, f"-Dbench.rounds={args.rounds}", f"-Dbench.side={args.side}",
+           *settings, "-Dbench.profile=" + str(args.profile).lower(), "-Dbench.phase=" + phase, f"-Dbench.rounds={args.rounds}", f"-Dbench.side={args.side}",
            "-Djdk.net.hosts.file=" + str(root / "hosts"), *launch, "nogui"]
     log = root / (phase + ".log")
     with log.open("wb") as stream:
@@ -148,7 +182,7 @@ def run(root, launch, flavor, phase, args, settings=()):
             print(line[:200])
     if (process.returncode or not rows or rows[-1]["kind"] != "done"
             or (flavor == "youer" and ENABLED not in output)
-            or any(error in output for error in ("Exception stopping the server", "Failed to save chunk",
+            or any(error in output for error in ("Exception stopping the server", "Failed to save chunk", "Incomplete region flush",
                                                 "Failed to write chunk", "Exception in server tick loop",
                                                 "Failed to read chunk", "CHUNK_BENCH FAIL"))):
         print(output[-3800:])
@@ -156,7 +190,7 @@ def run(root, launch, flavor, phase, args, settings=()):
             if "Caused by:" in line or "ERROR]" in line or "CHUNK_BENCH" in line:
                 print(line[:480])
         raise RuntimeError(f"{phase} startup or workload failed, exit={process.returncode}")
-    for kind in ("batch", "hot"):
+    for kind in ("batch", "hot", "collision"):
         section = [r for r in rows if r["kind"] == kind]
         if len(section) != args.rounds:
             raise RuntimeError(f"{kind} returned {len(section)} samples")
@@ -168,11 +202,17 @@ def summarize(rows):
         return {"invalid": int(rows[-1]["errors"])}
     def median(kind, field):
         return round(statistics.median(r[field] for r in rows if r["kind"] == kind), 3)
-    return {"chunks_s": median("batch", "rate"), "latency95_ms": median("batch", "p95_ms"),
+    batches = [r for r in rows if r["kind"] == "batch"]
+    count = sum(r["unique"] for r in batches)
+    elapsed = sum(r["elapsed_ms"] for r in batches)
+    cost_floor = sum(max(r["cpu_ms"] / 4, r["main_ms"]) for r in batches)
+    return {"chunks_s": round(1000 * count / elapsed, 3), "median_chunks_s": median("batch", "rate"),
+            "median_batch_p95_ms": median("batch", "p95_ms"), "median_gap95_ms": median("batch", "gap95_ms"),
             "tick_gap_max_ms": max(r["gapmax_ms"] for r in rows if r["kind"] == "batch"),
             "pinned_tick95_ms": median("tick", "p95_ms"), "hot_ns": median("hot", "ns_per_op"),
             "hot_bytes": median("hot", "bytes_per_op"), "cores": median("batch", "cores"),
-            "cpu_bound_rate": median("batch", "cpu_bound_rate")}
+            "cpu_bound_rate": round(1000 * count / max(.001, cost_floor), 3),
+            "collision_ns": median("collision", "ns_per_op"), "collision_bytes": median("collision", "bytes_per_op")}
 
 
 def main():
@@ -187,9 +227,12 @@ def main():
     parser.add_argument("--drivers", choices=("bukkit", "neo"), nargs="+", default=("bukkit", "neo"))
     parser.add_argument("--side", type=int, default=10, choices=range(5, 17))
     parser.add_argument("--rounds", type=int, default=5, choices=range(3, 21))
+    parser.add_argument("--original-neo-only", action="store_true",
+                        help="Omit the original broken Bukkit async API (see run 52131541553)")
+    parser.add_argument("--profile", action="store_true", help="Collect JFR method and allocation samples during batches")
     parser.add_argument("--tune", action="store_true", help="Compare worker counts using the same server binary")
     args = parser.parse_args()
-    metadata = dict(platform=platform.platform(), cpu_count=os.cpu_count(), seed=417109,
+    metadata = dict(platform=platform.platform(), cpu_count=os.cpu_count(), seed=417109, profiled=args.profile,
                     commit=os.getenv("GITHUB_SHA"), rounds=args.rounds, side=args.side,
                     java=subprocess.check_output(["java", "-version"], stderr=subprocess.STDOUT, text=True))
     if Path("/proc/cpuinfo").exists():
@@ -207,6 +250,9 @@ def main():
         for flavor, suffix, settings in candidates:
             if (driver == "bukkit" and flavor == "neoforge") or (driver == "neo" and flavor in ("paper", "purpur")):
                 continue
+            if args.original_neo_only and flavor == "original" and driver == "bukkit":
+                print("BENCH SKIP bukkit/original: invalid async results in run 52131541553")
+                continue
             if flavor in ("original", "fixed") and getattr(args, flavor) is None:
                 continue
             label = f"{driver}/{flavor}{suffix}"
@@ -220,14 +266,18 @@ def main():
                         rows = run(root, launch, flavor, phase, args, settings)
                         result[phase] = {"summary": summarize(rows), "raw": rows}
                         print("BENCH RESULT", label, phase, result[phase]["summary"], flush=True)
-                        if rows[-1]["errors"] and flavor != "original":
+                        if args.profile:
+                            result[phase]["profile"] = profile(root / (phase + ".jfr"))
+                        if rows[-1]["errors"]:
                             failures.append(label + "/" + phase)
+                            break  # Never read a world that failed its write checks.
             except Exception as error:
                 result["error"] = repr(error)
                 print("BENCH ERROR", label, repr(error), flush=True)
                 failures.append(label)
             finally:
-                Path("tuning-results.json" if args.tune else "benchmark-results.json").write_text(json.dumps(results, indent=2) + "\n")
+                filename = "profile-results.json" if args.profile else "tuning-results.json" if args.tune else "benchmark-results.json"
+                Path(filename).write_text(json.dumps(results, indent=2) + "\n")
     if failures:
         raise SystemExit(f"Incomplete or invalid runs: {failures}")
 
