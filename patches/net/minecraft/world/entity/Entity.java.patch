@@ -1463,44 +1463,81 @@
      public Entity changeDimension(DimensionTransition p_350951_) {
 +        if (!net.neoforged.neoforge.common.CommonHooks.onTravelToDimension(this, p_350951_.newLevel().dimension())) return null;
 +        // Paper start - Fix item duplication and teleport issues
-+        if (!this.isAlive() || !this.valid) {
++        if (!this.isAlive() || !this.valid || !this.youer$canTransfer(p_350951_.newLevel())) {
 +            return null;
 +        }
 +        // Paper end - Fix item duplication and teleport issues
          if (this.level() instanceof ServerLevel serverlevel && !this.isRemoved()) {
              ServerLevel serverlevel1 = p_350951_.newLevel();
              List<Entity> list = this.getPassengers();
-@@ -2567,7 +_,26 @@
+@@ -2564,10 +_,17 @@
+                     entity2.restoreFrom(this);
+-                    this.removeAfterChangingDimensions();
+                 }
  
 -                entity2.moveTo(p_350951_.pos().x, p_350951_.pos().y, p_350951_.pos().z, p_350951_.yRot(), entity2.getXRot());
 +                entity2.moveTo(p_350951_.pos().x, p_350951_.pos().y, p_350951_.pos().z, p_350951_.yRot(), p_350951_.xRot());
                  entity2.setDeltaMovement(p_350951_.speed());
 -                if (this != entity2) {
-+                if (this != entity2 && this.inWorld) { // CraftBukkit - Don't spawn the new entity if the current entity isn't spawned
-                     serverlevel1.addDuringTeleport(entity2);
-+                    if (!entity2.isAddedToLevel()) {
-+                        // The target may veto EntityJoinLevelEvent after the original was
-+                        // removed. Restore that instance and its scheduler on the source
-+                        // unless a listener explicitly discarded the arriving entity.
-+                        if (!entity2.isRemoved() && this.getRemovalReason() == RemovalReason.CHANGED_DIMENSION) {
-+                            if (this.bukkitEntity != null && this.bukkitEntity.getHandleRaw() == entity2) {
-+                                entity2.bukkitEntity = null;
-+                                this.bukkitEntity.setHandle(this);
-+                            }
-+                            this.revive();
-+                            serverlevel.addDuringTeleport(this);
-+                            if (!this.isAddedToLevel()) {
-+                                this.discard();
-+                                LOGGER.error("Both dimensions refused entity {} during transfer", this.getUUID());
-+                            }
+-                    serverlevel1.addDuringTeleport(entity2);
++                if (this != entity2 && this.inWorld) {
++                    try {
++                        if (!this.youer$transfer(serverlevel1, entity2, true)) {
++                            serverlevel.getProfiler().pop();
++                            return null;
 +                        }
++                    } catch (RuntimeException | Error failure) {
 +                        serverlevel.getProfiler().pop();
-+                        return null;
++                        throw failure;
 +                    }
                  }
  
-@@ -2595,8 +_,12 @@
+@@ -2595,8 +_,56 @@
  
++    private boolean youer$canTransfer(ServerLevel destination) {
++        return this.level() instanceof ServerLevel source && !source.youer$unloaded && !destination.youer$unloaded
++                && ((ca.spottedleaf.moonrise.patches.chunk_system.level.ChunkSystemLevel)(Object)source)
++                        .moonrise$getEntityLookup().canRemoveEntity(this);
++    }
++
++    // Keep ownership on the source until the destination has accepted the join.
++    // A transfer is scoped to one synchronous add call, including nested additions.
++    public static final class PendingTransfer {
++        private final Entity source;
++        public final Entity replacement;
++        private final boolean dimensionChange;
++        private boolean detached;
++
++        private PendingTransfer(Entity source, Entity replacement, boolean dimensionChange) {
++            this.source = source;
++            this.replacement = replacement;
++            this.dimensionChange = dimensionChange;
++        }
++
++        public boolean detach(ServerLevel destination) {
++            if (this.detached || this.source.isRemoved() || !this.source.youer$canTransfer(destination)) return false;
++            if (this.dimensionChange) this.source.removeAfterChangingDimensions();
++            else this.source.setRemoved(RemovalReason.CHANGED_DIMENSION);
++            return this.detached = this.source.getRemovalReason() == RemovalReason.CHANGED_DIMENSION;
++        }
++    }
++
++    private boolean youer$transfer(ServerLevel destination, Entity replacement, boolean dimensionChange) {
++        PendingTransfer previous = destination.youer$incoming;
++        PendingTransfer transfer = new PendingTransfer(this, replacement, dimensionChange);
++        destination.youer$incoming = transfer;
++        try {
++            destination.addDuringTeleport(replacement);
++            return transfer.detached && replacement.isAddedToLevel() && !replacement.isRemoved();
++        } finally {
++            destination.youer$incoming = previous;
++            if (!transfer.detached && this.bukkitEntity != null && this.bukkitEntity.getHandleRaw() == replacement) {
++                replacement.bukkitEntity = null;
++                this.bukkitEntity.setHandle(this);
++            }
++        }
++    }
++
      protected void removeAfterChangingDimensions() {
          this.setRemoved(Entity.RemovalReason.CHANGED_DIMENSION);
 -        if (this instanceof Leashable leashable) {
@@ -1531,7 +1568,7 @@
      public boolean isPushedByFluid() {
          return true;
      }
-@@ -2708,6 +_,12 @@
+@@ -2708,6 +_,14 @@
          return this.entityData.get(DATA_CUSTOM_NAME_VISIBLE);
      }
  
@@ -1544,16 +1581,14 @@
      public boolean teleportTo(
          ServerLevel p_265257_, double p_265407_, double p_265727_, double p_265410_, Set<RelativeMovement> p_265083_, float p_265573_, float p_265094_
      ) {
-@@ -2727,7 +_,11 @@
++        if (p_265257_ != this.level() && (this.isRemoved() || !this.youer$canTransfer(p_265257_)
++                || !net.neoforged.neoforge.common.CommonHooks.onTravelToDimension(this, p_265257_.dimension()))) return false;
+@@ -2727,7 +_,6 @@
              entity.moveTo(p_265407_, p_265727_, p_265410_, p_265573_, f);
              entity.setYHeadRot(p_265573_);
-             this.setRemoved(Entity.RemovalReason.CHANGED_DIMENSION);
+-            this.setRemoved(Entity.RemovalReason.CHANGED_DIMENSION);
 -            p_265257_.addDuringTeleport(entity);
-+            // CraftBukkit start - Don't spawn the new entity if the current entity isn't spawned
-+            if (inWorld) {
-+                p_265257_.addDuringTeleport(entity);
-+            }
-+            // CraftBukkit end
++            if (this.inWorld && !this.youer$transfer(p_265257_, entity, false)) return false;
          }
  
          return true;
@@ -1817,7 +1852,7 @@
          if (this.removalReason == null) {
              this.removalReason = p_146876_;
          }
-@@ -3420,14 +_,39 @@
+@@ -3420,14 +_,41 @@
              this.stopRiding();
          }
  
@@ -1851,6 +1886,8 @@
 +     * Invoked only when the entity is truly removed from the server, never to be added to any world.
 +     */
 +    public final void retireScheduler() {
++        if (this.level() instanceof ServerLevel level && level.youer$incoming != null
++                && level.youer$incoming.replacement == this && !level.youer$incoming.detached) return;
 +        // we need to force create the bukkit entity so that the scheduler can be retired...
 +        this.getBukkitEntity().taskScheduler.retire();
 +    }

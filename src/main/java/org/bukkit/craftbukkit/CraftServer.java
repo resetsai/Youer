@@ -1551,7 +1551,8 @@ public final class CraftServer implements Server {
 
         ServerLevel handle = ((CraftWorld) world).getHandle();
 
-        if (this.console.getLevel(handle.dimension()) != handle || handle.youer$saveStage != ServerLevel.SaveStage.IDLE) {
+        if (this.console.getLevel(handle.dimension()) != handle || handle.youer$unloaded
+                || handle.youer$incoming != null || handle.youer$saveStage != ServerLevel.SaveStage.IDLE) {
             return false;
         }
 
@@ -1570,6 +1571,7 @@ public final class CraftServer implements Server {
             return false;
         }
 
+        handle.youer$unloaded = true;
         try {
             if (save) {
                 handle.save(null, true, false); // Paper - Fix saving in unloadWorld
@@ -1578,6 +1580,7 @@ public final class CraftServer implements Server {
             handle.getChunkSource().close(save);
             handle.convertable.close();
         } catch (Exception ex) {
+            handle.youer$unloaded = false;
             this.getLogger().log(Level.SEVERE, "Unable to unload world " + world.getName(), ex);
             return false;
         }

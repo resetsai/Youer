@@ -299,6 +299,9 @@ public abstract class CraftEntity implements org.bukkit.entity.Entity {
             return false;
         }
         // Paper end
+        if (this.entity.level() instanceof net.minecraft.server.level.ServerLevel level && (level.youer$unloaded
+                || ((ca.spottedleaf.moonrise.patches.chunk_system.entity.ChunkSystemEntity)(Object)this.entity)
+                        .moonrise$isUpdatingSectionStatus())) return false;
         if ((!ignorePassengers && this.entity.isVehicle()) || this.entity.isRemoved()) { // Paper - Teleport passenger API
             return false;
         }
@@ -1101,7 +1104,9 @@ public abstract class CraftEntity implements org.bukkit.entity.Entity {
             io.papermc.paper.util.MCUtil.MAIN_EXECUTOR.execute(() -> {
                 if (result.isDone()) return;
                 try {
-                    if (minecraft.hasStopped() || this.getHandle().isRemoved()) {
+                    final Entity owner = this.getHandle();
+                    if (minecraft.hasStopped() || owner.isRemoved()
+                            || !(owner.level() instanceof net.minecraft.server.level.ServerLevel source) || source.youer$unloaded) {
                         result.complete(false);
                         return;
                     }
@@ -1118,7 +1123,8 @@ public abstract class CraftEntity implements org.bukkit.entity.Entity {
                         }
                     }
                     var loading = io.papermc.paper.util.MCUtil.scheduleChunkLoads(world, positions, chunk -> {
-                        if (!result.isDone() && !this.getHandle().isRemoved()) {
+                        if (!result.isDone() && this.getHandleRaw() == owner && !owner.isRemoved()
+                                && !source.youer$unloaded && owner.level() == source && !world.youer$unloaded) {
                             world.getChunkSource().addRegionTicket(net.minecraft.server.level.TicketType.POST_TELEPORT,
                                     chunk.getPos(), 0, this.getEntityId());
                         }
@@ -1133,7 +1139,8 @@ public abstract class CraftEntity implements org.bukkit.entity.Entity {
                             return;
                         }
                         try {
-                            result.complete(!minecraft.hasStopped() && !this.getHandle().isRemoved()
+                            result.complete(!minecraft.hasStopped() && this.getHandleRaw() == owner && !owner.isRemoved()
+                                    && !source.youer$unloaded && owner.level() == source && !world.youer$unloaded
                                     && this.teleport(target, cause, flags));
                         } catch (Throwable error) {
                             result.completeExceptionally(error);

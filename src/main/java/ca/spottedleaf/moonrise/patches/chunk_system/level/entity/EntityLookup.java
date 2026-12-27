@@ -400,11 +400,8 @@ public abstract class EntityLookup implements LevelEntityGetter<Entity> {
     }
 
     protected boolean addEntity(final Entity entity, final boolean fromDisk, final boolean event) {
-        final BlockPos pos = entity.blockPosition();
-        final int sectionX = pos.getX() >> 4;
-        final int sectionY = Mth.clamp(pos.getY() >> 4, WorldUtil.getMinSection(this.world), WorldUtil.getMaxSection(this.world));
-        final int sectionZ = pos.getZ() >> 4;
-        this.checkThread(sectionX, sectionZ, "Cannot add entity off-main thread");
+        final BlockPos before = entity.blockPosition();
+        this.checkThread(before.getX() >> 4, before.getZ() >> 4, "Cannot add entity off-main thread");
 
         if (entity.isRemoved()) {
             LOGGER.warn("Refusing to add removed entity: " + entity);
@@ -416,9 +413,16 @@ public abstract class EntityLookup implements LevelEntityGetter<Entity> {
             return false;
         }
 
-        if (!this.screenEntity(entity, fromDisk, event)) {
+        if (!this.screenEntity(entity, fromDisk, event) || entity.isRemoved() || entity.level() != this.world) {
             return false;
         }
+
+        // Join listeners may relocate an entity or discard it without cancelling the event.
+        final BlockPos pos = entity.blockPosition();
+        final int sectionX = pos.getX() >> 4;
+        final int sectionY = Mth.clamp(pos.getY() >> 4, WorldUtil.getMinSection(this.world), WorldUtil.getMaxSection(this.world));
+        final int sectionZ = pos.getZ() >> 4;
+        if (pos != before) this.checkThread(sectionX, sectionZ, "Cannot move entity off-main thread during join");
 
         Entity currentlyMapped = this.entityById.putIfAbsent((long)entity.getId(), entity);
         if (currentlyMapped != null) {
@@ -432,6 +436,23 @@ public abstract class EntityLookup implements LevelEntityGetter<Entity> {
             this.entityById.remove((long)entity.getId(), entity);
             LOGGER.warn("Entity uuid already exists: " + entity.getUUID() + ", mapped to " + currentlyMapped + ", can't add " + entity);
             return false;
+        }
+
+        if (this.world instanceof net.minecraft.server.level.ServerLevel level) {
+            final Entity.PendingTransfer transfer = level.youer$incoming;
+            if (transfer != null && transfer.replacement == entity) {
+                // Both identifiers are reserved, but the new entity is still inaccessible.
+                boolean committed = false;
+                try {
+                    committed = transfer.detach(level);
+                    if (!committed) return false;
+                } finally {
+                    if (!committed) {
+                        this.entityById.remove((long)entity.getId(), entity);
+                        this.entityByUUID.remove(entity.getUUID(), entity);
+                    }
+                }
+            }
         }
 
         ((ChunkSystemEntity)entity).moonrise$setSectionX(sectionX);

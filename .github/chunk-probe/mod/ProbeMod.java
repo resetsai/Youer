@@ -106,6 +106,11 @@ public final class ProbeMod {
                 event.setCanceled(true);
                 mark("DENY_JOIN");
             }
+            if (event.getLevel() instanceof ServerLevel level && level.dimension().equals(Level.OVERWORLD)
+                    && event.getEntity().getTags().contains("probe-discard-join")) {
+                event.getEntity().discard();
+                mark("DISCARD_JOIN");
+            }
         });
         bus.addListener(this::tick);
         bus.addListener((net.neoforged.neoforge.event.level.ChunkWatchEvent.Watch event) -> watch(event));

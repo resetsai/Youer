@@ -227,15 +227,27 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
         scheduler.execute(this, failed, retired, 21);
         var destination = new Location(world, 136.5, 90, 136.5, 72.0F, -24.0F);
         var uuid = actor.getUniqueId();
-        for (String tag : new String[]{"probe-deny-travel", "probe-deny-join"}) {
+        for (String tag : new String[]{"probe-deny-travel", "probe-deny-join", "probe-discard-join"}) {
             actor.addScoreboardTag(tag);
             require(!actor.teleport(destination) && actor.isValid() && actor.getWorld() == extra
                     && extra.getEntity(uuid) == actor && world.getEntity(uuid) == null, "Failed veto " + tag);
+            if (tag.equals("probe-deny-join")) {
+                Bukkit.dispatchCommand(Bukkit.getConsoleSender(), "minecraft:teleport " + uuid + " 136.5 90 136.5");
+                require(actor.isValid() && actor.getWorld() == extra && extra.getEntity(uuid) == actor
+                        && world.getEntity(uuid) == null, "Command transfer lost the owner");
+            }
             actor.removeScoreboardTag(tag);
         }
         require(actor.teleport(destination) && actor.isValid() && world.getEntity(uuid) == actor
                 && extra.getEntity(uuid) == null && actor.getLocation().getYaw() == destination.getYaw()
                 && actor.getLocation().getPitch() == destination.getPitch(), "Task owner transfer failed");
+        var stale = orphan.teleportAsync(new Location(world, write ? -7424.5 : -8456.5, 90, 16384.5));
+        require(!stale.isDone(), "Expected an in-flight transfer");
+        stale.whenComplete((success, error) -> {
+            if (Boolean.FALSE.equals(success) && error == null && world.getEntity(orphan.getUniqueId()) == null) {
+                getLogger().info("CHUNK_PROBE STALE_TRANSFER");
+            } else getLogger().severe("CHUNK_PROBE FAIL stale transfer " + success + " " + error);
+        });
         later(12, () -> {
             require(Arrays.equals(ran, new int[] {3, 64, 2, 0}) && seen.cardinality() == 64,
                     "Bad task counts after transfer " + Arrays.toString(ran));

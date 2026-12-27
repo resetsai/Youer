@@ -75,7 +75,7 @@ def boot(root, phase, port, releases, migrate=False):
     elif migrate:
         required.add("MIGRATE")
     if releases:
-        required |= {"MODERNFIX", "LITHIUM", "DENY_TRAVEL", "DENY_JOIN"}
+        required |= {"MODERNFIX", "LITHIUM", "DENY_TRAVEL", "DENY_JOIN", "DISCARD_JOIN"}
     if phase == "write":
         required |= {"WATCH", "UNLIT", "REPAIR", "CANCEL", "EDITED"}
     if phase == "read":
@@ -95,6 +95,8 @@ def boot(root, phase, port, releases, migrate=False):
         faults = [line for line in output.splitlines() if "Chunk ticket listener failed at " in line]
         if len(faults) != 1 or "(-81,85)" not in faults[0] or "injected fixture ticket failure" not in output:
             errors.append("Unexpected ticket listener failures " + str(faults))
+        if releases and events.count("DENY_JOIN") != 2:
+            errors.append("Expected plugin and command join vetoes")
         if events.count("LOAD") != 1 or events.count("UNLOAD") != 1 or events.count("READ") != int(phase == "read"):
             errors.append("Unbalanced target lifecycle")
         elif events.index("LOAD") > events.index("UNLOAD") or (phase == "read" and events.index("READ") > events.index("LOAD")):
@@ -117,6 +119,7 @@ def boot(root, phase, port, releases, migrate=False):
             or (releases and f"CHUNK_PROBE CHUNKY {phase} 25" not in output)
             or (releases and "CHUNK_PROBE COMPOSE" not in output)
             or (releases and "CHUNK_PROBE ENTITY_TASKS" not in output)
+            or (releases and "CHUNK_PROBE STALE_TRANSFER" not in output)
             or (phase == "read" and "CHUNK_PROBE COLD_ENTITIES" not in output)
             or (phase != "legacy" and "CHUNK_PROBE QUEUE" not in output)
             or (phase == "write" and "CHUNK_PROBE TRACKING" not in output)

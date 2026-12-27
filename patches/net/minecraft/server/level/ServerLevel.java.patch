@@ -144,13 +144,14 @@
  
  public class ServerLevel extends Level implements WorldGenLevel {
      public static final BlockPos END_SPAWN_POINT = new BlockPos(100, 50, 0);
-@@ -184,6 +_,12 @@
+@@ -184,6 +_,13 @@
      public final PersistentEntitySectionManager<Entity> entityManager;
      private final GameEventDispatcher gameEventDispatcher;
      public boolean noSave;
 +    // Youer - persistent ephemeral-world flag; survives the shutdown force-save that clears noSave
 +    public boolean youerNoSave;
 +    public volatile boolean youer$unloaded;
++    public Entity.PendingTransfer youer$incoming;
 +    // Tick-thread ownership. Another dimension can still save during this world's callbacks.
 +    public enum SaveStage { IDLE, WORLD, CHUNKS, HOLDER }
 +    public SaveStage youer$saveStage = SaveStage.IDLE;
