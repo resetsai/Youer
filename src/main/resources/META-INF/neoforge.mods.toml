@@ -89,6 +89,9 @@ reason="Youer already includes the Moonrise chunk system and Starlight. Remove t
 "mixin.ai.poi" = false
 "mixin.alloc.chunk_ticking" = false
 "mixin.alloc.entity_tracker" = false
+# Keep NeoForge source hooks and avoid Lithium 0.15.4's signed byte
+# indices for custom fluids with a wide slope search.
+"mixin.block.fluid.flow" = false
 "mixin.chunk.entity_class_groups" = false
 "mixin.chunk.palette" = false
 "mixin.chunk.serialization" = false

@@ -17,6 +17,12 @@ import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockBehaviour;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
+import net.minecraft.world.level.material.Fluid;
+import net.minecraft.world.level.material.FluidState;
+import net.minecraft.world.level.material.WaterFluid;
+import net.minecraft.world.phys.shapes.CollisionContext;
+import net.minecraft.world.phys.shapes.Shapes;
+import net.minecraft.world.phys.shapes.VoxelShape;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.fml.common.Mod;
 import net.neoforged.neoforge.attachment.AttachmentType;
@@ -79,6 +85,54 @@ public final class ProbeMod {
                     return manager == null ? 0 : manager.getLightAt(pos);
                 }
             });
+    private static final DeferredRegister<Fluid> FLUIDS =
+            DeferredRegister.create(net.minecraft.core.registries.Registries.FLUID, "youer_probe");
+    private static final Supplier<WideSource> WIDE = FLUIDS.register("wide", WideSource::new);
+    private static final Supplier<Block> VALVE = BLOCKS.register("valve", () ->
+            new Block(BlockBehaviour.Properties.of().dynamicShape().noOcclusion()) {
+                @Override public FluidState getFluidState(BlockState state) {
+                    return WIDE.get().defaultFluidState();
+                }
+
+                @Override public VoxelShape getCollisionShape(BlockState state, BlockGetter level, BlockPos pos, CollisionContext ctx) {
+                    return level.getBlockState(pos.below()).isAir() ? Shapes.empty() : Shapes.block();
+                }
+            });
+
+    private static final class WideSource extends WaterFluid.Source {
+        int calls;
+        Runnable onCheck;
+
+        @Override public net.neoforged.neoforge.fluids.FluidType getFluidType() {
+            return net.neoforged.neoforge.common.NeoForgeMod.WATER_TYPE.value();
+        }
+
+        @Override public boolean isSame(Fluid other) { return other == this || super.isSame(other); }
+        @Override public int getSlopeFindDistance(net.minecraft.world.level.LevelReader world) { return 9; }
+
+        @Override public boolean canConvertToSource(FluidState state, Level level, BlockPos pos) {
+            ++calls;
+            if (onCheck != null) {
+                var action = onCheck;
+                onCheck = null;
+                action.run();
+            }
+            return true;
+        }
+
+        void check(Level level, BlockPos center, boolean expected, int count) {
+            calls = 0;
+            boolean source = getNewLiquid(level, center, level.getBlockState(center)).isSource();
+            if (source != expected || calls != count) throw new AssertionError("Valve source=" + source + " calls=" + calls);
+        }
+
+        void checkSpread(Level level, BlockPos center) {
+            if (getSpread(level, center, level.getBlockState(center)).size() != 4) {
+                throw new AssertionError("Wide custom flow lost a direction");
+            }
+        }
+    }
+
     private int stage;
     private int forceTick;
     private long inhabited;
@@ -88,6 +142,7 @@ public final class ProbeMod {
 
     public ProbeMod(IEventBus modBus) {
         TYPES.register(modBus);
+        FLUIDS.register(modBus);
         BLOCKS.register(modBus);
         modBus.addListener((net.neoforged.neoforge.common.world.chunk.RegisterTicketControllersEvent event) ->
                 event.register(CONTROLLER));
@@ -735,6 +790,55 @@ public final class ProbeMod {
         } else mark("OWNERS");
     }
 
+    private static void dynamicFluid(ServerLevel level, BlockPos at) {
+        var valve = VALVE.get().defaultBlockState();
+        var fluid = WIDE.get();
+        var stone = net.minecraft.world.level.block.Blocks.STONE.defaultBlockState();
+        var air = net.minecraft.world.level.block.Blocks.AIR.defaultBlockState();
+        try {
+            level.setBlock(at.west(), valve, 18);
+            level.setBlock(at.east(), valve, 18);
+            level.setBlock(at.below(), stone, 18);
+            fluid.check(level, at, true, 2);
+            level.setBlock(at.east().below(), stone, 18);
+            fluid.check(level, at, false, 1);
+            level.setBlock(at.east().below(), air, 18);
+            fluid.check(level, at, true, 2);
+
+            // Register from inside the hook. The current result must be
+            // observable, with exactly one invocation of the fluid hook.
+            java.util.function.Consumer<CreateFluidSourceEvent> deny = event -> event.setCanConvert(false);
+            if (WRITE) {
+                fluid.onCheck = () -> NeoForge.EVENT_BUS.addListener(deny);
+                fluid.calls = 0;
+                try {
+                    if (EventHooks.canCreateFluidSource(level, at.west(), valve) || fluid.calls != 1) {
+                        throw new AssertionError("Missed or repeated the registering hook");
+                    }
+                } finally {
+                    NeoForge.EVENT_BUS.unregister(deny);
+                    fluid.onCheck = null;
+                }
+                fluid.check(level, at, true, 2);
+            }
+            level.setBlock(at.west(), air, 18);
+            level.setBlock(at.east(), air, 18);
+            level.setBlock(at, valve, 18);
+            for (int x = -2; x <= 2; ++x) for (int z = -2; z <= 2; ++z) {
+                level.setBlock(at.offset(x, -1, z), x == 0 && z == 0 ? air : stone, 18);
+            }
+            fluid.checkSpread(level, at);
+            mark("DYNAMIC_SHAPE");
+        } finally {
+            level.setBlock(at, air, 18);
+            level.setBlock(at.west(), air, 18);
+            level.setBlock(at.east(), air, 18);
+            for (int x = -2; x <= 2; ++x) for (int z = -2; z <= 2; ++z) {
+                level.setBlock(at.offset(x, -1, z), air, 18);
+            }
+        }
+    }
+
     private int fluidMode, fluidChecks;
 
     public final class FluidListener {
@@ -763,7 +867,8 @@ public final class ProbeMod {
                 || EventHooks.canCreateFluidSource(level, at.east(), lava)) {
             throw new AssertionError("Wrong baseline before subscriber registration");
         }
-        if (WRITE) NeoForge.EVENT_BUS.register(annotated);
+        dynamicFluid(level, at.above(20));
+        if (!WRITE) NeoForge.EVENT_BUS.register(annotated);
         else NeoForge.EVENT_BUS.addListener(lambda);
         try {
             fluidMode = 3;
@@ -799,7 +904,7 @@ public final class ProbeMod {
             level.getFluidState(above).tick(level, above);
             if (!level.getBlockState(above.below()).isAir()) throw new AssertionError("Ignored downward flow veto");
         } finally {
-            NeoForge.EVENT_BUS.unregister(WRITE ? annotated : lambda);
+            NeoForge.EVENT_BUS.unregister(WRITE ? lambda : annotated);
             fluidMode = 0;
             System.clearProperty("youer.probe.liquid");
             for (var pos : java.util.List.of(at, at.west(), at.east(), at.below(), at.west().below(), at.east().below(),

@@ -24,7 +24,9 @@ public class CreateFluidSourceEvent extends BlockEvent {
     private boolean canConvert;
 
     public CreateFluidSourceEvent(Level level, BlockPos pos, BlockState state) {
-        this(level, pos, state, state.getFluidState().canConvertToSource(level, pos));
+        super(level, pos, state);
+        this.vanillaResult = state.getFluidState().canConvertToSource(level, pos);
+        this.canConvert = this.vanillaResult;
     }
 
     private CreateFluidSourceEvent(Level level, BlockPos pos, BlockState state, boolean result) {
@@ -40,6 +42,7 @@ public class CreateFluidSourceEvent extends BlockEvent {
 
     @org.jetbrains.annotations.ApiStatus.Internal
     public static boolean youer$check(Level level, BlockPos pos, BlockState state) {
+        if (observed) return NeoForge.EVENT_BUS.post(new CreateFluidSourceEvent(level, pos, state)).canConvert();
         // This is a mod hook itself. Call it once, even without subscribers,
         // and allow the hook to register a subscriber for the current check.
         boolean result = state.getFluidState().canConvertToSource(level, pos);
