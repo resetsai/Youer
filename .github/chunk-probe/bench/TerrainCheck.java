@@ -55,15 +55,50 @@ final class TerrainCheck {
 
     private static int distance(ChunkStatus target) { return 33 - ChunkLevel.byStatus(target); }
 
-    private void release(ServerChunkCache source) {
-        for (ChunkPos pos : targets) source.removeRegionTicket(TicketType.FORCED, pos, distance(stage), pos);
+    private final boolean ordered = !Boolean.getBoolean("bench.concurrentFeatures");
+    private final List<ChunkPos> support = new ArrayList<>();
+    private final List<ChunkPos> decorated = new ArrayList<>();
+    private final List<ChunkPos> full = new ArrayList<>();
+    private int feature;
+
+    private static void tickets(ServerChunkCache source, List<ChunkPos> group, ChunkStatus stage, boolean add) {
+        for (ChunkPos pos : group) {
+            if (add) source.addRegionTicket(TicketType.FORCED, pos, distance(stage), pos);
+            else source.removeRegionTicket(TicketType.FORCED, pos, distance(stage), pos);
+        }
+    }
+
+    private void group() {
+        int[] center = CENTERS[index];
+        feature = 0;
+        support.clear();
+        decorated.clear();
+        full.clear();
+        for (int z = -5; z <= 5; ++z) {
+            for (int x = -5; x <= 5; ++x) {
+                ChunkPos pos = new ChunkPos(center[0] + x, center[1] + z);
+                int radius = Math.max(Math.abs(x), Math.abs(z));
+                support.add(pos);
+                if (radius <= 4) decorated.add(pos);
+                if (radius <= 3) full.add(pos);
+            }
+        }
+        if (Boolean.getBoolean("bench.reverseFeatures")) java.util.Collections.reverse(decorated);
     }
 
     @SuppressWarnings("unchecked")
     private void start(ServerChunkCache source, ChunkStatus next, MethodHandle future, Runnable publish) throws Throwable {
-        // Publish an entire group, with no ENTITY_TICKING or BLOCK_TICKING tickets.
-        for (ChunkPos pos : targets) source.addRegionTicket(TicketType.FORCED, pos, distance(next), pos);
-        if (stage != null) release(source);
+        targets.clear();
+        if (next == ChunkStatus.FEATURES) targets.add(decorated.get(feature++));
+        else targets.addAll(next == ChunkStatus.FULL ? full : support);
+        if (next != ChunkStatus.CARVERS || distance(next) != distance(ChunkStatus.SURFACE)) {
+            tickets(source, targets, next, true);
+            if (next == ChunkStatus.CARVERS) tickets(source, support, ChunkStatus.SURFACE, false);
+        }
+        if (write && next == ChunkStatus.FULL) {
+            if (ordered) tickets(source, decorated, ChunkStatus.FEATURES, false);
+            tickets(source, support, ChunkStatus.CARVERS, false);
+        }
         stage = next;
         publish.run();
         pending.clear();
@@ -80,16 +115,13 @@ final class TerrainCheck {
             if (stage == null) {
                 if (index == CENTERS.length) {
                     done = true;
+                    if (states != null) states.close();
                     Files.write(Path.of(phase + ".tsv"), rows, StandardCharsets.UTF_8);
                     System.out.println("TERRAIN PASS " + phase + " samples=" + rows.size());
                     level.getServer().halt(false);
                     return;
                 }
-                int[] center = CENTERS[index];
-                targets.clear();
-                for (int z = -3; z <= 3; ++z) {
-                    for (int x = -3; x <= 3; ++x) targets.add(new ChunkPos(center[0] + x, center[1] + z));
-                }
+                group();
                 start(source, write ? ChunkStatus.SURFACE : ChunkStatus.FULL, future, publish);
                 return;
             }
@@ -101,14 +133,20 @@ final class TerrainCheck {
                         || (!write && newlyGenerated.contains(pos.toLong()))) {
                     throw new AssertionError("Missing or regenerated chunk " + pos + " during " + phase + " " + stage);
                 }
-                // Omit the rim to avoid features spilling in from partially complete neighbours.
-                if (i % 7 != 0 && i % 7 != 6 && i / 7 != 0 && i / 7 != 6) sample(level, chunk);
+                int[] center = CENTERS[index];
+                if (stage != ChunkStatus.FEATURES && Math.abs(pos.x - center[0]) <= 2 && Math.abs(pos.z - center[1]) <= 2) {
+                    sample(level, chunk);
+                }
             }
             if (stage == ChunkStatus.SURFACE) {
-                start(source, ChunkStatus.FULL, future, publish);
+                start(source, ChunkStatus.CARVERS, future, publish);
+            } else if (stage != ChunkStatus.FULL) {
+                // Cross-border feature writes depend on ordering. Advance one completed future at
+                // a time and pin the support ring, including the neighbours required for lighting.
+                start(source, ordered && feature < decorated.size() ? ChunkStatus.FEATURES : ChunkStatus.FULL, future, publish);
             } else {
                 System.out.println("TERRAIN group=" + index + " samples=" + rows.size());
-                release(source);
+                tickets(source, full, ChunkStatus.FULL, false);
                 pending.clear();
                 stage = null;
                 ++index;
@@ -122,6 +160,13 @@ final class TerrainCheck {
         }
     }
 
+    private java.util.zip.GZIPOutputStream states;
+    private final StringBuilder run = new StringBuilder();
+
+    private void emit(BlockState state, int count) {
+        run.append(count).append(' ').append(state).append('\n');
+    }
+
     private static String hex(MessageDigest digest) { return HexFormat.of().formatHex(digest.digest()); }
 
     private void sample(ServerLevel level, ChunkAccess chunk) throws Exception {
@@ -129,14 +174,32 @@ final class TerrainCheck {
         ChunkPos pos = chunk.getPos();
         int x0 = pos.getMinBlockX(), z0 = pos.getMinBlockZ();
         BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
+        boolean dump = write && stage == ChunkStatus.FULL;
+        if (dump && states == null) states = new java.util.zip.GZIPOutputStream(Files.newOutputStream(Path.of("states.gz")));
+        run.setLength(0);
+        if (dump) run.append('@').append(pos.x).append('/').append(pos.z).append(' ').append(chunk.getMinBuildHeight()).append('\n');
+        BlockState previous = null;
+        int count = 0;
         // State names and biome keys, never numerical registry IDs.
         for (int y = chunk.getMinBuildHeight(); y < chunk.getMaxBuildHeight(); ++y) {
             for (int z = z0; z < z0 + 16; ++z) {
                 for (int x = x0; x < x0 + 16; ++x) {
                     var state = chunk.getBlockState(cursor.set(x, y, z));
+                    if (dump) {
+                        if (state != previous) {
+                            if (previous != null) emit(previous, count);
+                            previous = state;
+                            count = 0;
+                        }
+                        ++count;
+                    }
                     digest.update(names.computeIfAbsent(state, s -> (s + "\n").getBytes(StandardCharsets.UTF_8)));
                 }
             }
+        }
+        if (dump) {
+            emit(previous, count);
+            states.write(run.toString().getBytes(StandardCharsets.UTF_8));
         }
         String blocks = hex(digest);
         for (int y = chunk.getMinBuildHeight() >> 2; y < (chunk.getMaxBuildHeight() >> 2); ++y) {
@@ -152,7 +215,17 @@ final class TerrainCheck {
         var registry = level.registryAccess().registryOrThrow(Registries.STRUCTURE);
         chunk.getAllStarts().forEach((type, start) -> {
             if (start.isValid()) {
-                var box = start.getBoundingBox();
+                // The live start may still cache the pre-placement box (e.g. for a shipwreck
+                // adjusted to the ocean floor). Compare persisted piece positions instead.
+                var box = type.adjustBoundingBox(net.minecraft.world.level.levelgen.structure.StructurePiece.createBoundingBox(start.getPieces().stream()));
+                if (pos.x == -256 && pos.z == -255) {
+                    System.out.println("TERRAIN structure " + phase + " " + registry.getKey(type) + " cached="
+                            + start.getBoundingBox() + " pieces=" + box);
+                }
+                for (var piece : start.getPieces()) {
+                    structures.add(registry.getKey(type) + "/" + net.minecraft.core.registries.BuiltInRegistries.STRUCTURE_PIECE.getKey(piece.getType())
+                            + "/" + piece.getBoundingBox());
+                }
                 structures.add(registry.getKey(type) + ":" + box.minX() + "," + box.minY() + "," + box.minZ()
                         + "," + box.maxX() + "," + box.maxY() + "," + box.maxZ());
             }
@@ -175,7 +248,7 @@ final class TerrainCheck {
             }
             digest.update((byte)255);
         }
-        rows.add(String.join("\t", stage == ChunkStatus.SURFACE ? "surface" : "full",
+        rows.add(String.join("\t", stage == ChunkStatus.SURFACE ? "surface" : stage == ChunkStatus.CARVERS ? "carvers" : "full",
                 Integer.toString(pos.x), Integer.toString(pos.z), blocks, biomes, starts, hex(digest), Integer.toString(structures.size())));
     }
 }

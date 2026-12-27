@@ -1,5 +1,8 @@
 """Compare exact, untimed terrain samples across fresh temporary NeoForge installations."""
 import argparse
+from collections import Counter
+import gzip
+import shutil
 import hashlib
 import json
 from pathlib import Path
@@ -9,6 +12,7 @@ from benchmark_chunks import install, run
 
 ENVIRONMENTS = (
     ("original", "original", ()),
+    ("repeat", "original", ()),
     ("youer", "youer", ()),
     ("worker1", "youer", ("-DMoonrise.WorkerThreadCount=1", "-Dyouer.parallelPopulation=false")),
     ("parallel", "youer", ("-DMoonrise.WorkerThreadCount=4", "-Dyouer.parallelPopulation=true")),
@@ -25,11 +29,42 @@ def read_rows(lines, phase):
         if len(row) != len(FIELDS) or key in values or any(len(v) != 64 for v in row[:-1]):
             raise ValueError(f"Bad terrain row {key}")
         values[key] = row
-    if sum(k.startswith("full/") for k in values) != 150 or len(values) != (300 if phase == "write" else 150):
+    if sum(k.startswith("full/") for k in values) != 150 or len(values) != (450 if phase == "write" else 150):
         raise ValueError(f"Bad terrain sample count {len(values)}")
-    if phase == "write" and {k[8:] for k in values if k.startswith("surface/")} != {k[5:] for k in values if k.startswith("full/")}:
-        raise ValueError("Surface and full coordinates differ")
+    if phase == "write":
+        for stage in ("surface", "carvers"):
+            if {k.split("/", 1)[1] for k in values if k.startswith(stage + "/")} != {k[5:] for k in values if k.startswith("full/")}:
+                raise ValueError(f"{stage} and full coordinates differ")
     return values
+
+
+def positions(path, keys):
+    with gzip.open(path, "rt") as stream:
+        active = False
+        for line in stream:
+            value, data = line.rstrip().split(" ", 1)
+            if value.startswith("@"):
+                active = "full/" + value[1:] in keys
+                x, z = (int(coord) * 16 for coord in value[1:].split("/"))
+                y = int(data)
+                offset = 0
+            elif active:
+                for i in range(offset, offset + int(value)):
+                    yield (x + (i & 15), y + (i >> 8), z + ((i >> 4) & 15)), data
+                offset += int(value)
+
+
+def diagnose(left, right, changed):
+    keys = set(changed)
+    counts, examples = Counter(), []
+    for (pos, old), (other, new) in zip(positions(left, keys), positions(right, keys), strict=True):
+        if pos != other:
+            raise ValueError("Block samples are misaligned")
+        if old != new:
+            counts[(old, new)] += 1
+            if len(examples) < 3:
+                examples.append((pos, old, new))
+    print("TERRAIN BLOCKS", counts.total(), "most frequent", counts.most_common(10), "examples", examples, flush=True)
 
 
 def compare(label, left, right, stage):
@@ -73,6 +108,7 @@ def main():
                           sum(int(row[-1]) for row in data.values()), flush=True)
                     if phase == "write":
                         values[label] = data
+                        shutil.copyfile(root / "states.gz", out / f"{label}-states.gz")
                         if not any(int(row[-1]) for row in data.values()):
                             failures.append(label + " no structure samples")
                     else:
@@ -81,8 +117,10 @@ def main():
                         if differences:
                             failures.append(label + "/restart")
             if label != "original" and "original" in values:
-                for stage in ("surface", "full"):
+                for stage in ("surface", "carvers", "full"):
                     differences = compare(label + "/original", values["original"], values[label], stage)
+                    if stage == "full" and "blocks" in differences:
+                        diagnose(out / "original-states.gz", out / f"{label}-states.gz", differences["blocks"])
                     item["original_" + stage] = differences
                     if differences:
                         failures.append(label + "/original/" + stage)
