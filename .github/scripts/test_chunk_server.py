@@ -8,6 +8,7 @@ import socket
 import subprocess
 import tempfile
 import time
+import zipfile
 
 from chunk_client import walk
 from server_artifacts import install_releases
@@ -30,6 +31,8 @@ def boot(root, phase, port, releases, migrate=False):
             "-Djdk.net.hosts.file=" + str(root / "hosts"),
             "-Dyouer.probe.migrate=" + str(migrate).lower(),
             "-Dyouer.probe.releases=" + str(releases).lower(),
+            # The removed fallback switch must not silently disable the production engine.
+            *(["-Dyouer.moonrise=false"] if phase == "read" else []),
             "-Dyouer.probe.phase=" + phase, "-jar", "server.jar", "nogui",
         ], cwd=root, stdin=subprocess.PIPE, stdout=stream, stderr=subprocess.STDOUT,
            start_new_session=True)
@@ -114,6 +117,47 @@ def boot(root, phase, port, releases, migrate=False):
         raise SystemExit(f"Server probe failed during {phase} (exit {process.returncode})")
 
 
+def check_conflict(root):
+    # A synthetic, inert low-code mod. The entry point name used to make the
+    # launcher move this jar before FML could display the conflict to the owner.
+    write(root, "ScalableLuxEntrypoint.java",
+          "package ca.spottedleaf.starlight.common; public class ScalableLuxEntrypoint {}\n")
+    subprocess.run(["javac", "-proc:none", "-d", "conflict", "ScalableLuxEntrypoint.java"],
+                   cwd=root, check=True, timeout=30)
+    marker = "ca/spottedleaf/starlight/common/ScalableLuxEntrypoint.class"
+    conflict = root / "mods/fixture-conflict.jar"
+    with zipfile.ZipFile(conflict, "x") as jar:
+        jar.write(root / "conflict" / marker, marker)
+        jar.writestr("META-INF/neoforge.mods.toml", """modLoader="lowcodefml"
+loaderVersion="[1,)"
+license="MIT"
+[[mods]]
+modId="scalablelux"
+version="1.0"
+displayName="CI conflict fixture"
+""")
+    before = conflict.read_bytes()
+    with (root / "conflict.log").open("wb") as stream:
+        process = subprocess.Popen([
+            "java", "-Xms1G", "-Xmx4G", "-XX:ActiveProcessorCount=4", "-Djava.awt.headless=true",
+            "-Duser.language=en", "-Duser.country=US", "-Dterminal.jline=false", "-Dterminal.ansi=false",
+            "-Djdk.net.hosts.file=" + str(root / "hosts"), "-jar", "server.jar", "nogui",
+        ], cwd=root, stdin=subprocess.DEVNULL, stdout=stream, stderr=subprocess.STDOUT, start_new_session=True)
+        try:
+            process.wait(timeout=75)
+        except subprocess.TimeoutExpired:
+            os.killpg(process.pid, signal.SIGKILL)
+            process.wait()
+            raise AssertionError("Incompatible engine reached startup")
+    output = (root / "conflict.log").read_text(errors="replace").lower()
+    if (not conflict.is_file() or conflict.read_bytes() != before or "scalablelux" not in output
+            or not any(marker in output for marker in ("incompatible", "conflicting scalablelux", "incompatibilit"))
+            or "chunk_probe mod init" in output or "done (" in output):
+        print(output[-3000:])
+        raise AssertionError("No FML rejection or conflicting jar modified")
+    print("CHUNK_PROBE PASS conflict (rejected before startup, jar unmodified)")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--accept-eula", required=True, action="store_true",
@@ -194,6 +238,7 @@ spawn-animals=false
             if not file.exists() or file.stat().st_size <= 8192:
                 raise SystemExit(f"Missing generated region {region}")
         boot(root, "read", port, args.releases, bool(args.legacy))
+        check_conflict(root)
 
 
 if __name__ == "__main__":

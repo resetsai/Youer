@@ -35,6 +35,55 @@ license="LGPL v2.1"
 [[mixins]]
     config = "youer-moonrise-neoforge.mixins.json"
 
+# Resolve competing chunk engines before any server classes are transformed.
+[[dependencies.youer]]
+modId="moonrise"
+type="incompatible"
+side="SERVER"
+reason="Youer already includes the Moonrise chunk system and Starlight. Remove the conflicting moonrise mod."
+
+[[dependencies.youer]]
+modId="starlight"
+type="incompatible"
+side="SERVER"
+reason="Youer already includes the Moonrise chunk system and Starlight. Remove the conflicting starlight mod."
+
+[[dependencies.youer]]
+modId="scalablelux"
+type="incompatible"
+side="SERVER"
+reason="Youer already includes the Moonrise chunk system and Starlight. Remove the conflicting scalablelux mod."
+
+[[dependencies.youer]]
+modId="c2me"
+type="incompatible"
+side="SERVER"
+reason="Youer already includes the Moonrise chunk system and Starlight. Remove the conflicting c2me mod."
+
+[[dependencies.youer]]
+modId="c2me_rewrites_chunk_system"
+type="incompatible"
+side="SERVER"
+reason="Youer already includes the Moonrise chunk system and Starlight. Remove the conflicting c2me_rewrites_chunk_system mod."
+
+[[dependencies.youer]]
+modId="c2me_rewrites_chunkio"
+type="incompatible"
+side="SERVER"
+reason="Youer already includes the Moonrise chunk system and Starlight. Remove the conflicting c2me_rewrites_chunkio mod."
+
+[[dependencies.youer]]
+modId="c2me_threading_lighting"
+type="incompatible"
+side="SERVER"
+reason="Youer already includes the Moonrise chunk system and Starlight. Remove the conflicting c2me_threading_lighting mod."
+
+[[dependencies.youer]]
+modId="canary"
+type="incompatible"
+side="SERVER"
+reason="Youer already includes the Moonrise chunk system and Starlight. Remove the conflicting canary mod."
+
 # Moonrise owns these paths. Keep unrelated Lithium optimisations enabled.
 ["lithium:options"]
 "mixin.ai.poi" = false

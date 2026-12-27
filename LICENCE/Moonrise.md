@@ -7,7 +7,7 @@ by Spottedleaf and the Moonrise contributors. The code is distributed under
 the [GNU General Public License, version 3](GPL.md).
 
 Youer integrates the server-side sources with its NeoForge hooks, Bukkit
-lifecycle and Paper settings. It enables Moonrise by default, uses access
-transformers for the relevant server members and maintains a separate
-compatibility path for mods that replace chunk internals. The source headers
-identify the upstream revision and the files adapted in this port.
+lifecycle and Paper settings. The server requires these mixins and their
+access transformers. NeoForge reports conflicting chunk engines before
+server startup. The source headers identify the upstream revision and the
+files adapted in this port.

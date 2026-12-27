@@ -2,7 +2,6 @@
   "required": true,
   "minVersion": "0.8",
   "package": "ca.spottedleaf.moonrise.mixin",
-  "plugin": "com.mohistmc.youer.chunk.MoonrisePlugin",
   "compatibilityLevel": "JAVA_21",
   "server": [
     "chunk_system.ChunkBufferMixin",
