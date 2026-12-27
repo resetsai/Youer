@@ -186,8 +186,6 @@ public final class MCUtil {
         asyncExecutor.execute(run);
     }
 
-    private static final java.util.concurrent.atomic.AtomicLong FUTURE_AWAIT_ID = new java.util.concurrent.atomic.AtomicLong();
-
     /** Hold the entire destination until every chunk is ready, including slow multi-chunk teleports. */
     public static CompletableFuture<Void> scheduleChunkLoads(final net.minecraft.server.level.ServerLevel level,
                                                             final List<ChunkPos> positions,
@@ -198,65 +196,8 @@ public final class MCUtil {
     public static CompletableFuture<Void> scheduleChunkLoads(net.minecraft.server.level.ServerLevel level,
             List<ChunkPos> positions, Consumer<net.minecraft.world.level.chunk.ChunkAccess> onLoad, boolean urgent) {
         if (positions.isEmpty()) return CompletableFuture.completedFuture(null);
-        if ((Object)level instanceof ca.spottedleaf.moonrise.patches.chunk_system.level.ChunkSystemServerLevel moon) {
-            return level.getChunkSource().youerRequests.loadBatch(level, moon, List.copyOf(positions),
-                    urgent ? ca.spottedleaf.concurrentutil.util.Priority.HIGHER : ca.spottedleaf.concurrentutil.util.Priority.NORMAL, onLoad);
-        }
-        final var server = level.getServer();
-        final List<ChunkPos> targets = List.copyOf(positions);
-        final CompletableFuture<Void> result = level.getChunkSource().youerRequests.track();
-        MAIN_EXECUTOR.execute(() -> {
-            if (result.isDone()) return;
-            final var source = level.getChunkSource();
-            final long id = FUTURE_AWAIT_ID.incrementAndGet();
-            final var tickets = new java.util.ArrayList<ChunkPos>(targets.size());
-            final var loads = new java.util.ArrayList<CompletableFuture<net.minecraft.world.level.chunk.LevelChunk>>(targets.size());
-            Runnable release = () -> {
-                for (ChunkPos target : tickets) {
-                    source.removeRegionTicket(net.minecraft.server.level.TicketType.FUTURE_AWAIT, target, 0, id);
-                }
-            };
-            try {
-                for (ChunkPos target : targets) {
-                    source.addRegionTicket(net.minecraft.server.level.TicketType.FUTURE_AWAIT, target, 0, id);
-                    tickets.add(target);
-                }
-                // A visible holder can still be below FULL. Flush the entire batch before
-                // reading futures, including holders created by an adjacent load.
-                source.runDistanceManagerUpdates();
-                for (ChunkPos target : targets) {
-                    var holder = source.chunkMap.getVisibleChunkIfPresent(target.toLong());
-                    if (holder == null) throw new IllegalStateException("Missing holder for " + target);
-                    loads.add(holder.getFullChunkFuture().thenApply(chunkResult -> {
-                        var chunk = chunkResult.orElse(null);
-                        if (chunk == null) throw new IllegalStateException("Chunk did not reach FULL at " + target);
-                        return chunk;
-                    }));
-                }
-                CompletableFuture.allOf(loads.toArray(CompletableFuture[]::new)).whenComplete((unused, failure) ->
-                    server.scheduleOnMain(() -> {
-                        try {
-                            if (failure != null) {
-                                result.completeExceptionally(failure);
-                            } else if (!result.isDone()) {
-                                for (var load : loads) onLoad.accept(load.getNow(null));
-                                result.complete(null);
-                            }
-                        } catch (Throwable error) {
-                            result.completeExceptionally(error);
-                        } finally {
-                            release.run();
-                        }
-                    })
-                );
-            } catch (Throwable error) {
-                try {
-                    result.completeExceptionally(error);
-                } finally {
-                    release.run();
-                }
-            }
-        });
-        return result;
+        var moon = (ca.spottedleaf.moonrise.patches.chunk_system.level.ChunkSystemServerLevel)(Object)level;
+        return level.getChunkSource().youerRequests.loadBatch(level, moon, List.copyOf(positions),
+                urgent ? ca.spottedleaf.concurrentutil.util.Priority.HIGHER : ca.spottedleaf.concurrentutil.util.Priority.NORMAL, onLoad);
     }
 }

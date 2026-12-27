@@ -391,7 +391,7 @@
                  ServerLevel serverlevel1 = new ServerLevel(
                      this,
                      this.executor,
-@@ -412,19 +_,56 @@
+@@ -412,19 +_,55 @@
                      derivedleveldata,
                      resourcekey1,
                      entry.getValue(),
@@ -416,7 +416,6 @@
          worldborder.applySettings(serverleveldata.getWorldBorder());
 +        YouerPlugin.init(); // Youer init mohist plugins
 +        for (ServerLevel worldserver : this.getAllLevels()) {
-+            if (worldserver.entityManager != null) worldserver.entityManager.tick(); // SPIGOT-6526: Load pending entities so they are available to the API
 +            this.server.getPluginManager().callEvent(new org.bukkit.event.world.WorldLoadEvent(worldserver.getWorld()));
 +        }
 +        // Paper start - Configurable player collision; Handle collideRule team for player collision toggle

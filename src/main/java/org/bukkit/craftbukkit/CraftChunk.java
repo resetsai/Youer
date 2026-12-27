@@ -80,10 +80,8 @@ public class CraftChunk implements Chunk {
     }
 
     public ChunkAccess getHandle(ChunkStatus chunkStatus) {
-        if ((Object)this.worldServer instanceof ca.spottedleaf.moonrise.patches.chunk_system.level.ChunkSystemServerLevel level) {
-            var full = level.moonrise$getFullChunkIfLoaded(this.x, this.z);
-            if (full != null) return full;
-        }
+        var full = ((ca.spottedleaf.moonrise.patches.chunk_system.level.ChunkSystemServerLevel)(Object)this.worldServer).moonrise$getFullChunkIfLoaded(this.x, this.z);
+        if (full != null) return full;
         ChunkAccess chunkAccess = this.worldServer.getChunk(this.x, this.z, chunkStatus);
 
         // SPIGOT-7332: Get unwrapped extension
@@ -118,10 +116,7 @@ public class CraftChunk implements Chunk {
 
     @Override
     public boolean isEntitiesLoaded() {
-        if ((Object)this.worldServer instanceof ca.spottedleaf.moonrise.patches.chunk_system.level.ChunkSystemServerLevel level) {
-            return com.mohistmc.youer.chunk.MoonriseBridge.entities(level, this.x, this.z) != null;
-        }
-        return this.worldServer.entityManager.areEntitiesLoaded(ChunkPos.asLong(this.x, this.z));
+        return this.worldServer.areEntitiesLoaded(ChunkPos.asLong(this.x, this.z));
     }
 
     @Override

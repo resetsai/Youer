@@ -112,7 +112,7 @@
          } else {
              ProtoChunkTicks<Block> protochunkticks = ProtoChunkTicks.load(
                  p_188234_.getList("block_ticks", 10), p_258992_ -> BuiltInRegistries.BLOCK.getOptional(ResourceLocation.tryParse(p_258992_)), p_188233_
-@@ -209,17 +_,38 @@
+@@ -209,17 +_,36 @@
              }
          }
  
@@ -127,9 +127,7 @@
 +            chunkaccess.readAttachmentsFromNBT(p_188231_.registryAccess(), p_188234_.getCompound(net.neoforged.neoforge.attachment.AttachmentHolder.ATTACHMENTS_NBT_KEY));
          chunkaccess.setLightCorrect(flag);
 +        // Mod load listeners must observe the restored lighting, including a rejected old layout.
-+        if ((Object)chunkaccess instanceof ca.spottedleaf.moonrise.patches.starlight.chunk.StarlightChunk) {
-+            ca.spottedleaf.moonrise.patches.starlight.util.SaveUtil.loadLightHook(p_188231_, p_188233_, p_188234_, chunkaccess);
-+        }
++        ca.spottedleaf.moonrise.patches.starlight.util.SaveUtil.loadLightHook(p_188231_, p_188233_, p_188234_, chunkaccess);
          CompoundTag compoundtag2 = p_188234_.getCompound("Heightmaps");
          EnumSet<Heightmap.Types> enumset = EnumSet.noneOf(Heightmap.Types.class);
  

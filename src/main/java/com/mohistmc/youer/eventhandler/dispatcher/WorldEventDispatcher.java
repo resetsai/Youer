@@ -19,9 +19,7 @@ package com.mohistmc.youer.eventhandler.dispatcher;
 
 import com.mohistmc.youer.api.WorldAPI;
 import net.minecraft.server.level.ServerLevel;
-import net.minecraft.world.level.chunk.LevelChunk;
 import net.neoforged.bus.api.SubscribeEvent;
-import net.neoforged.neoforge.event.level.ChunkEvent;
 import net.neoforged.neoforge.event.level.LevelEvent;
 import org.bukkit.Bukkit;
 import org.bukkit.craftbukkit.CraftServer;
@@ -33,22 +31,6 @@ public class WorldEventDispatcher {
         if (event.getLevel() instanceof ServerLevel serverLevel) {
             WorldAPI.removeWorldName(serverLevel.getWorld().getName());
             ((CraftServer) Bukkit.getServer()).removeWorld(serverLevel);
-        }
-    }
-
-    @SubscribeEvent
-    public void onChunkLoad(ChunkEvent.Load event) {
-        if (event.getLevel() instanceof ca.spottedleaf.moonrise.patches.chunk_system.level.ChunkSystemServerLevel) return;
-        if (event.getChunk() instanceof LevelChunk levelChunk) {
-            levelChunk.loadCallback();
-        }
-    }
-
-    @SubscribeEvent
-    public void onChunkUnload(ChunkEvent.Unload event) {
-        if (event.getLevel() instanceof ca.spottedleaf.moonrise.patches.chunk_system.level.ChunkSystemServerLevel) return;
-        if (event.getChunk() instanceof LevelChunk levelChunk) {
-            levelChunk.unloadCallback();
         }
     }
 }

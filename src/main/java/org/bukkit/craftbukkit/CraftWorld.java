@@ -10,7 +10,6 @@ import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
 import com.mohistmc.youer.feature.world.WorldConfig;
 import com.mojang.datafixers.util.Pair;
-import it.unimi.dsi.fastutil.longs.Long2ObjectLinkedOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
 import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
 import java.io.File;
@@ -319,12 +318,6 @@ public class CraftWorld extends CraftRegionAccessor implements World {
         return new CraftChunk(this.getHandle(), x, z);
     }
 
-    // Paper start
-    private void addTicket(int x, int z) {
-        io.papermc.paper.util.MCUtil.MAIN_EXECUTOR.execute(() -> this.world.getChunkSource().addRegionTicket(TicketType.PLUGIN, new ChunkPos(x, z), 0, Unit.INSTANCE)); // Paper
-    }
-    // Paper end
-
     @Override
     public Chunk getChunkAt(Block block) {
         Preconditions.checkArgument(block != null, "null block");
@@ -340,10 +333,8 @@ public class CraftWorld extends CraftRegionAccessor implements World {
     @Override
     public boolean isChunkGenerated(int x, int z) {
         if (this.isChunkLoaded(x, z)) return true;
-        if ((Object)this.world instanceof ChunkSystemServerLevel level) {
-            ChunkAccess present = level.moonrise$getAnyChunkIfLoaded(x, z);
-            if (present != null) return present.getPersistedStatus() == ChunkStatus.FULL;
-        }
+        ChunkAccess present = ((ChunkSystemServerLevel)(Object)this.world).moonrise$getAnyChunkIfLoaded(x, z);
+        if (present != null) return present.getPersistedStatus() == ChunkStatus.FULL;
         try {
             var data = this.world.getChunkSource().chunkMap.read(new ChunkPos(x, z)).get();
             return data.isPresent() && ChunkStatus.byName(data.get().getString("Status")) == ChunkStatus.FULL;
@@ -357,14 +348,10 @@ public class CraftWorld extends CraftRegionAccessor implements World {
 
     @Override
     public Chunk[] getLoadedChunks() {
-        if ((Object)this.world instanceof ChunkSystemServerLevel level) {
-            var loaded = level.moonrise$getLoadedChunks();
-            Chunk[] chunks = new Chunk[loaded.size()];
-            for (int i = 0; i < chunks.length; ++i) chunks[i] = loaded.getUnchecked(i).chunk().youer$getBukkitChunk();
-            return chunks;
-        }
-        Long2ObjectLinkedOpenHashMap<ChunkHolder> chunks = this.world.getChunkSource().chunkMap.visibleChunkMap;
-        return chunks.values().stream().map(ChunkHolder::getFullChunkNow).filter(Objects::nonNull).map(CraftChunk::new).toArray(Chunk[]::new);
+        var loaded = ((ChunkSystemServerLevel)(Object)this.world).moonrise$getLoadedChunks();
+        Chunk[] chunks = new Chunk[loaded.size()];
+        for (int i = 0; i < chunks.length; ++i) chunks[i] = loaded.getUnchecked(i).chunk().youer$getBukkitChunk();
+        return chunks;
     }
 
     @Override
@@ -445,31 +432,13 @@ public class CraftWorld extends CraftRegionAccessor implements World {
         ChunkHolder playerChunk = this.world.getChunkSource().chunkMap.getVisibleChunkIfPresent(ChunkPos.asLong(x, z));
         if (playerChunk == null) return false;
 
-        if ((Object)playerChunk instanceof ChunkSystemChunkHolder holder) {
-            var chunk = playerChunk.getChunkToSend();
-            if (chunk == null) return false;
-            var players = holder.moonrise$getPlayers(false);
-            if (!players.isEmpty()) {
-                var packet = new ClientboundLevelChunkWithLightPacket(chunk, this.world.getLightEngine(), null, null);
-                for (ServerPlayer player : players) if (player.connection != null) player.connection.send(packet);
-            }
-            return true;
+        var chunk = playerChunk.getChunkToSend();
+        if (chunk == null) return false;
+        var players = ((ChunkSystemChunkHolder)(Object)playerChunk).moonrise$getPlayers(false);
+        if (!players.isEmpty()) {
+            var packet = new ClientboundLevelChunkWithLightPacket(chunk, this.world.getLightEngine(), null, null);
+            for (ServerPlayer player : players) if (player.connection != null) player.connection.send(packet);
         }
-
-        playerChunk.getTickingChunkFuture().thenAccept(either -> {
-            either.ifSuccess(chunk -> {
-                List<ServerPlayer> playersInRange = playerChunk.playerProvider.getPlayers(playerChunk.getPos(), false);
-                if (playersInRange.isEmpty()) return;
-
-                ClientboundLevelChunkWithLightPacket refreshPacket = new ClientboundLevelChunkWithLightPacket(chunk, this.world.getLightEngine(), null, null);
-                for (ServerPlayer player : playersInRange) {
-                    if (player.connection == null) continue;
-
-                    player.connection.send(refreshPacket);
-                }
-            });
-        });
-
         return true;
     }
 
@@ -577,8 +546,7 @@ public class CraftWorld extends CraftRegionAccessor implements World {
     public Collection<Plugin> getPluginChunkTickets(int x, int z) {
         DistanceManager chunkDistanceManager = this.world.getChunkSource().chunkMap.distanceManager;
         long key = ChunkPos.asLong(x, z);
-        SortedArraySet<Ticket<?>> tickets = (Object)chunkDistanceManager instanceof ChunkSystemDistanceManager manager
-                ? manager.moonrise$getChunkHolderManager().youer$getTicketsCopy(key) : chunkDistanceManager.tickets.get(key);
+        var tickets = ((ChunkSystemDistanceManager)(Object)chunkDistanceManager).moonrise$getChunkHolderManager().youer$getTicketsCopy(key);
 
         if (tickets == null) {
             return Collections.emptyList();
@@ -599,8 +567,7 @@ public class CraftWorld extends CraftRegionAccessor implements World {
         Map<Plugin, ImmutableList.Builder<Chunk>> ret = new HashMap<>();
         DistanceManager chunkDistanceManager = this.world.getChunkSource().chunkMap.distanceManager;
 
-        var ticketsByChunk = (Object)chunkDistanceManager instanceof ChunkSystemDistanceManager manager
-                ? manager.moonrise$getChunkHolderManager().getTicketsCopy(true) : chunkDistanceManager.tickets;
+        var ticketsByChunk = ((ChunkSystemDistanceManager)(Object)chunkDistanceManager).moonrise$getChunkHolderManager().getTicketsCopy(true);
         for (Long2ObjectMap.Entry<SortedArraySet<Ticket<?>>> chunkTickets : ticketsByChunk.long2ObjectEntrySet()) {
             long chunkKey = chunkTickets.getLongKey();
             SortedArraySet<Ticket<?>> tickets = chunkTickets.getValue();
@@ -1297,14 +1264,12 @@ public class CraftWorld extends CraftRegionAccessor implements World {
 
     @Override
     public int getViewDistance() {
-        if ((Object)this.world instanceof ChunkSystemServerLevel moon) return moon.moonrise$getPlayerChunkLoader().getAPIViewDistance();
-        return this.world.getChunkSource().chunkMap.serverViewDistance;
+        return ((ChunkSystemServerLevel)(Object)this.world).moonrise$getPlayerChunkLoader().getAPIViewDistance();
     }
 
     @Override
     public int getSimulationDistance() {
-        if ((Object)this.world instanceof ChunkSystemServerLevel moon) return moon.moonrise$getPlayerChunkLoader().getAPITickDistance();
-        return this.world.getChunkSource().chunkMap.getDistanceManager().simulationDistance;
+        return ((ChunkSystemServerLevel)(Object)this.world).moonrise$getPlayerChunkLoader().getAPITickDistance();
     }
 
     public BlockMetadataStore getBlockMetadata() {
@@ -2461,56 +2426,12 @@ public class CraftWorld extends CraftRegionAccessor implements World {
             }
         }
 
-        net.minecraft.server.MinecraftServer server = this.world.getServer();
-        if ((Object)this.world instanceof ChunkSystemServerLevel moon) {
-            var scheduler = moon.moonrise$getChunkTaskScheduler();
-            if (scheduler == null) {
-                return java.util.concurrent.CompletableFuture.failedFuture(new IllegalStateException("World has no chunk scheduler"));
-            }
-            return chunkSource.youerRequests.request(scheduler, x, z, gen, urgent);
+        var scheduler = ((ChunkSystemServerLevel)(Object)this.world).moonrise$getChunkTaskScheduler();
+        if (scheduler == null) {
+            return java.util.concurrent.CompletableFuture.failedFuture(new IllegalStateException("World has no chunk scheduler"));
         }
-        java.util.concurrent.CompletableFuture<Chunk> ret = chunkSource.youerRequests.track();
-        if (ret.isDone()) return ret;
-        if (gen) {
-            server.scheduleOnMain(() -> this.loadChunkAtAsync(x, z, ret));
-        } else {
-            // The vanilla pipeline only knows "load or generate", so ask the region files first and
-            // skip the request for a chunk that was never written, which would create it instead.
-            net.minecraft.nbt.visitors.CollectFields fields = new net.minecraft.nbt.visitors.CollectFields(
-                    new net.minecraft.nbt.visitors.FieldSelector(net.minecraft.nbt.StringTag.TYPE, "Status"));
-            chunkSource.chunkMap.chunkScanner().scanChunk(new ChunkPos(x, z), fields)
-                    .whenComplete((ignored, scanError) -> server.scheduleOnMain(() -> {
-                        if (scanError != null) {
-                            ret.completeExceptionally(scanError);
-                            return;
-                        }
-                        boolean saved = fields.getResult() instanceof CompoundTag tag
-                                && "minecraft:full".equals(tag.getString("Status"));
-                        // A chunk that is loaded in memory but not saved yet is still a valid result.
-                        if (saved || chunkSource.getChunkAtIfLoadedImmediately(x, z) != null) {
-                            this.loadChunkAtAsync(x, z, ret);
-                        } else {
-                            ret.complete(null);
-                        }
-                    }));
-        }
-        return ret;
+        return chunkSource.youerRequests.request(scheduler, x, z, gen, urgent);
     }
-
-    // Youer start - request a chunk through the vanilla chunk system instead of only peeking at loaded ones
-    private void loadChunkAtAsync(int x, int z, java.util.concurrent.CompletableFuture<Chunk> ret) {
-        io.papermc.paper.util.MCUtil.scheduleChunkLoads(this.world, java.util.List.of(new ChunkPos(x, z)), chunk -> {
-            if (chunk instanceof net.minecraft.world.level.chunk.LevelChunk levelChunk) {
-                this.addTicket(x, z); // Paper keeps the chunk loaded after a successful async request
-                ret.complete(levelChunk.youer$getBukkitChunk());
-            } else {
-                ret.complete(null);
-            }
-        }).whenComplete((ignored, failure) -> {
-            if (failure != null) ret.completeExceptionally(failure);
-        });
-    }
-    // Youer end
 
     @Override
     public void setViewDistance(final int viewDistance) {
@@ -2540,13 +2461,12 @@ public class CraftWorld extends CraftRegionAccessor implements World {
 
     @Override
     public int getSendViewDistance() {
-        if ((Object)this.world instanceof ChunkSystemServerLevel moon) return moon.moonrise$getPlayerChunkLoader().getAPISendViewDistance();
-        return 10;
+        return ((ChunkSystemServerLevel)(Object)this.world).moonrise$getPlayerChunkLoader().getAPISendViewDistance();
     }
 
     @Override
     public void setSendViewDistance(final int viewDistance) {
-        if ((Object)this.world instanceof ChunkSystemServerLevel moon) moon.moonrise$getPlayerChunkLoader().setSendDistance(viewDistance);
+        ((ChunkSystemServerLevel)(Object)this.world).moonrise$getPlayerChunkLoader().setSendDistance(viewDistance);
     }
     // Paper end
 

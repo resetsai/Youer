@@ -342,14 +342,12 @@
          } else {
              this.dragonFight = null;
          }
-@@ -298,6 +_,54 @@
+@@ -298,6 +_,52 @@
          this.randomSequences = Objects.requireNonNullElseGet(
              p_288977_, () -> this.getDataStorage().computeIfAbsent(RandomSequences.factory(i), "random_sequences")
          );
 +
-+        if ((Object)this instanceof ca.spottedleaf.moonrise.patches.chunk_system.level.ChunkSystemServerLevel moon) {
-+            moon.youer$initChunks();
-+        }
++        ((ca.spottedleaf.moonrise.patches.chunk_system.level.ChunkSystemServerLevel)(Object)this).youer$initChunks();
 +        net.neoforged.neoforge.attachment.LevelAttachmentsSavedData.init(this);
 +        // Neo: Move the initialization of customSpawners to the end of costructor
 +        // Providing a fully initialized ServerLevel instance for the ServerLevelEvent.CustomSpawners
@@ -988,7 +986,7 @@
          Entity entity = this.getEntities().get(p_8854_.getUUID());
          if (entity != null) {
              LOGGER.warn("Force-added player with duplicate UUID {}", p_8854_.getUUID());
-@@ -903,15 +_,68 @@
+@@ -903,15 +_,67 @@
              this.removePlayerImmediately((ServerPlayer)entity, Entity.RemovalReason.DISCARDED);
          }
  
@@ -1052,9 +1050,8 @@
 +    // Mohist end
 +
 +    public boolean tryAddFreshEntityWithPassengers(Entity pEntity, CreatureSpawnEvent.SpawnReason reason) {
-+        if (pEntity.getSelfAndPassengers().map(Entity::getUUID).anyMatch(uuid ->
-+                (Object)this instanceof ca.spottedleaf.moonrise.patches.chunk_system.level.ChunkSystemServerLevel world
-+                        ? world.moonrise$getEntityLookup().hasEntity(uuid) : this.entityManager.isLoaded(uuid))) {
++        var lookup = ((ca.spottedleaf.moonrise.patches.chunk_system.level.ChunkSystemServerLevel)(Object)this).moonrise$getEntityLookup();
++        if (pEntity.getSelfAndPassengers().map(Entity::getUUID).anyMatch(lookup::hasEntity)) {
 +            return false;
 +        } else {
 +            this.addFreshEntityWithPassengers(pEntity, reason);

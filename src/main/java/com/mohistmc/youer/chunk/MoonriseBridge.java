@@ -328,12 +328,8 @@ public final class MoonriseBridge {
     }
 
     public static List<Entity> loadedEntities(ServerLevel world, ChunkPos pos) {
-        if ((Object)world instanceof ChunkSystemServerLevel level) {
-            var slices = entities(level, pos.x, pos.z);
-            return slices == null ? List.of() : slices.getAllEntities();
-        }
-        return world.entityManager.areEntitiesLoaded(pos.toLong())
-                ? world.entityManager.getEntities(pos) : List.of();
+        var slices = entities((ChunkSystemServerLevel)(Object)world, pos.x, pos.z);
+        return slices == null ? List.of() : slices.getAllEntities();
     }
 
     public static void onEntities(LevelChunk chunk, boolean load) {

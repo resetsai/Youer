@@ -1530,7 +1530,6 @@ public final class CraftServer implements Server {
         internal.setSpawnSettings(true, true);
         ChunkProgressListener mohist$progressListener = this.console.progressListenerFactory.create(11);
         this.getServer().prepareLevels(mohist$progressListener, internal);
-        if (internal.entityManager != null) internal.entityManager.tick(); // SPIGOT-6526: Load pending entities so they are available to the API
         NeoForge.EVENT_BUS.post(new LevelEvent.Load(internal));
         this.pluginManager.callEvent(new WorldLoadEvent(internal.getWorld()));
         World world1 = internal.getWorld();
@@ -1577,7 +1576,6 @@ public final class CraftServer implements Server {
             }
 
             handle.getChunkSource().close(save);
-            if (handle.entityManager != null) handle.entityManager.close(save); // SPIGOT-6722: close entityManager
             handle.convertable.close();
         } catch (Exception ex) {
             this.getLogger().log(Level.SEVERE, "Unable to unload world " + world.getName(), ex);

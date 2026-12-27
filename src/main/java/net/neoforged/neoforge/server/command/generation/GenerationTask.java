@@ -8,16 +8,11 @@ package net.neoforged.neoforge.server.command.generation;
 import java.util.Comparator;
 import java.util.Iterator;
 import java.util.concurrent.atomic.AtomicInteger;
-import net.minecraft.nbt.CompoundTag;
-import net.minecraft.nbt.StringTag;
-import net.minecraft.nbt.visitors.CollectFields;
-import net.minecraft.nbt.visitors.FieldSelector;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerChunkCache;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.TicketType;
 import net.minecraft.world.level.ChunkPos;
-import net.minecraft.world.level.chunk.status.ChunkStatus;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
@@ -123,40 +118,18 @@ public class GenerationTask {
                 continue;
             }
             try {
-                if ((Object)this.serverLevel instanceof ca.spottedleaf.moonrise.patches.chunk_system.level.ChunkSystemServerLevel world) {
-                    var scheduler = world.moonrise$getChunkTaskScheduler();
-                    var request = this.chunkSource.youerRequests.preGenerate(scheduler, pos.x, pos.z, () -> this.stopped);
-                    this.inFlight.add(request);
-                    request.whenComplete((skipped, failure) -> {
-                        this.inFlight.remove(request);
-                        this.finished(pos, Boolean.TRUE.equals(skipped), failure);
-                    });
-                } else {
-                    CollectFields fields = new CollectFields(new FieldSelector(StringTag.TYPE, "Status"));
-                    this.chunkSource.chunkMap.chunkScanner().scanChunk(pos, fields).whenComplete((unused, failure) ->
-                            this.server.scheduleOnMain(() -> {
-                                if (this.stopped) return;
-                                if (failure != null) this.finished(pos, false, failure);
-                                else if (fields.getResult() instanceof CompoundTag tag && "minecraft:full".equals(tag.getString("Status"))) {
-                                    this.finished(pos, true, null);
-                                } else this.generate(pos);
-                            }));
-                }
+                var scheduler = ((ca.spottedleaf.moonrise.patches.chunk_system.level.ChunkSystemServerLevel)(Object)this.serverLevel).moonrise$getChunkTaskScheduler();
+                var request = this.chunkSource.youerRequests.preGenerate(scheduler, pos.x, pos.z, () -> this.stopped);
+                this.inFlight.add(request);
+                request.whenComplete((skipped, failure) -> {
+                    this.inFlight.remove(request);
+                    this.finished(pos, Boolean.TRUE.equals(skipped), failure);
+                });
             } catch (RuntimeException failure) {
                 this.finished(pos, false, failure);
             }
         }
         this.checkProgress();
-    }
-
-    private void generate(ChunkPos pos) {
-        if (this.stopped) return;
-        try {
-            io.papermc.paper.util.MCUtil.scheduleChunkLoads(this.serverLevel, java.util.List.of(pos), chunk -> {})
-                    .whenComplete((unused, failure) -> this.finished(pos, false, failure));
-        } catch (RuntimeException failure) {
-            this.finished(pos, false, failure);
-        }
     }
 
     private void finished(ChunkPos pos, boolean skipped, Throwable failure) {
