@@ -1,0 +1,14 @@
+--- a/net/minecraft/util/CubicSpline.java
++++ b/net/minecraft/util/CubicSpline.java
+@@ -313,2 +_,11 @@
+         public CubicSpline<C, I> mapAll(CubicSpline.CoordinateVisitor<I> p_211585_) {
++            if (this.values instanceof ImmutableList<?> || this.values.getClass() == List.of().getClass()) {
++                I mapped = p_211585_.visit(this.coordinate);
++                int size = this.values.size();
++                var children = ImmutableList.<CubicSpline<C, I>>builderWithExpectedSize(size);
++                for (int i = 0; i < size; ++i) {
++                    children.add(this.values.get(i).mapAll(p_211585_));
++                }
++                return create(mapped, this.locations, children.build(), this.derivatives);
++            }
+             return create(

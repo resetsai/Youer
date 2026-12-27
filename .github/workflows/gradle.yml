@@ -234,6 +234,28 @@ jobs:
         name: chunk-tuning
         path: tuning-results.json
 
+    - name: Check out the matching generation control
+      if: >-
+        github.event_name == 'push' && contains(github.event.head_commit.message, 'Generation-Pair: ephemeral')
+      uses: actions/checkout@v6
+      with:
+        persist-credentials: false
+        ref: 2de80d2e7538af593050a978b20a8453a2df7d1c
+        path: ci-control
+
+    - name: Compare generation of the same regions with alternating JVM order
+      if: >-
+        github.event_name == 'push' && contains(github.event.head_commit.message, 'Generation-Pair: ephemeral')
+      timeout-minutes: 55
+      run: |
+        ./gradlew --no-configuration-cache -I .github/chunk-probe/probe.gradle :youer:chunkBenchmarkJar
+        (cd ci-control && chmod +x ./gradlew && ./gradlew setup && ./gradlew youerJar)
+        export CONTROL_SHA="$(git -C ci-control rev-parse HEAD)"
+        python3 -u .github/scripts/benchmark_chunks.py --accept-eula \
+          --youer projects/youer/build/libs/*-server.jar --fixtures projects/youer/build/benchmark \
+          --control ci-control/projects/youer/build/libs/*-server.jar --pairs 4 \
+          --drivers neo --servers youer --rounds 7 --side 10 --support --generation
+
     - name: Preserve benchmark samples
       if: always() && hashFiles('benchmark-results.json') != ''
       uses: actions/upload-artifact@v6
