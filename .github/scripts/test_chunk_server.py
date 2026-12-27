@@ -89,7 +89,7 @@ def boot(root, phase, port, releases, migrate=False):
     if releases:
         required |= {"MODERNFIX", "LITHIUM", "DENY_TRAVEL", "DENY_JOIN", "DISCARD_JOIN"}
     if phase == "write":
-        required |= {"WATCH", "UNLIT", "REPAIR", "CANCEL", "NATIVE_LIGHT", "EDITED", "PLAYER_DENY", "PLAYER_ALLOW", "PLAYER_CHANGED"}
+        required |= {"WATCH", "UNLIT", "REPAIR", "CANCEL", "NATIVE_LIGHT", "DRAIN_REPAIRS", "EDITED", "PLAYER_DENY", "PLAYER_ALLOW", "PLAYER_CHANGED"}
         required.add("EDGE_SEEDED")
     if phase == "read":
         required |= {"READ", "DARK", "RELIT", "EDGE_RESTART"}

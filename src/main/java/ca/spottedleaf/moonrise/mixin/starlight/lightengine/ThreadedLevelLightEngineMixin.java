@@ -1,7 +1,6 @@
 // Adapted for Youer on 2026-12-27 from Tuinity/Moonrise @ 2eae1b1f (GPL-3.0). See LICENCE/Moonrise.md.
 package ca.spottedleaf.moonrise.mixin.starlight.lightengine;
 
-import ca.spottedleaf.moonrise.patches.starlight.light.StarLightInterface;
 import ca.spottedleaf.moonrise.patches.starlight.light.StarLightLightingProvider;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.SectionPos;
@@ -27,11 +26,9 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import java.util.Collection;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
 import java.util.function.IntConsumer;
 import java.util.function.IntSupplier;
-import java.util.function.Supplier;
 
 @Mixin(ThreadedLevelLightEngine.class)
 abstract class ThreadedLevelLightEngineMixin extends LevelLightEngine implements StarLightLightingProvider {
@@ -47,38 +44,9 @@ abstract class ThreadedLevelLightEngineMixin extends LevelLightEngine implements
     }
 
     @Unique
-    private final AtomicLong chunkWorkCounter = new AtomicLong();
-
-    @Unique
-    private void queueTaskForSection(final int chunkX, final int chunkY, final int chunkZ,
-                                     final Supplier<StarLightInterface.LightQueue.ChunkTasks> supplier) {
-        final ServerLevel world = (ServerLevel)this.starlight$getLightEngine().getWorld();
-
-        final ChunkAccess center = this.starlight$getLightEngine().getAnyChunkNow(chunkX, chunkZ);
-        if (center == null || !center.getPersistedStatus().isOrAfter(ChunkStatus.LIGHT)) {
-            // do not accept updates in unlit chunks, unless we might be generating a chunk
-            return;
-        }
-
-        final StarLightInterface.ServerLightQueue.ServerChunkTasks scheduledTask = (StarLightInterface.ServerLightQueue.ServerChunkTasks)supplier.get();
-
-        if (scheduledTask == null) {
-            // not scheduled
-            return;
-        }
-
-        if (!scheduledTask.markTicketAdded()) {
-            // ticket already added
-            return;
-        }
-
-        final Long ticketId = Long.valueOf(this.chunkWorkCounter.getAndIncrement());
-        final ChunkPos pos = new ChunkPos(chunkX, chunkZ);
-        world.getChunkSource().addRegionTicket(StarLightInterface.CHUNK_WORK_TICKET, pos, StarLightInterface.REGION_LIGHT_TICKET_LEVEL, ticketId);
-
-        scheduledTask.queueOrRunTask(() -> {
-            world.getChunkSource().removeRegionTicket(StarLightInterface.CHUNK_WORK_TICKET, pos, StarLightInterface.REGION_LIGHT_TICKET_LEVEL, ticketId);
-        });
+    private boolean youer$acceptsChanges(final int x, final int z) {
+        final ChunkAccess center = this.starlight$getLightEngine().getAnyChunkNow(x, z);
+        return center != null && center.getPersistedStatus().isOrAfter(ChunkStatus.LIGHT);
     }
 
     @Override
@@ -147,10 +115,9 @@ abstract class ThreadedLevelLightEngineMixin extends LevelLightEngine implements
      */
     @Overwrite
     public void checkBlock(final BlockPos pos) {
-        final BlockPos posCopy = pos.immutable();
-        this.queueTaskForSection(posCopy.getX() >> 4, posCopy.getY() >> 4, posCopy.getZ() >> 4, () -> {
-            return ThreadedLevelLightEngineMixin.this.starlight$getLightEngine().blockChange(posCopy);
-        });
+        if (this.youer$acceptsChanges(pos.getX() >> 4, pos.getZ() >> 4)) {
+            this.starlight$getLightEngine().blockChange(pos);
+        }
     }
 
     /**
@@ -168,9 +135,9 @@ abstract class ThreadedLevelLightEngineMixin extends LevelLightEngine implements
      */
     @Overwrite
     public void updateSectionStatus(final SectionPos pos, final boolean notReady) {
-        this.queueTaskForSection(pos.getX(), pos.getY(), pos.getZ(), () -> {
-            return ThreadedLevelLightEngineMixin.this.starlight$getLightEngine().sectionChange(pos, notReady);
-        });
+        if (this.youer$acceptsChanges(pos.getX(), pos.getZ())) {
+            this.starlight$getLightEngine().sectionChange(pos, notReady);
+        }
     }
 
     /**

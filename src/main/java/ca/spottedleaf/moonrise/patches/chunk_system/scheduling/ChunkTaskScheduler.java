@@ -861,44 +861,24 @@ public final class ChunkTaskScheduler {
         this.radiusAwareGenExecutor.halt();
         this.parallelGenExecutor.halt();
         this.loadExecutor.halt();
-        if (sync) {
-            final long time = System.nanoTime();
-            for (long failures = 9L;; failures = ConcurrentUtil.linearLongBackoff(failures, 500_000L, 50_000_000L)) {
-                if (
-                        !this.radiusAwareGenExecutor.isActive() &&
-                        !this.parallelGenExecutor.isActive() &&
-                        !this.loadExecutor.isActive()
-                ) {
-                    return true;
-                }
-                if ((System.nanoTime() - time) >= maxWaitNS) {
-                    return false;
-                }
-            }
-        }
-
-        return true;
+        return !sync || this.awaitHalt(false, maxWaitNS);
     }
 
     public boolean haltIO(final boolean sync, final long maxWaitNS) {
         this.ioExecutor.halt();
         this.compressionExecutor.halt();
-        if (sync) {
-            final long time = System.nanoTime();
-            for (long failures = 9L;; failures = ConcurrentUtil.linearLongBackoff(failures, 500_000L, 50_000_000L)) {
-                if (
-                        !this.ioExecutor.isActive() &&
-                        !this.compressionExecutor.isActive()
-                ) {
-                    return true;
-                }
-                if ((System.nanoTime() - time) >= maxWaitNS) {
-                    return false;
-                }
-            }
-        }
+        return !sync || this.awaitHalt(true, maxWaitNS);
+    }
 
-        return true;
+    boolean awaitHalt(final boolean io, final long maxWaitNS) {
+        final long time = System.nanoTime();
+        for (long failures = 9L;; failures = ConcurrentUtil.linearLongBackoff(failures, 500_000L, 50_000_000L)) {
+            final boolean active = io
+                    ? this.ioExecutor.isActive() || this.compressionExecutor.isActive()
+                    : this.radiusAwareGenExecutor.isActive() || this.parallelGenExecutor.isActive() || this.loadExecutor.isActive();
+            if (!active) return true;
+            if (System.nanoTime() - time >= maxWaitNS) return false;
+        }
     }
 
     public static final ArrayDeque<ChunkInfo> WAITING_CHUNKS = new ArrayDeque<>(); // stack

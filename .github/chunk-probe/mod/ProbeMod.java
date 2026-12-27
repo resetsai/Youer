@@ -58,6 +58,8 @@ public final class ProbeMod {
     private int saveStage;
     private CompoundTag retainedTag;
     private boolean shuttingDown;
+    private volatile java.util.concurrent.CompletableFuture<?> firstClosingLight, secondClosingLight;
+    private int closingCallbacks;
     private int playerTransfers;
     private static final DeferredRegister<AttachmentType<?>> TYPES =
             DeferredRegister.create(NeoForgeRegistries.ATTACHMENT_TYPES, "youer_probe");
@@ -400,12 +402,16 @@ public final class ProbeMod {
         first.setLightCorrect(false);
         var callbacks = new java.util.ArrayList<ChunkPos>();
         int[] totals = { -1, -1 };
+        var savedWait = new java.util.concurrent.atomic.AtomicReference<java.util.concurrent.CompletableFuture<?>>();
         int accepted = api.starlight$serverRelightChunks(
                 java.util.List.of(LATE_CHUNK, LATE_CHUNK, beside, new ChunkPos(18970, 19030)), pos -> {
                     if (!level.getServer().isSameThread() || first.youer$deferLightSave || second.youer$deferLightSave
                             || !first.isLightCorrect() || !second.isLightCorrect()) {
                         throw new AssertionError("Premature light publication");
                     }
+                    var earlier = savedWait.get();
+                    if (earlier == null || !earlier.isDone()) throw new AssertionError("Relight callback waits on itself");
+                    earlier.join();
                     callbacks.add(pos);
                     if (pos.equals(LATE_CHUNK)) throw new IllegalStateException("injected fixture relight callback failure");
                 }, count -> totals[0] = count);
@@ -415,6 +421,7 @@ public final class ProbeMod {
         }
         var firstGate = engine.waitForPendingTasks(LATE_CHUNK.x, LATE_CHUNK.z);
         if (firstGate.isDone()) throw new AssertionError("Wait skipped first relight");
+        savedWait.set(firstGate);
         var queued = java.util.concurrent.CompletableFuture.supplyAsync(() ->
                 api.starlight$serverRelightChunks(java.util.List.of(beside), null, count -> {
                     if (level.getServer().isSameThread()) totals[1] = count;
@@ -473,6 +480,27 @@ public final class ProbeMod {
         shuttingDown = true;
         if (probedLevel != null) closingRequest = probedLevel.getChunkSource().youerRequests.track();
         if (!WRITE) return;
+        var engine = probedLevel.getChunkSource().getLightEngine();
+        var api = (ca.spottedleaf.moonrise.patches.starlight.light.StarLightLightingProvider)(Object)engine;
+        var beside = new ChunkPos(LATE.east());
+        java.util.concurrent.CompletableFuture.runAsync(() -> {
+            java.util.function.IntConsumer done = count -> {
+                if (!probedLevel.getServer().isSameThread()) mark("FAIL closing callback thread");
+                if (probedLevel.getChunkSource().youerRequests.isClosed()
+                        && (!firstClosingLight.isDone() || !secondClosingLight.isDone())) {
+                    mark("FAIL closing callback can wait on another repair");
+                }
+                ++closingCallbacks;
+            };
+            for (int i = 0; i < 2; ++i) {
+                if (api.starlight$serverRelightChunks(java.util.List.of(beside), null, done) != 1) {
+                    throw new AssertionError("Missing shutdown fixture");
+                }
+                var wait = engine.waitForPendingTasks(beside.x, beside.z);
+                if (i == 0) firstClosingLight = wait;
+                else secondClosingLight = wait;
+            }
+        }).orTimeout(5, java.util.concurrent.TimeUnit.SECONDS).join();
         mark(sentCount > 0 && sentCount == droppedCount && watchers.isEmpty()
                 ? "WATCH" : "FAIL watch balance sent=" + sentCount + " dropped=" + droppedCount);
     }
@@ -667,6 +695,13 @@ public final class ProbeMod {
             var pos = new ChunkPos(420, 420);
             expectFailure(map.read(pos), IllegalStateException.class);
             expectFailure(map.write(pos, null), IllegalStateException.class);
+            if (WRITE) {
+                if (closingCallbacks != 2 || !firstClosingLight.isDone() || !secondClosingLight.isDone()
+                        || probedLevel.getChunkSource().youerRequests.hasRepairs()) {
+                    throw new AssertionError("Lost closing repair callbacks " + closingCallbacks);
+                }
+                mark("DRAIN_REPAIRS");
+            }
             mark("CLOSED");
         } catch (Throwable ex) {
             mark("FAIL closed I/O " + ex);
@@ -848,7 +883,7 @@ public final class ProbeMod {
         int a = level.getBlockRandomPos(0, 0, 0, 15).getX();
         int b = level.getBlockRandomPos(0, 0, 0, 15).getX();
         for (int low = 0; low < 4; ++low) {
-            int state = ((a << 2 | low) * 3 + 63) & 63;
+            int state = ((a << 2 | low) * 3 + 1013904223) & 63;
             if (state >> 2 == b) return state;
         }
         throw new AssertionError("Unexpected random position generator");
@@ -857,7 +892,7 @@ public final class ProbeMod {
     private static void assertTickDraws(ServerLevel level, LevelChunk chunk, int draws) {
         int expected = randomPositionState(level);
         level.tickChunk(chunk, 1);
-        for (int i = 0; i < draws + 2; ++i) expected = (expected * 3 + 63) & 63;
+        for (int i = 0; i < draws + 2; ++i) expected = (expected * 3 + 1013904223) & 63;
         int actual = randomPositionState(level);
         if (actual != expected) throw new AssertionError("Incorrect number of section draws, expected " + draws
                 + " state=" + expected + " actual=" + actual);

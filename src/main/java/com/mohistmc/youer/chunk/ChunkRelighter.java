@@ -35,6 +35,7 @@ public final class ChunkRelighter {
     private final boolean allowProto;
     private final Long ticket = ChunkTaskScheduler.getNextChunkRelightId();
     private final CompletableFuture<Result> completion = MoonriseBridge.future();
+    private final CompletableFuture<Void> publication = MoonriseBridge.future();
     private final Iterator<LinkedHashSet<ChunkPos>> groups;
     private final LongOpenHashSet targets;
     private final ArrayList<Held> held = new ArrayList<>(64);
@@ -110,7 +111,14 @@ public final class ChunkRelighter {
     }
 
     CompletableFuture<Void> waitForCompletion() {
-        return completion.thenApply(ignored -> null);
+        // A mod may wait on an earlier handle from inside its own callback.
+        // World close must also reject every waiter before releasing any pins.
+        var waiter = bridge.<Void>track();
+        publication.whenComplete((ignored, failure) -> {
+            if (failure == null) waiter.complete(null);
+            else waiter.completeExceptionally(failure);
+        });
+        return waiter;
     }
 
     private void scheduleStart() {
@@ -135,6 +143,8 @@ public final class ChunkRelighter {
         // synchronously on another repair. Never run callbacks under a radius.
         var successor = bridge.removeRepair(this);
         if (successor != null) successor.scheduleStart();
+        if (failure == null) publication.complete(null);
+        else publication.completeExceptionally(failure);
         if (callback != null) {
             for (ChunkPos pos : published) {
                 try {
@@ -188,17 +198,19 @@ public final class ChunkRelighter {
                 if (group.isEmpty()) continue;
                 scheduler.chunkHolderManager.processTicketUpdates();
                 if (finished) return;
-                ChunkPos first = group.iterator().next();
-                // Starlight reads neighbours of neighbours. The 8x8 square plus this halo
-                // fits a radius of six, leaving unrelated areas available to other workers.
-                scheduler.radiusAwareScheduler.queueTask((first.x & ~7) + 4, (first.z & ~7) + 4, 6,
-                        () -> relight(group));
+                scheduleGroup(group);
                 return;
             }
             finish(null);
         } catch (Throwable failure) {
             finish(failure);
         }
+    }
+
+    private void scheduleGroup(LinkedHashSet<ChunkPos> group) {
+        ChunkPos first = group.iterator().next();
+        // 8x8 plus the two-chunk halo fits inside radius six.
+        scheduler.radiusAwareScheduler.queueTask((first.x & ~7) + 4, (first.z & ~7) + 4, 6, () -> relight(group));
     }
 
     private void relight(LinkedHashSet<ChunkPos> group) {
@@ -221,21 +233,37 @@ public final class ChunkRelighter {
                 var provider = (StarLightLightingProvider)(Object)level.getChunkSource().getLightEngine();
                 provider.starlight$getLightEngine().relightChunks(group, null, null);
             }
-            scheduler.scheduleChunkTask(anchor.x, anchor.z, this::publish);
+            scheduler.scheduleChunkTask(anchor.x, anchor.z, () -> publish(group));
         } catch (Throwable failure) {
             scheduler.scheduleChunkTask(anchor.x, anchor.z, () -> finish(failure));
         }
     }
 
-    private void publish() {
+    private void publish(LinkedHashSet<ChunkPos> group) {
         if (finished || level.getChunkSource().youerRequests.isClosed()) return;
         try {
+            boolean changed = false;
+            for (int i = 0; i < held.size(); ++i) {
+                Held entry = held.get(i);
+                ChunkAccess current = ready(entry.pos());
+                if (current == null) throw new IllegalStateException("Lost pinned light target " + entry.pos());
+                if (current == entry.chunk()) continue;
+                // A LIGHT proto can be promoted between the sky and block
+                // passes. Repeat against the final object before any packets.
+                current.youer$deferLightSave = true;
+                current.setUnsaved(true);
+                held.set(i, new Held(entry.pos(), current, entry.ticketLevel()));
+                changed = true;
+            }
+            if (changed) {
+                scheduleGroup(group);
+                return;
+            }
+
             var engine = level.getChunkSource().getLightEngine();
             for (Held entry : held) {
                 ChunkPos pos = entry.pos();
-                ChunkAccess chunk = ready(pos);
-                if (chunk == null) throw new IllegalStateException("Lost pinned light target " + pos);
-                entry.chunk().youer$deferLightSave = diagnostic;
+                ChunkAccess chunk = entry.chunk();
                 chunk.youer$deferLightSave = diagnostic;
                 if (!diagnostic) chunk.setLightCorrect(true);
                 chunk.setUnsaved(true);

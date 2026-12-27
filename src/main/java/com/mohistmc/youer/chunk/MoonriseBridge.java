@@ -22,6 +22,22 @@ import net.minecraft.world.level.chunk.status.ChunkStatus;
 public final class MoonriseBridge {
     private final Set<CompletableFuture<?>> pending = ConcurrentHashMap.newKeySet();
     private volatile boolean closed;
+    // Main-thread edits cannot race world close. Worker edits drain their
+    // short admission sections before the scheduler is halted.
+    private final java.util.concurrent.locks.ReentrantReadWriteLock lightAdmissions =
+            new java.util.concurrent.locks.ReentrantReadWriteLock();
+
+    public boolean enterLightUpdate() {
+        if (closed) return false;
+        lightAdmissions.readLock().lock();
+        if (!closed) return true;
+        lightAdmissions.readLock().unlock();
+        return false;
+    }
+
+    public void exitLightUpdate() {
+        lightAdmissions.readLock().unlock();
+    }
     private volatile ChunkRelighter relighting;
     private ChunkRelighter lastRepair;
 
@@ -103,6 +119,9 @@ public final class MoonriseBridge {
             closed = true;
             java.util.Arrays.fill(open, null);
         }
+        // No new worker can enter after closed becomes visible.
+        lightAdmissions.writeLock().lock();
+        lightAdmissions.writeLock().unlock();
         // Never invoke plugin code while holding the batch monitor.
         for (CompletableFuture<?> request : pending) {
             request.completeExceptionally(closedError());

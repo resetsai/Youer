@@ -453,10 +453,6 @@ public final class StarLightInterface {
             return null;
         }
 
-        if (this.world instanceof ServerLevel server && server.getChunkSource().youerRequests.isClosed()) {
-            this.youer$invalidateArea(CoordinateUtils.getChunkKey(pos));
-            return null;
-        }
         return this.lightQueue.queueBlockChange(pos);
     }
 
@@ -465,10 +461,6 @@ public final class StarLightInterface {
             return null;
         }
 
-        if (this.world instanceof ServerLevel server && server.getChunkSource().youerRequests.isClosed()) {
-            this.youer$invalidateArea(CoordinateUtils.getChunkKey(pos));
-            return null;
-        }
         return this.lightQueue.queueSectionChange(pos, newEmptyValue);
     }
 
@@ -815,6 +807,8 @@ public final class StarLightInterface {
 
         private final ConcurrentLong2ReferenceChainedHashTable<ServerChunkTasks> chunkTasks = new ConcurrentLong2ReferenceChainedHashTable<>();
 
+        private final java.util.concurrent.atomic.AtomicLong workIds = new java.util.concurrent.atomic.AtomicLong();
+
         public ServerLightQueue(final StarLightInterface lightInterface) {
             super(lightInterface);
         }
@@ -897,38 +891,44 @@ public final class StarLightInterface {
 
         @Override
         public ServerChunkTasks queueBlockChange(final BlockPos pos) {
-            final ServerChunkTasks ret = this.chunkTasks.compute(CoordinateUtils.getChunkKey(pos), (final long keyInMap, ServerChunkTasks valueInMap) -> {
-                if (valueInMap == null || valueInMap.running) {
-                    valueInMap = new ServerChunkTasks(
-                            keyInMap, ServerLightQueue.this.lightInterface, ServerLightQueue.this
-                    );
-                }
-                valueInMap.addChangedPosition(pos);
-                return valueInMap;
-            });
-
-            ret.schedule();
-
-            return ret;
+            return queueUpdate(CoordinateUtils.getChunkKey(pos), pos, 0, false);
         }
 
         @Override
         public ServerChunkTasks queueSectionChange(final SectionPos pos, final boolean newEmptyValue) {
-            final ServerChunkTasks ret = this.chunkTasks.compute(CoordinateUtils.getChunkKey(pos), (final long keyInMap, ServerChunkTasks valueInMap) -> {
-                if (valueInMap == null || valueInMap.running) {
-                    valueInMap = new ServerChunkTasks(
-                            keyInMap, ServerLightQueue.this.lightInterface, ServerLightQueue.this
-                    );
+            return queueUpdate(CoordinateUtils.getChunkKey(pos), null, pos.getY(), newEmptyValue);
+        }
+
+        private ServerChunkTasks queueUpdate(final long key, final BlockPos block, final int section, final boolean empty) {
+            final ServerLevel level = (ServerLevel)this.lightInterface.world;
+            final var source = level.getChunkSource();
+            final var bridge = source.youerRequests;
+            final boolean worker = !level.getServer().isSameThread();
+            if (worker ? !bridge.enterLightUpdate() : bridge.isClosed()) {
+                this.lightInterface.youer$invalidateArea(key);
+                return null;
+            }
+            try {
+                final ServerChunkTasks task = this.chunkTasks.compute(key, (position, previous) -> {
+                    final ServerChunkTasks current = previous == null || previous.running
+                            ? new ServerChunkTasks(position, this.lightInterface, this) : previous;
+                    if (block != null) current.addChangedPosition(block);
+                    else current.setChangedSection(section, Boolean.valueOf(empty));
+                    return current;
+                });
+                if (task.markTicketAdded()) {
+                    // The submitter that wins the ticket also publishes the task.
+                    // Another update may already have joined the same task.
+                    final Long id = Long.valueOf(this.workIds.getAndIncrement());
+                    final ChunkPos pos = new ChunkPos(key);
+                    source.addRegionTicket(CHUNK_WORK_TICKET, pos, REGION_LIGHT_TICKET_LEVEL, id);
+                    task.queueOrRunTask(() -> source.removeRegionTicket(CHUNK_WORK_TICKET, pos, REGION_LIGHT_TICKET_LEVEL, id));
+                    task.schedule();
                 }
-
-                valueInMap.setChangedSection(pos.getY(), Boolean.valueOf(newEmptyValue));
-
-                return valueInMap;
-            });
-
-            ret.schedule();
-
-            return ret;
+                return task;
+            } finally {
+                if (worker) bridge.exitLightUpdate();
+            }
         }
 
         public ServerChunkTasks queueChunkLightTask(final ChunkPos pos, final BooleanSupplier lightTask, final Priority priority) {

@@ -198,11 +198,14 @@ public final class ChunkHolderManager {
         source.youerRequests.close();
         if (halt) {
             LOGGER.info("Waiting 60s for chunk system to halt for world '" + WorldUtil.getWorldName(this.world) + "'");
-            if (!this.taskScheduler.halt(true, TimeUnit.SECONDS.toNanos(60L))) {
-                LOGGER.warn("Failed to halt generation/loading tasks for world '" + WorldUtil.getWorldName(this.world) + "'");
-            } else {
-                LOGGER.info("Halted chunk system for world '" + WorldUtil.getWorldName(this.world) + "'");
+            boolean haltDone = this.taskScheduler.halt(true, TimeUnit.SECONDS.toNanos(60L));
+            while (!haltDone) {
+                // A diagnostic timeout does not transfer ownership of active
+                // chunks or region files to the closing thread.
+                LOGGER.warn("Still waiting for generation/loading tasks in world '{}'. Retaining their resources.", WorldUtil.getWorldName(this.world));
+                haltDone = this.taskScheduler.awaitHalt(false, TimeUnit.SECONDS.toNanos(60L));
             }
+            LOGGER.info("Halted chunk system for world '" + WorldUtil.getWorldName(this.world) + "'");
         }
 
         // Stop-server saveAll and CraftWorld unload both pass through here.
@@ -217,11 +220,14 @@ public final class ChunkHolderManager {
 
         if (halt) {
             LOGGER.info("Waiting 60s for chunk I/O to halt for world '" + WorldUtil.getWorldName(this.world) + "'");
-            if (!this.taskScheduler.haltIO(true, TimeUnit.SECONDS.toNanos(60L))) {
-                LOGGER.warn("Failed to halt I/O tasks for world '" + WorldUtil.getWorldName(this.world) + "'");
-            } else {
-                LOGGER.info("Halted I/O scheduler for world '" + WorldUtil.getWorldName(this.world) + "'");
+            boolean haltIODone = this.taskScheduler.haltIO(true, TimeUnit.SECONDS.toNanos(60L));
+            while (!haltIODone) {
+                // A diagnostic timeout does not transfer ownership of active
+                // chunks or region files to the closing thread.
+                LOGGER.warn("Still waiting for I/O tasks in world '{}'. Retaining their resources.", WorldUtil.getWorldName(this.world));
+                haltIODone = this.taskScheduler.awaitHalt(true, TimeUnit.SECONDS.toNanos(60L));
             }
+            LOGGER.info("Halted I/O scheduler for world '" + WorldUtil.getWorldName(this.world) + "'");
         }
 
         // kill regionfile cache

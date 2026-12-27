@@ -26,6 +26,7 @@ abstract class LevelChunkMixin implements StarlightChunk {
     )
     public void onTransitionToFull(ServerLevel serverLevel, ProtoChunk protoChunk, LevelChunk.PostLoadProcessor postLoadProcessor, CallbackInfo ci) {
         final LevelChunk owner = (LevelChunk)(Object)this;
+        owner.youer$deferLightSave = protoChunk.youer$deferLightSave;
         owner.youer$lightRevision = protoChunk.youer$lightRevision;
         owner.youer$seenLight = protoChunk.youer$seenLight;
         this.starlight$setBlockNibbles(((StarlightChunk)protoChunk).starlight$getBlockNibbles());
