@@ -38,7 +38,6 @@ public class AutoDeleteMods {
         put("org.thinkingstudio.krypton_foxified.KryptonFoxified", DeletionReason.DUPLICATE_FEATURE);
         put("one.pkg.mod.krypton_fnp.NeoModBootstrap", DeletionReason.DUPLICATE_FEATURE);
         put("one.pkg.kfnp.NeoModBootstrap", DeletionReason.DUPLICATE_FEATURE);
-        put("net.caffeinemc.mods.lithium.neoforge.LithiumNeoForgeMod", DeletionReason.DUPLICATE_FEATURE);
         put("net.caffeinemc.mods.sodium.service.SodiumWorkarounds", DeletionReason.CLIENT_ONLY);
         put("me.jellysquid.mods.lithium.common.LithiumMod", DeletionReason.DUPLICATE_FEATURE);
         //put("com.bawnorton.neruina.Neruina", DeletionReason.DUPLICATE_FEATURE);
