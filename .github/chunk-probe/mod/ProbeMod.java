@@ -1,6 +1,10 @@
 package ci.modprobe;
 
+import com.mohistmc.youer.chunk.SectionPalettes;
 import com.mojang.serialization.Codec;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.NbtOps;
+import net.minecraft.world.level.chunk.storage.ChunkSerializer;
 import java.util.function.Supplier;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
@@ -219,6 +223,16 @@ public final class ProbeMod {
             if (packed.paletteEntries().size() != count || packed.storage().isPresent() != (count != 1)) {
                 throw new AssertionError("Wrong packed palette size at " + count);
             }
+            var tag = (CompoundTag)ChunkSerializer.BLOCK_STATE_CODEC.encodeStart(NbtOps.INSTANCE, palette).getOrThrow();
+            var disk = SectionPalettes.blocks(tag);
+            if ((count <= 256) != (disk != null)) throw new AssertionError("Unexpected local disk palette " + count);
+            if (disk == null) disk = ChunkSerializer.BLOCK_STATE_CODEC.parse(NbtOps.INSTANCE, tag).getOrThrow();
+            java.util.Arrays.fill(tag.getLongArray("data"), -1L);
+            if (count > 1 && count <= 256) {
+                tag.putLongArray("data", new long[]{0L});
+                if (SectionPalettes.blocks(tag) != null) throw new AssertionError("Accepted malformed storage");
+            }
+            tag.getList("palette", 10).getCompound(0).putString("Name", "missing:mutated");
             var counts = new java.util.IdentityHashMap<BlockState, Integer>();
             if (count > 1) decoded.getAndSet(15, 15, 15, ids.byId(count - 1));
             decoded.count((state, number) -> {
@@ -235,11 +249,27 @@ public final class ProbeMod {
                 int x = i & 15, y = i >>> 8, z = (i >>> 4) & 15;
                 if (packed.paletteEntries().get(i) != ids.byId(i)
                         || palette.get(x, y, z) != ids.byId(i) || copy.get(x, y, z) != ids.byId(i)
-                        || decoded.get(x, y, z) != ids.byId(i)) {
+                        || disk.get(x, y, z) != ids.byId(i) || decoded.get(x, y, z) != ids.byId(i)) {
                     throw new AssertionError("Palette alias at " + i + " of " + count);
                 }
             }
         }
+        var registry = probedLevel.registryAccess().registryOrThrow(net.minecraft.core.registries.Registries.BIOME);
+        var names = new net.minecraft.nbt.ListTag();
+        names.add(net.minecraft.nbt.StringTag.valueOf("minecraft:plains"));
+        var biomes = new CompoundTag();
+        biomes.put("palette", names);
+        var single = SectionPalettes.biomes(registry, biomes);
+        names.add(net.minecraft.nbt.StringTag.valueOf("minecraft:desert"));
+        biomes.putLongArray("data", new long[]{0xAAAAAAAAAAAAAAAAL});
+        var mixed = SectionPalettes.biomes(registry, biomes);
+        biomes.getLongArray("data")[0] = 0L;
+        if (single == null || mixed == null || single.get(1, 0, 0) != mixed.get(0, 0, 0)
+                || !mixed.get(1, 0, 0).is(net.minecraft.world.level.biome.Biomes.DESERT)) {
+            throw new AssertionError("Biome registry or storage alias");
+        }
+        names.add(net.minecraft.nbt.StringTag.valueOf("missing:unknown"));
+        if (SectionPalettes.biomes(registry, biomes) != null) throw new AssertionError("Accepted unknown biome");
         mark("PALETTE");
     }
 

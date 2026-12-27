@@ -1,5 +1,24 @@
 --- a/net/minecraft/world/level/chunk/PalettedContainer.java
 +++ b/net/minecraft/world/level/chunk/PalettedContainer.java
+@@ -190,6 +_,18 @@
+         }
+     }
+ 
++    // Only the local, non-uniform disk representation has the same width in memory.
++    @javax.annotation.Nullable
++    public static <T> PalettedContainer<T> youer$unpackLocal(IdMap<T> ids, Strategy strategy, List<T> entries, long[] raw) {
++        int bits = strategy.calculateBitsForSerialization(ids, entries.size());
++        Configuration<T> config = strategy.getConfiguration(ids, bits);
++        if (bits <= 0 || bits != config.bits() || config.factory() == Strategy.GLOBAL_PALETTE_FACTORY) return null;
++        int perWord = 64 / bits;
++        if (raw.length != (strategy.size() + perWord - 1) / perWord) return null;
++        // The source tag remains visible to ChunkDataEvent.Load.
++        return new PalettedContainer<>(ids, strategy, config, new SimpleBitStorage(bits, strategy.size(), raw.clone()), entries);
++    }
++
+     private static <T> DataResult<PalettedContainer<T>> unpack(
+         IdMap<T> p_188068_, PalettedContainer.Strategy p_188069_, PalettedContainerRO.PackedData<T> p_238258_
+     ) {
 @@ -234,9 +_,28 @@
          PalettedContainerRO.PackedData palettedcontainerro$packeddata;
          try {
