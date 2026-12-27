@@ -146,7 +146,13 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
     private void checkMigration() {
         // Old and new processes share only the save. Exercise a separate pair of regions.
         boolean legacy = "legacy".equals(phase);
-        require(world.loadChunk(95, 96, true) && world.loadChunk(96, 96, true), "Cannot open migration sample");
+        // A load-only ticket does not guarantee vanilla light or entity ticks.
+        require(world.addPluginChunkTicket(95, 96, this) && world.addPluginChunkTicket(96, 96, this),
+                "Cannot pin migration sample");
+        later(10, () -> verifyMigration(legacy));
+    }
+
+    private void verifyMigration(boolean legacy) {
         var chunk = world.getChunkAt(95, 96);
         var values = chunk.getPersistentDataContainer();
         var key = new NamespacedKey(this, "migration");
@@ -163,8 +169,9 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
             lamp.setType(Material.SEA_LANTERN);
         }
         later(30, () -> {
-            require(lamp.getType() == Material.SEA_LANTERN && neighbour.getLightFromBlocks() == 14,
-                    "Migration lost boundary light " + neighbour.getLightFromBlocks());
+            int light = neighbour.getLightFromBlocks();
+            getLogger().info("CHUNK_PROBE boundary phase=" + phase + " lamp=" + lamp.getType() + " light=" + light);
+            require(lamp.getType() == Material.SEA_LANTERN && light == 14, "Migration lost boundary light " + light);
             String uuid = values.get(entityKey, PersistentDataType.STRING);
             require(uuid != null && Arrays.stream(chunk.getEntities()).filter(e -> e instanceof ArmorStand
                     && e.getUniqueId().toString().equals(uuid)).count() == 1, "Migration lost or duplicated entity");
@@ -182,6 +189,8 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
             } else {
                 require(marker.getType() == Material.GOLD_BLOCK, "Cannot modify migrated chunk");
             }
+            require(world.removePluginChunkTicket(95, 96, this) && world.removePluginChunkTicket(96, 96, this),
+                    "Cannot release migration sample");
             world.unloadChunkRequest(95, 96);
             world.unloadChunkRequest(96, 96);
             runMain();
