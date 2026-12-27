@@ -57,6 +57,11 @@ jobs:
         java-version: '21'
         distribution: 'temurin'
 
+    - name: Compare aquifer selection with the reference loop
+      run: |
+        javac -d "$RUNNER_TEMP" src/main/java/com/mohistmc/youer/chunk/AquiferSearch.java .github/chunk-probe/AquiferCheck.java
+        java -cp "$RUNNER_TEMP" AquiferCheck
+
     # Configure Gradle for optimal use in GitHub Actions, including caching of downloaded dependencies.
     # See: https://github.com/gradle/actions/blob/main/setup-gradle/README.md
     - name: Setup Gradle

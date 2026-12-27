@@ -1,0 +1,112 @@
+import com.mohistmc.youer.chunk.AquiferSearch;
+import java.util.Arrays;
+import java.util.Locale;
+import java.util.Random;
+
+/** Verify the three selected positions and their exact distances, including ties. */
+public final class AquiferCheck {
+    private final AquiferSearch search = new AquiferSearch();
+    private final long[] points = new long[12];
+    private final long[] selected = new long[3];
+    private final int[] costs = new int[3];
+
+    private void fill(Random random, int x, int y, int z, boolean tied) {
+        for (int i = 0; i < 12; ++i) {
+            int px = tied ? x : x + i / 6 * 16 + random.nextInt(10);
+            int py = tied ? y : y + (i / 2 % 3 - 1) * 12 + random.nextInt(9);
+            int pz = tied ? z : z + i % 2 * 16 + random.nextInt(10);
+            long pos = ((px & 0x3ffffffL) << 38) | ((pz & 0x3ffffffL) << 12) | (py & 4095);
+            // Give coincident candidates different labels to test the tie rule.
+            points[i] = pos;
+            search.set(i, tied ? i : pos, (int)(pos >> 38), (int)(pos << 52 >> 52), (int)(pos << 26 >> 38));
+        }
+    }
+
+    private void reference(int x, int y, int z) {
+        int a = Integer.MAX_VALUE, b = Integer.MAX_VALUE, c = Integer.MAX_VALUE;
+        long first = 0, second = 0, third = 0;
+        for (long pos : points) {
+            int dx = (int)(pos >> 38) - x, dy = (int)(pos << 52 >> 52) - y, dz = (int)(pos << 26 >> 38) - z;
+            int d = dx * dx + dy * dy + dz * dz;
+            if (a >= d) {
+                c = b; b = a; a = d;
+                third = second; second = first; first = pos;
+            } else if (b >= d) {
+                c = b; b = d;
+                third = second; second = pos;
+            } else if (c >= d) {
+                c = d; third = pos;
+            }
+        }
+        costs[0] = a; costs[1] = b; costs[2] = c;
+        selected[0] = first; selected[1] = second; selected[2] = third;
+    }
+
+    private void verify() {
+        Random random = new Random(417109);
+        for (int n = 0; n < 256; ++n) {
+            int x = random.nextInt(-1874999, 1874999) * 16;
+            int y = (n < 2 ? (n == 0 ? -170 : 169) : random.nextInt(-5, 27)) * 12;
+            int z = random.nextInt(-1874999, 1874999) * 16;
+            fill(random, x, y, z, false);
+            for (int i = 0; i < 3072; ++i) {
+                int px = x + 5 + (i & 15), py = y - 1 + (i >>> 8), pz = z + 5 + (i >>> 4 & 15);
+                reference(px, py, pz);
+                search.locate(px, py, pz);
+                for (int rank = 0; rank < 3; ++rank) {
+                    if (selected[rank] != search.centre(rank) || costs[rank] != search.distance(rank)) {
+                        throw new AssertionError("Wrong centre in cell " + n + " point " + i + " rank " + rank);
+                    }
+                }
+            }
+        }
+        fill(random, 5, 42, -25, true);
+        search.locate(5, 42, -25);
+        for (int i = 0; i < 3; ++i) if (search.centre(i) != 11 - i) throw new AssertionError("Tie order");
+        System.out.println("AQUIFER PASS points=786432 ranks=3 ties=12");
+    }
+
+    private static volatile long sink;
+    private double timed(boolean optimized, int seed) {
+        long sum = 0;
+        Random random = new Random(seed);
+        long start = System.nanoTime();
+        for (int n = 0; n < 512; ++n) {
+            int x = n * 16, y = (n % 20 - 5) * 12, z = -n * 16;
+            fill(random, x, y, z, false);
+            for (int i = 0; i < 3072; ++i) {
+                int px = x + 5 + (i >>> 4 & 15), py = y - 1 + (i >>> 8), pz = z + 5 + (i & 15);
+                if (optimized) {
+                    search.locate(px, py, pz);
+                    sum += search.centre(0) + search.centre(1) + search.centre(2)
+                            + search.distance(0) + search.distance(1) + search.distance(2);
+                } else {
+                    reference(px, py, pz);
+                    sum += selected[0] + selected[1] + selected[2] + costs[0] + costs[1] + costs[2];
+                }
+            }
+        }
+        sink = sum;
+        return (System.nanoTime() - start) / (512.0 * 3072);
+    }
+
+    public static void main(String[] args) {
+        var check = new AquiferCheck();
+        check.verify();
+        double[] baseline = new double[9], optimized = new double[9];
+        for (int i = -4; i < 9; ++i) {
+            boolean reverse = (i & 1) != 0;
+            double first = check.timed(reverse, i);
+            long expected = sink;
+            double second = check.timed(!reverse, i);
+            if (sink != expected) throw new AssertionError("Different timed outputs");
+            if (i >= 0) {
+                baseline[i] = reverse ? second : first;
+                optimized[i] = reverse ? first : second;
+            }
+        }
+        Arrays.sort(baseline);
+        Arrays.sort(optimized);
+        System.out.printf(Locale.ROOT, "AQUIFER median_ns reference=%.2f optimized=%.2f%n", baseline[4], optimized[4]);
+    }
+}

@@ -7,7 +7,7 @@
  
 +        // One NoiseBasedAquifer belongs to one NoiseChunk. A 16 x 12 x 16 sampling cell
 +        // has the same twelve candidate centres for every block queried within it.
-+        private final long[] youer$centres = new long[12];
++        private final com.mohistmc.youer.chunk.AquiferSearch youer$centres = new com.mohistmc.youer.chunk.AquiferSearch();
 +        private int youer$lastCell = -1;
 +
 +        private void youer$updateCentres(int x, int y, int z) {
@@ -27,7 +27,7 @@
 +                                    cy * 12 + random.nextInt(9), cz * 16 + random.nextInt(10));
 +                            this.aquiferLocationCache[slot] = centre;
 +                        }
-+                        this.youer$centres[next++] = centre;
++                        this.youer$centres.set(next++, centre, BlockPos.getX(centre), BlockPos.getY(centre), BlockPos.getZ(centre));
 +                    }
 +                }
 +            }
@@ -48,7 +48,7 @@
                      int k1 = Integer.MAX_VALUE;
                      int l1 = Integer.MAX_VALUE;
                      int i2 = Integer.MAX_VALUE;
-@@ -162,48 +_,30 @@
+@@ -162,48 +_,14 @@
                      long k2 = 0L;
                      long l2 = 0L;
  
@@ -95,29 +95,13 @@
 -                        }
 -                    }
 +                    this.youer$updateCentres(l, i1, j1);
-+                    for (long centre : this.youer$centres) {
-+                        int dx = BlockPos.getX(centre) - i;
-+                        int dy = BlockPos.getY(centre) - j;
-+                        int dz = BlockPos.getZ(centre) - k;
-+                        int distance = dx * dx + dy * dy + dz * dz;
-+                        if (distance > i2) continue;
-+                        if (distance > l1) {
-+                            i2 = distance;
-+                            l2 = centre;
-+                            continue;
-+                        }
-+                        i2 = l1;
-+                        l2 = k2;
-+                        if (distance > k1) {
-+                            l1 = distance;
-+                            k2 = centre;
-+                            continue;
-+                        }
-+                        l1 = k1;
-+                        k2 = j2;
-+                        k1 = distance;
-+                        j2 = centre;
-+                    }
++                    this.youer$centres.locate(i, j, k);
++                    k1 = this.youer$centres.distance(0);
++                    l1 = this.youer$centres.distance(1);
++                    i2 = this.youer$centres.distance(2);
++                    j2 = this.youer$centres.centre(0);
++                    k2 = this.youer$centres.centre(1);
++                    l2 = this.youer$centres.centre(2);
  
                      Aquifer.FluidStatus aquifer$fluidstatus1 = this.getAquiferStatus(j2);
                      double d1 = similarity(k1, l1);
