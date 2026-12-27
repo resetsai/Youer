@@ -118,24 +118,49 @@ public final class SectionPalettes {
             PalettedContainer.Strategy.SECTION_STATES, values, tag.getLongArray("data"));
     }
 
-    @Nullable
-    public static PalettedContainer<Holder<Biome>> biomes(Registry<Biome> registry, CompoundTag tag) {
-        ListTag entries = tag.getList("palette", Tag.TAG_STRING);
-        int size = entries.size();
-        if (size == 0 || size > 8) return null;
-        // Holders are world-specific. Resolve them against the active registry on every read.
-        List<Holder<Biome>> values = size > 1 ? new ArrayList<>(size) : null;
-        for (int i = 0; i < size; ++i) {
-            ResourceLocation key = ResourceLocation.tryParse(entries.getString(i));
-            if (key == null) return null;
-            Holder<Biome> holder = registry.getHolder(key).orElse(null);
-            if (holder == null) return null;
-            if (size == 1) return new PalettedContainer<>(registry.asHolderIdMap(), holder,
-                PalettedContainer.Strategy.SECTION_BIOMES);
-            values.add(holder);
+    /** Scoped to the current chunk and its registry, never retained by worker threads. */
+    public static final class BiomeReader {
+        private final Registry<Biome> registry;
+        private final net.minecraft.core.IdMap<Holder<Biome>> ids;
+        private String lastName;
+        private Holder<Biome> lastHolder;
+
+        public BiomeReader(Registry<Biome> registry) {
+            this.registry = registry;
+            this.ids = registry.asHolderIdMap();
         }
-        if (!tag.contains("data", Tag.TAG_LONG_ARRAY)) return null;
-        return PalettedContainer.youer$unpackLocal(registry.asHolderIdMap(),
-            PalettedContainer.Strategy.SECTION_BIOMES, values, tag.getLongArray("data"));
+
+        @Nullable
+        public PalettedContainer<Holder<Biome>> read(CompoundTag tag) {
+            ListTag entries = tag.getList("palette", Tag.TAG_STRING);
+            int size = entries.size();
+            if (size == 0 || size > 8) return null;
+            if (size == 1) {
+                String name = entries.getString(0);
+                if (!name.equals(lastName)) {
+                    Holder<Biome> holder = resolve(name);
+                    if (holder == null) return null;
+                    lastName = name;
+                    lastHolder = holder;
+                }
+                // A biome edit must never affect another section with the same initial value.
+                return new PalettedContainer<>(ids, lastHolder, PalettedContainer.Strategy.SECTION_BIOMES);
+            }
+            if (!tag.contains("data", Tag.TAG_LONG_ARRAY)) return null;
+            List<Holder<Biome>> values = new ArrayList<>(size);
+            for (int i = 0; i < size; ++i) {
+                Holder<Biome> holder = resolve(entries.getString(i));
+                if (holder == null) return null;
+                values.add(holder);
+            }
+            return PalettedContainer.youer$unpackLocal(ids,
+                PalettedContainer.Strategy.SECTION_BIOMES, values, tag.getLongArray("data"));
+        }
+
+        @Nullable
+        private Holder<Biome> resolve(String name) {
+            ResourceLocation key = ResourceLocation.tryParse(name);
+            return key == null ? null : registry.getHolder(key).orElse(null);
+        }
     }
 }

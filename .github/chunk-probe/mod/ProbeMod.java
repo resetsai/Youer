@@ -739,19 +739,55 @@ public final class ProbeMod {
         names.add(net.minecraft.nbt.StringTag.valueOf("minecraft:plains"));
         var biomes = new CompoundTag();
         biomes.put("palette", names);
-        var single = SectionPalettes.biomes(registry, biomes);
+        var reader = new SectionPalettes.BiomeReader(registry);
+        var single = reader.read(biomes);
+        var sibling = reader.read(biomes);
+        sibling.set(1, 0, 0, registry.getHolderOrThrow(net.minecraft.world.level.biome.Biomes.DESERT));
+        if (single == sibling || !single.get(1, 0, 0).is(net.minecraft.world.level.biome.Biomes.PLAINS)
+                || !reader.read(biomes).get(1, 0, 0).is(net.minecraft.world.level.biome.Biomes.PLAINS)) {
+            throw new AssertionError("Biome edit crossed section boundary");
+        }
         if (single == null || !biomes.equals(SectionPalettes.writeBiomes(registry, single))) throw new AssertionError("Wrong single biome encoding");
         names.add(net.minecraft.nbt.StringTag.valueOf("minecraft:desert"));
         biomes.putLongArray("data", new long[]{0xAAAAAAAAAAAAAAAAL});
-        var mixed = SectionPalettes.biomes(registry, biomes);
+        var mixed = reader.read(biomes);
         if (mixed == null || !biomes.equals(SectionPalettes.writeBiomes(registry, mixed))) throw new AssertionError("Wrong mixed biome encoding");
         biomes.getLongArray("data")[0] = 0L;
         if (single == null || mixed == null || single.get(1, 0, 0) != mixed.get(0, 0, 0)
                 || !mixed.get(1, 0, 0).is(net.minecraft.world.level.biome.Biomes.DESERT)) {
             throw new AssertionError("Biome registry or storage alias");
         }
+        for (String id : java.util.List.of("forest", "river", "ocean", "beach", "savanna")) {
+            names.add(net.minecraft.nbt.StringTag.valueOf("minecraft:" + id));
+            int size = names.size();
+            int bits = size <= 4 ? 2 : 3;
+            int width = 64 / bits;
+            long[] raw = new long[(64 + width - 1) / width];
+            int shift = (63 % width) * bits;
+            // Deliberately dirty the padding of the final 3-bit word.
+            if (bits == 3) raw[raw.length - 1] = -8L;
+            raw[raw.length - 1] |= (long)(size - 1) << shift;
+            biomes.putLongArray("data", raw);
+            var valid = reader.read(biomes);
+            if (valid == null || !valid.get(3, 3, 3).unwrapKey().orElseThrow().location().getPath().equals(id)) {
+                throw new AssertionError("Rejected valid padded palette " + id);
+            }
+            if (size == 4) continue;
+            for (int index : new int[]{0, 63}) {
+                long[] damaged = new long[raw.length];
+                damaged[index / width] = (long)size << ((index % width) * bits);
+                biomes.putLongArray("data", damaged);
+                var before = biomes.copy();
+                try {
+                    reader.read(biomes);
+                    throw new AssertionError("Accepted biome index " + size + " at " + index);
+                } catch (ChunkSerializer.ChunkReadException expected) {
+                    if (!biomes.equals(before)) throw new AssertionError("Mutated a corrupt palette");
+                }
+            }
+        }
         names.add(net.minecraft.nbt.StringTag.valueOf("missing:unknown"));
-        if (SectionPalettes.biomes(registry, biomes) != null) throw new AssertionError("Accepted unknown biome");
+        if (reader.read(biomes) != null) throw new AssertionError("Accepted unknown biome");
         mark("PALETTE");
     }
 

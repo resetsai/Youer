@@ -1,6 +1,6 @@
 --- a/net/minecraft/world/level/chunk/PalettedContainer.java
 +++ b/net/minecraft/world/level/chunk/PalettedContainer.java
-@@ -190,6 +_,26 @@
+@@ -190,6 +_,42 @@
          }
      }
  
@@ -20,6 +20,22 @@
 +        if (bits <= 0 || bits != config.bits() || config.factory() == Strategy.GLOBAL_PALETTE_FACTORY) return null;
 +        int perWord = 64 / bits;
 +        if (raw.length != (strategy.size() + perWord - 1) / perWord) return null;
++        // Section construction counts every block but does not touch biome IDs.
++        // Check the 64 real entries before publication, ignoring unused high bits.
++        if (strategy == Strategy.SECTION_BIOMES && entries.size() < (1 << bits)) {
++            int mask = (1 << bits) - 1;
++            int remaining = strategy.size();
++            for (long word : raw) {
++                int count = Math.min(remaining, perWord);
++                for (int i = 0; i < count; ++i, word >>>= bits) {
++                    if (((int)word & mask) >= entries.size()) {
++                        throw new net.minecraft.world.level.chunk.storage.ChunkSerializer.ChunkReadException(
++                            "Biome index " + ((int)word & mask) + " outside palette of size " + entries.size());
++                    }
++                }
++                remaining -= count;
++            }
++        }
 +        // The source tag remains visible to ChunkDataEvent.Load.
 +        return new PalettedContainer<>(ids, strategy, config, new SimpleBitStorage(bits, strategy.size(), raw.clone()), entries);
 +    }

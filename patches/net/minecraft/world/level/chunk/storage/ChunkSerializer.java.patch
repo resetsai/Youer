@@ -57,13 +57,14 @@
      public static ProtoChunk read(ServerLevel p_188231_, PoiManager p_188232_, RegionStorageInfo p_352213_, ChunkPos p_188233_, CompoundTag p_188234_) {
          ChunkPos chunkpos = new ChunkPos(p_188234_.getInt("xPos"), p_188234_.getInt("zPos"));
          if (!Objects.equals(p_188233_, chunkpos)) {
-@@ -97,32 +_,37 @@
+@@ -97,32 +_,38 @@
 -        boolean flag1 = p_188231_.dimensionType().hasSkyLight();
          ChunkSource chunksource = p_188231_.getChunkSource();
          LevelLightEngine levellightengine = chunksource.getLightEngine();
          Registry<Biome> registry = p_188231_.registryAccess().registryOrThrow(Registries.BIOME);
 -        Codec<PalettedContainerRO<Holder<Biome>>> codec = makeBiomeCodec(registry);
 +        Codec<PalettedContainerRO<Holder<Biome>>> codec = null;
++        var biomeReader = new com.mohistmc.youer.chunk.SectionPalettes.BiomeReader(registry);
 -        boolean flag2 = false;
  
          for (int j = 0; j < listtag.size(); j++) {
@@ -90,7 +91,7 @@
  
                  PalettedContainerRO<Holder<Biome>> palettedcontainerro;
                  if (compoundtag.contains("biomes", 10)) {
-+                    palettedcontainerro = com.mohistmc.youer.chunk.SectionPalettes.biomes(registry, compoundtag.getCompound("biomes"));
++                    palettedcontainerro = biomeReader.read(compoundtag.getCompound("biomes"));
 +                    if (palettedcontainerro == null) {
 +                        if (codec == null) codec = makeBiomeCodec(registry);
 -                    palettedcontainerro = codec.parse(NbtOps.INSTANCE, compoundtag.getCompound("biomes"))
