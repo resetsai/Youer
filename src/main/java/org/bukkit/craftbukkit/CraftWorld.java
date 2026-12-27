@@ -7,7 +7,6 @@ import ca.spottedleaf.moonrise.patches.chunk_system.level.chunk.ChunkSystemDista
 import com.google.common.base.Preconditions;
 import com.google.common.base.Predicates;
 import com.google.common.collect.ImmutableList;
-import com.google.common.collect.ImmutableMap;
 import com.mohistmc.youer.feature.world.WorldConfig;
 import com.mojang.datafixers.util.Pair;
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
@@ -509,7 +508,7 @@ public class CraftWorld extends CraftRegionAccessor implements World {
     @Override
     public boolean addPluginChunkTicket(int x, int z, Plugin plugin) {
         Preconditions.checkArgument(plugin != null, "null plugin");
-        Preconditions.checkArgument(plugin.isEnabled(), "plugin is not enabled");
+        Preconditions.checkState(plugin.isEnabled(), "plugin is not enabled");
 
         DistanceManager chunkDistanceManager = this.world.getChunkSource().chunkMap.distanceManager;
 
@@ -564,7 +563,7 @@ public class CraftWorld extends CraftRegionAccessor implements World {
 
     @Override
     public Map<Plugin, Collection<Chunk>> getPluginChunkTickets() {
-        Map<Plugin, ImmutableList.Builder<Chunk>> ret = new HashMap<>();
+        Map<Plugin, ImmutableList.Builder<Chunk>> ret = new java.util.IdentityHashMap<>();
         DistanceManager chunkDistanceManager = this.world.getChunkSource().chunkMap.distanceManager;
 
         var ticketsByChunk = ((ChunkSystemDistanceManager)(Object)chunkDistanceManager).moonrise$getChunkHolderManager().getTicketsCopy(true);
@@ -586,7 +585,11 @@ public class CraftWorld extends CraftRegionAccessor implements World {
             }
         }
 
-        return ret.entrySet().stream().collect(ImmutableMap.toImmutableMap(Map.Entry::getKey, (entry) -> entry.getValue().build()));
+        // PluginBase equality is name-based. A replacement instance must never
+        // inherit an older owner's tickets during a plugin reload.
+        Map<Plugin, Collection<Chunk>> snapshot = new java.util.IdentityHashMap<>(ret.size());
+        ret.forEach((plugin, chunks) -> snapshot.put(plugin, chunks.build()));
+        return Collections.unmodifiableMap(snapshot);
     }
 
     @NotNull

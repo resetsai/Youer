@@ -1,4 +1,4 @@
-// From Tuinity/Moonrise @ 2eae1b1f (GPL-3.0). See LICENCE/Moonrise.md.
+// Adapted for Youer on 2026-12-27 from Tuinity/Moonrise @ 2eae1b1f (GPL-3.0). See LICENCE/Moonrise.md.
 package ca.spottedleaf.moonrise.patches.chunk_system.scheduling;
 
 import ca.spottedleaf.concurrentutil.collection.MultiThreadedQueue;
@@ -142,14 +142,14 @@ public abstract class ThreadedTicketLevelPropagator {
         }
 
         final Propagator propagator = Propagator.acquirePropagator();
-        final boolean ret = this.performUpdate(section, null, propagator,
+        final boolean ret = this.performUpdate(section, propagator,
             null, schedulingLock, scheduledTasks, changedFullStatus
         );
         Propagator.returnPropagator(propagator);
         return ret;
     }
 
-    private boolean performUpdate(final Section section, final UpdateQueue.UpdateQueueNode node, final Propagator propagator,
+    private boolean performUpdate(final Section section, final Propagator propagator,
                                   final ReentrantAreaLock ticketLock, final ReentrantAreaLock schedulingLock,
                                   final List<ChunkProgressionTask> scheduledTasks, final List<NewChunkHolder> changedFullStatus) {
         final int sectionX = section.sectionX;
@@ -172,9 +172,6 @@ public abstract class ThreadedTicketLevelPropagator {
             if (section != this.sections.get(CoordinateUtils.getChunkKey(sectionX, sectionZ))) {
                 // occurs when a stolen update deletes this section
                 // it is possible that another update is scheduled, but that one will have the correct section
-                if (node != null) {
-                    this.updateQueue.remove(node);
-                }
                 return false;
             }
 
@@ -333,11 +330,6 @@ public abstract class ThreadedTicketLevelPropagator {
             }
         }
 
-        // finished
-        if (node != null) {
-            this.updateQueue.remove(node);
-        }
-
         return ret;
     }
 
@@ -365,11 +357,15 @@ public abstract class ThreadedTicketLevelPropagator {
                 continue;
             }
 
-            if (propagator == null) {
-                propagator = Propagator.acquirePropagator();
+            try {
+                if (propagator == null) {
+                    propagator = Propagator.acquirePropagator();
+                }
+                updated |= this.performUpdate(toUpdate.section, propagator, ticketLock, schedulingLock, scheduledTasks, changedFullStatus);
+            } finally {
+                // A failed update must never leave the next caller parked behind its node.
+                this.updateQueue.remove(toUpdate);
             }
-
-            updated |= this.performUpdate(toUpdate.section, toUpdate, propagator, ticketLock, schedulingLock, scheduledTasks, changedFullStatus);
         }
     }
 

@@ -466,6 +466,7 @@ public final class ChunkHolderManager {
             TicketType.create("delayed_removal", (a, b) -> 0, 1);
     // Mutated under the ticket lock. Readers on every thread see the same effective state.
     private final ConcurrentLong2ReferenceChainedHashTable<Boolean> forceTickets = new ConcurrentLong2ReferenceChainedHashTable<>();
+    private final ConcurrentLong2ReferenceChainedHashTable<Boolean> pendingForceUpdates = new ConcurrentLong2ReferenceChainedHashTable<>();
     // Only the tick thread touches the iteration list.
     private final it.unimi.dsi.fastutil.longs.LongOpenHashSet forcedChunks = new it.unimi.dsi.fastutil.longs.LongOpenHashSet();
 
@@ -497,12 +498,18 @@ public final class ChunkHolderManager {
         }
         if (TickThread.isTickThread()) {
             this.applyForced(key);
-        } else {
-            // Several changes may arrive before the main thread gets here. Always use
-            // the latest state. Do not resubmit if shutdown runs the callback inline.
-            this.world.getServer().scheduleOnMain(() -> {
-                if (TickThread.isTickThread() && !this.taskScheduler.hasShutdown()) this.applyForced(key);
-            });
+        } else if (this.pendingForceUpdates.putIfAbsent(key, Boolean.TRUE) == null) {
+            // Clear before reading the current state so a concurrent change either
+            // participates in this update or schedules the next one.
+            try {
+                this.world.getServer().scheduleOnMain(() -> {
+                    this.pendingForceUpdates.remove(key);
+                    if (TickThread.isTickThread() && !this.taskScheduler.hasShutdown()) this.applyForced(key);
+                });
+            } catch (final RuntimeException | Error failure) {
+                this.pendingForceUpdates.remove(key);
+                throw failure;
+            }
         }
     }
 

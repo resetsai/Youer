@@ -79,6 +79,8 @@ public final class ProbeMod {
     private int forceTick;
     private long inhabited;
     private boolean ticketSeen;
+    private static final ChunkPos FAULT_POS = new ChunkPos(-81, 85);
+    private boolean faultInjected;
 
     public ProbeMod(IEventBus modBus) {
         TYPES.register(modBus);
@@ -221,6 +223,10 @@ public final class ProbeMod {
     }
 
     private void ticket(ChunkTicketLevelUpdatedEvent event) {
+        if (!faultInjected && event.getChunkPos() == FAULT_POS.toLong() && event.getLevel().dimension().equals(Level.OVERWORLD)) {
+            faultInjected = true;
+            throw new IllegalStateException("injected fixture ticket failure");
+        }
         if (!ticketSeen && event.getChunkPos() == TARGET.toLong()
                 && event.getLevel().dimension().equals(Level.OVERWORLD)) {
             ticketSeen = true;
@@ -610,7 +616,18 @@ public final class ProbeMod {
         var distance = level.getChunkSource().chunkMap.distanceManager;
         var pos = new ChunkPos(64, 64);
         var type = net.minecraft.server.level.TicketType.POST_TELEPORT;
-        java.util.concurrent.CompletableFuture.runAsync(() -> distance.addRegionTicketAtDistance(type, pos, 2, -291, true))
+        if (level.getChunk(FAULT_POS.x, FAULT_POS.z) == null || !faultInjected
+                || level.getChunk(FAULT_POS.x + 1, FAULT_POS.z) == null) mark("FAIL ticket propagation stopped");
+        else mark("TICKET_RECOVER");
+        java.util.concurrent.CompletableFuture.runAsync(() -> {
+            for (int i = 0; i < 1000; ++i) {
+                if (!distance.addRegionTicketAtDistance(type, pos, 2, -291, true)
+                        || !distance.removeRegionTicketAtDistance(type, pos, 2, -291, true)) {
+                    throw new AssertionError("Off-thread ticket state diverged at " + i);
+                }
+            }
+            distance.addRegionTicketAtDistance(type, pos, 2, -291, true);
+        })
                 .orTimeout(5, java.util.concurrent.TimeUnit.SECONDS).join();
         if (!distance.shouldForceTicks(pos.toLong())) mark("FAIL stale off-thread addition");
         java.util.concurrent.CompletableFuture.runAsync(() -> distance.removeRegionTicketAtDistance(type, pos, 2, -291, true))
@@ -791,7 +808,7 @@ public final class ProbeMod {
                 @Override public void complete(int errors) {
                     boolean valid = level.getServer().isSameThread() && errors == 0
                             && generation.getOkCount() + generation.getSkippedCount() == 49
-                            && (WRITE || generation.getSkippedCount() == 49);
+                            && (WRITE ? generation.getOkCount() == 49 : generation.getSkippedCount() == 49);
                     mark(valid ? "PREGEN" : "FAIL pregen ok=" + generation.getOkCount() + " skipped=" + generation.getSkippedCount());
                 }
             });

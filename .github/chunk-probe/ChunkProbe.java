@@ -415,13 +415,13 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
                 + " maxTickIntervalMs=" + samples[count - 1] / 1_000_000.0);
     }
 
-    private static org.bukkit.plugin.Plugin newTicketOwner() {
+    private static org.bukkit.plugin.Plugin newTicketOwner(boolean enabled) {
         var type = org.bukkit.plugin.Plugin.class;
         return (org.bukkit.plugin.Plugin)java.lang.reflect.Proxy.newProxyInstance(type.getClassLoader(),
                 new Class<?>[] { type }, (owner, method, args) -> switch (method.getName()) {
-                    case "isEnabled" -> true;
-                    case "hashCode" -> System.identityHashCode(owner);
-                    case "equals" -> owner == args[0];
+                    case "isEnabled" -> enabled;
+                    case "hashCode" -> "ProbeOwner".hashCode();
+                    case "equals" -> args[0] instanceof org.bukkit.plugin.Plugin other && other.getName().equals("ProbeOwner");
                     case "toString", "getName" -> "ProbeOwner";
                     default -> throw new UnsupportedOperationException(method.getName());
                 });
@@ -435,11 +435,18 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
         require(world.getPluginChunkTickets(63, 64).contains(this), "Missing plugin ticket");
         require(!world.addPluginChunkTicket(63, 64, this), "Duplicate plugin ticket accepted");
         require(world.getPluginChunkTickets().get(this).size() == 2, "Unexpected plugin ticket count");
-        var one = newTicketOwner();
-        var two = newTicketOwner();
-        require(world.addPluginChunkTicket(64, 64, one) && world.addPluginChunkTicket(64, 64, two)
-                && world.removePluginChunkTicket(64, 64, one)
-                && world.getPluginChunkTickets(64, 64).contains(two)
+        var one = newTicketOwner(true);
+        var two = newTicketOwner(true);
+        try {
+            world.addPluginChunkTicket(64, 64, newTicketOwner(false));
+            throw new AssertionError("Disabled plugin accepted");
+        } catch (IllegalStateException expected) {}
+        require(one.equals(two) && world.addPluginChunkTicket(64, 64, one) && world.addPluginChunkTicket(64, 64, two),
+                "Same-name registration failed");
+        var owners = world.getPluginChunkTickets();
+        require(owners.get(one).size() == 1 && owners.get(two).size() == 1, "Plugin owners merged");
+        require(world.removePluginChunkTicket(64, 64, one) && !world.getPluginChunkTickets().containsKey(one)
+                && world.getPluginChunkTickets(64, 64).stream().anyMatch(owner -> owner == two)
                 && world.removePluginChunkTicket(64, 64, two), "Same-class plugin owners interfered");
         require(Arrays.stream(world.getLoadedChunks()).anyMatch(c -> c.getX() == 63 && c.getZ() == 64), "Loaded chunk missing");
         require(source.isEntitiesLoaded(), "Missing entity snapshot");

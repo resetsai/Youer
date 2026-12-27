@@ -69,7 +69,7 @@ def boot(root, phase, port, releases, migrate=False):
                 "lithium" in line.lower() and any(word in line for word in ("Loaded", "WARN", "ERROR", "disabled"))):
             print(line[:300])
     events = [line.split("CHUNK_PROBE MOD ")[1].strip() for line in markers if "CHUNK_PROBE MOD " in line]
-    required = {"INIT", "LOAD", "LIGHT", "TICKET", "SAVE", "UNLOAD", "PREGEN", "EXPIRE", "EARLY", "IO", "PALETTE", "SEEDS", "CLOSED", "RECOVERY", "LIST", "FORCE", "OWNERS", "SNAPSHOT", "PENDING_LIGHT", "DETACHED", "REENTRANT_SAVE"}
+    required = {"INIT", "LOAD", "LIGHT", "TICKET", "SAVE", "UNLOAD", "PREGEN", "EXPIRE", "EARLY", "IO", "PALETTE", "SEEDS", "CLOSED", "RECOVERY", "LIST", "FORCE", "OWNERS", "SNAPSHOT", "PENDING_LIGHT", "DETACHED", "REENTRANT_SAVE", "TICKET_RECOVER"}
     if phase == "legacy":
         required.clear()
     elif migrate:
@@ -91,6 +91,14 @@ def boot(root, phase, port, releases, migrate=False):
                 errors.remove(matches[0])
             else:
                 errors.append(f"Expected one injected {operation} failure at {position}, saw {len(matches)}")
+    if phase != "legacy":
+        faults = [line for line in output.splitlines() if "Chunk ticket listener failed at " in line]
+        if len(faults) != 1 or "(-81,85)" not in faults[0] or "injected fixture ticket failure" not in output:
+            errors.append("Unexpected ticket listener failures " + str(faults))
+        if events.count("LOAD") != 1 or events.count("UNLOAD") != 1 or events.count("READ") != int(phase == "read"):
+            errors.append("Unbalanced target lifecycle")
+        elif events.index("LOAD") > events.index("UNLOAD") or (phase == "read" and events.index("READ") > events.index("LOAD")):
+            errors.append("Target data, load and unload events out of order")
     listener_failures = [line for line in output.splitlines() if "Chunk unload listener failed at " in line]
     incomplete = [line for line in output.splitlines() if "Incomplete chunk save" in line]
     if phase == "write":
@@ -118,7 +126,7 @@ def boot(root, phase, port, releases, migrate=False):
             or any(error in output for error in (
                 "CHUNK_PROBE FAIL", "Exception stopping the server", "Failed to save chunk",
                 "Failed to save level", "Exception in server tick loop",
-                "Could not save data", "Mixin apply failed", "Incomplete region flush", "Failed to save entity data", "Failed to save poi data",
+                "Could not save data", "Mixin apply failed", "Exception when flushing regions", "Incomplete region flush", "Failed to save entity data", "Failed to save poi data",
             ))):
         print(output[:1500], output[-12000:])
         for marker in ('"Server thread"', 'CHUNK_PROBE FAIL', 'Failed to start the minecraft server', 'Exception in server tick loop'):

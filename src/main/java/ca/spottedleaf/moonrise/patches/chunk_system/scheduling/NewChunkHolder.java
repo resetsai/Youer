@@ -1099,8 +1099,14 @@ public final class NewChunkHolder {
             this.checkUnload();
         }
 
-        // Don't really have a choice but to place this hook here
-        PlatformHooks.get().onChunkHolderTicketChange(this.world, this, oldLevel, newLevel);
+        // A notification runs inside a batch with both region locks held. A mod failure
+        // must not discard pending transitions and scheduling work for other holders.
+        try {
+            PlatformHooks.get().onChunkHolderTicketChange(this.world, this, oldLevel, newLevel);
+        } catch (final RuntimeException failure) {
+            LOGGER.error("Chunk ticket listener failed at ({},{}) in '{}' changing {} to {}",
+                    this.chunkX, this.chunkZ, WorldUtil.getWorldName(this.world), oldLevel, newLevel, failure);
+        }
     }
 
     static final int NEIGHBOUR_RADIUS = 2;
