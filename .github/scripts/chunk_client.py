@@ -352,6 +352,64 @@ def watch_transfer(port, target):
         raise TimeoutError("Watch transfer did not publish the new world")
 
 
+def tracking_transfer(port, target):
+    """The first of three observers changes worlds from inside StartTracking."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    def observe(index):
+        name = f"TrackCI{index}"
+        with session(port, name, uuid.uuid5(uuid.NAMESPACE_DNS, name), 3) as (_, send, receive):
+            until = time.monotonic() + 40
+            actor = None
+            changed = removed = loaded = False
+            while time.monotonic() < until:
+                kind, payload = receive()
+                if kind == 0x40:
+                    send(0, payload[33:])
+                elif kind == 0x27 and struct.unpack_from(">ii", payload) == (8, 8):
+                    loaded = True
+                elif kind == 0x01:
+                    data = BytesIO(payload)
+                    entity = read_int(data)
+                    data.read(16)
+                    read_int(data)
+                    if struct.unpack(">ddd", data.read(24)) == (142.5, -60.0, 138.5):
+                        if actor is not None or not loaded or changed:
+                            raise AssertionError(f"Duplicate or premature pairing for {name}")
+                        actor = entity
+                elif kind == 0x42:
+                    data = BytesIO(payload)
+                    for _ in range(read_int(data)):
+                        if read_int(data) == actor:
+                            if removed:
+                                raise AssertionError(f"Duplicate unpairing for {name}")
+                            removed = True
+                elif kind == 0x47:
+                    data = BytesIO(payload)
+                    read_int(data)
+                    if changed or actor is None or data.read(read_int(data)).decode() != target:
+                        raise AssertionError(f"Unexpected transfer for {name}")
+                    changed = True
+                elif kind == 0x0C:
+                    send(8, struct.pack(">f", 8.0))
+                elif kind == 0x26:
+                    send(0x18, payload)
+                elif kind == 0x35:
+                    send(0x27, payload)
+                elif kind == 0x1D:
+                    raise RuntimeError(f"Observer disconnected {name} {payload[:220]!r}")
+                elif kind == 0x6C and b"CHUNK_PROBE_TRACKER_DONE" in payload:
+                    if actor is None or not (removed or changed):
+                        raise AssertionError(f"Missing pairing or removal for {name}")
+                    return changed
+            raise TimeoutError(f"Missing tracking barrier for {name}")
+
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        if sum(pool.map(observe, range(3))) != 1:
+            raise AssertionError("Expected one transferring observer")
+    print("CHUNK_CLIENT TRACKER_PASS paired=3 transferred=1 stayed=2", flush=True)
+
+
 def respawn(port, attempt):
     """Death click, plugin respawn, mod veto and event disconnect on one identity."""
     with session(port, "RespawnCI", uuid.UUID("08310535-7e53-4f34-919f-dbd36e6703f2"), 3) as (client, send, receive):

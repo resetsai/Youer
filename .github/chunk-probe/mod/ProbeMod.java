@@ -294,6 +294,19 @@ public final class ProbeMod {
             }
         });
         bus.addListener(this::tick);
+        bus.addListener((net.neoforged.neoforge.event.entity.player.PlayerEvent.StartTracking event) -> {
+            if (!event.getTarget().getTags().contains("probe-tracker-switch")) return;
+            var player = (net.minecraft.server.level.ServerPlayer)event.getEntity();
+            if (!tracking.add(player.getUUID()) || ++trackingStarts > 3) mark("FAIL duplicate initial pairing");
+            if (trackingStarts == 1) {
+                if (!moveObserver(player)) mark("FAIL tracker transfer");
+            }
+        });
+        bus.addListener((net.neoforged.neoforge.event.entity.player.PlayerEvent.StopTracking event) -> {
+            if (!event.getTarget().getTags().contains("probe-tracker-switch")) return;
+            if (!tracking.remove(event.getEntity().getUUID())) mark("FAIL unmatched unpairing");
+            if (++trackingStops == 3 && trackingStarts == 3 && tracking.isEmpty()) mark("TRACKER_TRANSFER");
+        });
         bus.addListener((net.neoforged.neoforge.event.level.ChunkWatchEvent.Watch event) -> watch(event));
         bus.addListener((net.neoforged.neoforge.event.level.ChunkWatchEvent.Sent event) -> watch(event));
         bus.addListener((net.neoforged.neoforge.event.level.ChunkWatchEvent.UnWatch event) -> watch(event));
@@ -441,6 +454,20 @@ public final class ProbeMod {
 
     private final java.util.Map<Long, Boolean> watchers = new java.util.HashMap<>();
     private int sentCount, droppedCount;
+    private final java.util.Set<java.util.UUID> tracking = new java.util.HashSet<>();
+    private int trackingStarts, trackingStops;
+
+    private boolean moveObserver(net.minecraft.server.level.ServerPlayer player) {
+        var key = net.minecraft.resources.ResourceKey.create(net.minecraft.core.registries.Registries.DIMENSION,
+                net.minecraft.resources.ResourceLocation.parse(System.getProperty("youer.probe.watchTarget")));
+        var target = probedLevel.getServer().getLevel(key);
+        var arrival = new net.minecraft.world.phys.Vec3(7.5D, 90D, 7.5D);
+        return target != null && player.changeDimension(new net.minecraft.world.level.portal.DimensionTransition(
+                target, arrival, net.minecraft.world.phys.Vec3.ZERO, 0.0F, 0.0F,
+                net.minecraft.world.level.portal.DimensionTransition.DO_NOTHING)) == player
+                && player.serverLevel() == target && target.getEntity(player.getUUID()) == player;
+    }
+
     private ChunkPos withdrawn;
     private boolean unwatchSeen;
 
@@ -455,14 +482,7 @@ public final class ProbeMod {
             if (withdrawn != null) throw new AssertionError("Another source watch was admitted");
             withdrawn = event.getPos();
             var player = event.getPlayer();
-            var key = net.minecraft.resources.ResourceKey.create(net.minecraft.core.registries.Registries.DIMENSION,
-                    net.minecraft.resources.ResourceLocation.parse(System.getProperty("youer.probe.watchTarget")));
-            var target = probedLevel.getServer().getLevel(key);
-            var arrival = new net.minecraft.world.phys.Vec3(7.5D, 90D, 7.5D);
-            if (target == null || player.changeDimension(new net.minecraft.world.level.portal.DimensionTransition(
-                    target, arrival, net.minecraft.world.phys.Vec3.ZERO, 0.0F, 0.0F,
-                    net.minecraft.world.level.portal.DimensionTransition.DO_NOTHING)) != player
-                    || !unwatchSeen || player.serverLevel() != target || target.getEntity(player.getUUID()) != player) {
+            if (!moveObserver(player) || !unwatchSeen) {
                 mark("FAIL Watch transfer did not withdraw " + withdrawn);
             } else mark("WATCH_TRANSFER");
         }
@@ -918,6 +938,14 @@ public final class ProbeMod {
     }
 
     private void referenceLists() {
+        var sorted = net.minecraft.util.SortedArraySet.<Integer>create(4);
+        for (int n = 0; n < 4; ++n) sorted.add(n);
+        int[] visits = new int[4];
+        if (!sorted.removeIf(n -> { ++visits[n]; return (n & 1) == 0; })
+                || sorted.size() != 2 || !sorted.contains(1) || !sorted.contains(3)
+                || !java.util.Arrays.equals(visits, new int[] {1, 1, 1, 1})) {
+            throw new AssertionError("Overlapping sorted-set mixins changed predicate execution");
+        }
         var list = new ca.spottedleaf.moonrise.common.list.ReferenceList<String>();
         String[] keys = new String[12];
         for (int i = 0; i < keys.length; ++i) {

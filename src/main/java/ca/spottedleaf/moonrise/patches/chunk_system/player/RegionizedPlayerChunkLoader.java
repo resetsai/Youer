@@ -280,18 +280,19 @@ public final class RegionizedPlayerChunkLoader {
         return borderOnly ? this.isChunkSentBorderOnly(player, chunkX, chunkZ) : this.isChunkSent(player, chunkX, chunkZ);
     }
 
+    public boolean youer$hasSentChunks(final ServerPlayer player) {
+        final PlayerChunkLoaderData loader = ((ChunkSystemServerPlayer)player).moonrise$getChunkLoader();
+        return loader != null && !loader.removed && loader.world == this.world && !loader.sentChunks.isEmpty();
+    }
+
     public boolean isChunkSent(final ServerPlayer player, final int chunkX, final int chunkZ) {
         final PlayerChunkLoaderData loader = ((ChunkSystemServerPlayer)player).moonrise$getChunkLoader();
-        if (loader == null) {
-            return false;
-        }
-
-        return loader.hasSent(chunkX, chunkZ);
+        return loader != null && loader.world == this.world && !loader.removed && loader.hasSent(chunkX, chunkZ);
     }
 
     public boolean isChunkSentBorderOnly(final ServerPlayer player, final int chunkX, final int chunkZ) {
         final PlayerChunkLoaderData loader = ((ChunkSystemServerPlayer)player).moonrise$getChunkLoader();
-        if (loader == null) {
+        if (loader == null || loader.removed || loader.world != this.world || !loader.hasSent(chunkX, chunkZ)) {
             return false;
         }
 

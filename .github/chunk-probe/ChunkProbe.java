@@ -279,7 +279,7 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
     }
 
     @EventHandler public void spawn(org.spigotmc.event.player.PlayerSpawnLocationEvent event) {
-        if (event.getPlayer().getName().equals("WatchCI")) {
+        if (event.getPlayer().getName().equals("WatchCI") || event.getPlayer().getName().startsWith("TrackCI")) {
             event.setSpawnLocation(new Location(world, 136.5, -60, 136.5));
         }
         if (event.getPlayer().getName().equals("PersistCI")) {
@@ -384,7 +384,33 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
         }
     }
 
+    private final java.util.Set<org.bukkit.entity.Player> observers = new java.util.HashSet<>();
+    private int trackerQuits;
+
+    private void beginTracking() {
+        var stand = world.spawn(new Location(world, 142.5, -60, 138.5), ArmorStand.class,
+                org.bukkit.event.entity.CreatureSpawnEvent.SpawnReason.CUSTOM, false, entity -> {
+                    entity.setGravity(false);
+                    entity.addScoreboardTag("probe-tracker-switch");
+                });
+        require(stand.getTrackedBy().size() == 2, "Lost an initial pairing during a tracking callback");
+        later(8, () -> {
+            require(stand.getTrackedBy().size() == 2 && warpWorld.getPlayers().size() == 1, "Tracking set did not stabilise");
+            for (var player : observers) {
+                require(stand.getTrackedBy().contains(player) == (player.getWorld() == world),
+                        "Wrong post-callback membership " + player.getName());
+            }
+            stand.remove();
+            for (var player : observers) player.sendMessage("CHUNK_PROBE_TRACKER_DONE");
+        });
+    }
+
     @EventHandler public void send(io.papermc.paper.event.packet.PlayerChunkLoadEvent event) {
+        if (event.getPlayer().getName().startsWith("TrackCI") && event.getChunk().getWorld() == world
+                && event.getChunk().getX() == 8 && event.getChunk().getZ() == 8
+                && observers.add(event.getPlayer()) && observers.size() == 3) {
+            later(4, this::beginTracking);
+        }
         if (event.getPlayer().getName().equals("WatchCI")) {
             require(event.getChunk().getWorld() == warpWorld, "Bukkit saw a stale chunk from the previous world");
         }
@@ -401,10 +427,15 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
     @EventHandler public void quit(org.bukkit.event.player.PlayerQuitEvent event) {
         if (event.getPlayer().getName().equals("WatchCI")) {
             require(event.getPlayer().getWorld() == warpWorld, "Watch transfer changed back");
-            later(6, () -> {
+            later(6, () -> getLogger().info("CHUNK_PROBE WATCH_CLEAN"));
+            return;
+        }
+        if (event.getPlayer().getName().startsWith("TrackCI")) {
+            if (++trackerQuits == 3) later(6, () -> {
+                observers.clear();
                 System.clearProperty("youer.probe.watchTarget");
                 require(Bukkit.unloadWorld(warpWorld, false), "Transfer world retained a player");
-                getLogger().info("CHUNK_PROBE WATCH_CLEAN");
+                getLogger().info("CHUNK_PROBE TRACKER_CLEAN");
             });
             return;
         }
