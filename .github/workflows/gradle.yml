@@ -72,6 +72,20 @@ jobs:
         chmod +x ./gradlew
         ./gradlew setup
 
+    - name: Match source lines for the next patch set
+      run: |
+        python3 - <<'PY'
+        import pathlib, zipfile, zlib
+        ranges = {"world/level/block/entity/JigsawBlockEntity":[134,175],"util/CubicSpline":[170,332],"world/level/levelgen/Aquifer":[130,328],"world/level/levelgen/Beardifier":[10,201],"world/level/levelgen/DensityFunctions":[400,1200],"world/level/levelgen/NoiseChunk":[1,399],"world/level/levelgen/XoroshiroRandomSource":[1,146],"world/entity/LivingEntity":[2520,2820],"world/phys/Vec3":[1,220],"world/level/Level":[910,1090],"world/entity/Entity":[650,950],"world/level/material/FlowingFluid":[55,505]}
+        for path in pathlib.Path('.').rglob('base-sources.jar'):
+            with zipfile.ZipFile(path) as archive:
+                for name, (start, end) in ranges.items():
+                    key = f'net/minecraft/{name}.java'
+                    if key not in archive.NameToInfo: continue
+                    rows = archive.read(key).splitlines()[start-1:end]
+                    print('LINES', name.split('/')[-1], start, ''.join(f'{zlib.crc32(line):08x}' for line in rows))
+        PY
+
     - name: Build with Gradle Wrapper
       run: ./gradlew youerJar
 
@@ -233,6 +247,28 @@ jobs:
       with:
         name: chunk-tuning
         path: tuning-results.json
+
+    - name: Check out the matching generation control
+      if: >-
+        github.event_name == 'push' && contains(github.event.head_commit.message, 'Generation-Pair: ephemeral')
+      uses: actions/checkout@v6
+      with:
+        persist-credentials: false
+        ref: 2de80d2e7538af593050a978b20a8453a2df7d1c
+        path: ci-control
+
+    - name: Compare generation of the same regions with alternating JVM order
+      if: >-
+        github.event_name == 'push' && contains(github.event.head_commit.message, 'Generation-Pair: ephemeral')
+      timeout-minutes: 55
+      run: |
+        ./gradlew --no-configuration-cache -I .github/chunk-probe/probe.gradle :youer:chunkBenchmarkJar
+        (cd ci-control && chmod +x ./gradlew && ./gradlew setup && ./gradlew youerJar)
+        export CONTROL_SHA="$(git -C ci-control rev-parse HEAD)"
+        python3 -u .github/scripts/benchmark_chunks.py --accept-eula \
+          --youer projects/youer/build/libs/*-server.jar --fixtures projects/youer/build/benchmark \
+          --control ci-control/projects/youer/build/libs/*-server.jar --pairs 4 \
+          --drivers neo --servers youer --rounds 7 --side 10 --support --generation
 
     - name: Preserve benchmark samples
       if: always() && hashFiles('benchmark-results.json') != ''
