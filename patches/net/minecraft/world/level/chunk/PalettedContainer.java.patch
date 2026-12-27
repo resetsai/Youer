@@ -1,9 +1,17 @@
 --- a/net/minecraft/world/level/chunk/PalettedContainer.java
 +++ b/net/minecraft/world/level/chunk/PalettedContainer.java
-@@ -190,6 +_,18 @@
+@@ -190,6 +_,26 @@
          }
      }
  
++    // Nested calls on the same thread get separate buffers. No palette or output stream
++    // references this scratch space after pack() returns.
++    private static final ThreadLocal<SectionBuffer> YOUER_SECTION_BUFFER = new ThreadLocal<>();
++    private static final class SectionBuffer {
++        private final int[] ids = new int[4096];
++        private final int[] remap = new int[256];
++    }
++
 +    // Only the local, non-uniform disk representation has the same width in memory.
 +    @javax.annotation.Nullable
 +    public static <T> PalettedContainer<T> youer$unpackLocal(IdMap<T> ids, Strategy strategy, List<T> entries, long[] raw) {
@@ -19,8 +27,9 @@
      private static <T> DataResult<PalettedContainer<T>> unpack(
          IdMap<T> p_188068_, PalettedContainer.Strategy p_188069_, PalettedContainerRO.PackedData<T> p_238258_
      ) {
-@@ -234,9 +_,28 @@
+@@ -234,21 +_,53 @@
          PalettedContainerRO.PackedData palettedcontainerro$packeddata;
++        SectionBuffer buffer = null;
          try {
 -            HashMapPalette<T> hashmappalette = new HashMapPalette<>(p_188065_, this.data.storage.getBits(), this.dummyPaletteResize);
 +            Data<T> current = this.data;
@@ -31,18 +40,27 @@
 +            int bits = current.storage.getBits();
 +            HashMapPalette<T> hashmappalette = new HashMapPalette<>(p_188065_, bits, this.dummyPaletteResize);
              int i = p_188066_.size();
-             int[] aint = new int[i];
+-            int[] aint = new int[i];
 -            this.data.storage.unpack(aint);
 -            swapPalette(aint, p_198178_ -> hashmappalette.idFor(this.data.palette.valueFor(p_198178_)));
++            if (i == 4096) {
++                buffer = YOUER_SECTION_BUFFER.get();
++                if (buffer == null) buffer = new SectionBuffer();
++                else YOUER_SECTION_BUFFER.set(null);
++            }
++            int[] aint = buffer == null ? new int[i] : buffer.ids;
 +            current.storage.unpack(aint);
-+            if (bits > 0 && bits <= 8 && i >= 256) {
++            boolean direct = bits == 4 && buffer != null && current.storage instanceof SimpleBitStorage;
++            if (bits > 0 && bits <= 8 && buffer != null) {
 +                // Preserve first-use order and omit unused entries. Map a local ID only once.
-+                int[] remap = new int[1 << bits];
++                int[] remap = buffer.remap;
++                Arrays.fill(remap, 0, 1 << bits, 0);
 +                for (int index = 0; index < i; ++index) {
 +                    int old = aint[index];
 +                    int mapped = remap[old];
 +                    if (mapped == 0) {
 +                        remap[old] = mapped = hashmappalette.idFor(current.palette.valueFor(old)) + 1;
++                        if (mapped != old + 1) direct = false;
 +                    }
 +                    aint[index] = mapped - 1;
 +                }
@@ -51,6 +69,23 @@
 +            }
              int j = p_188066_.calculateBitsForSerialization(p_188065_, hashmappalette.getSize());
              Optional<LongStream> optional;
+-            if (j != 0) {
++            if (direct && j == 4) {
++                // Four-bit sections have no padding. Preserve snapshot isolation.
++                optional = Optional.of(Arrays.stream(current.storage.getRaw().clone()));
++            } else if (j != 0) {
+                 SimpleBitStorage simplebitstorage = new SimpleBitStorage(j, i, aint);
+                 optional = Optional.of(Arrays.stream(simplebitstorage.getRaw()));
+             } else {
+                 optional = Optional.empty();
+             }
+ 
+             palettedcontainerro$packeddata = new PalettedContainerRO.PackedData<>(hashmappalette.getEntries(), optional);
+         } finally {
++            if (buffer != null) YOUER_SECTION_BUFFER.set(buffer);
+             this.release();
+         }
+ 
 @@ -293,6 +_,31 @@
      public void count(PalettedContainer.CountConsumer<T> p_63100_) {
          if (this.data.palette.getSize() == 1) {

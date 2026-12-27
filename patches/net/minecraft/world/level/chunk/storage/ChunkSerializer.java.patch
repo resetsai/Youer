@@ -112,7 +112,7 @@
          } else {
              ProtoChunkTicks<Block> protochunkticks = ProtoChunkTicks.load(
                  p_188234_.getList("block_ticks", 10), p_258992_ -> BuiltInRegistries.BLOCK.getOptional(ResourceLocation.tryParse(p_258992_)), p_188233_
-@@ -209,17 +_,31 @@
+@@ -209,17 +_,38 @@
              }
          }
  
@@ -145,7 +145,14 @@
  
 -        Heightmap.primeHeightmaps(chunkaccess, enumset);
 +        // A complete save needs no scan through the 256 columns of an already populated chunk.
-+        if (!enumset.isEmpty()) Heightmap.primeHeightmaps(chunkaccess, enumset);
++        if (!enumset.isEmpty()) {
++            if (chunkaccess instanceof ProtoChunk && chunkaccess.getHighestFilledSectionIndex() < 0) {
++                // Zero encodes the minimum build height for every column.
++                for (Heightmap.Types type : enumset) chunkaccess.getOrCreateHeightmapUnprimed(type);
++            } else {
++                Heightmap.primeHeightmaps(chunkaccess, enumset);
++            }
++        }
 @@ -241,6 +_,7 @@
          }
  

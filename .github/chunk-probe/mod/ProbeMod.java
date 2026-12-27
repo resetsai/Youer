@@ -254,6 +254,20 @@ public final class ProbeMod {
                 }
             }
         }
+        // A first-use order different from local IDs, with a stale entry to drop.
+        var compact = new net.minecraft.world.level.chunk.PalettedContainer<>(ids, air,
+                net.minecraft.world.level.chunk.PalettedContainer.Strategy.SECTION_STATES);
+        compact.getAndSet(0, 0, 0, ids.byId(1));
+        compact.getAndSet(1, 0, 0, ids.byId(2));
+        compact.getAndSet(0, 0, 0, ids.byId(3));
+        var pending = compact.pack(ids, net.minecraft.world.level.chunk.PalettedContainer.Strategy.SECTION_STATES);
+        compact.getAndSet(0, 0, 0, air);
+        palette.pack(ids, net.minecraft.world.level.chunk.PalettedContainer.Strategy.SECTION_STATES);
+        long[] frozen = pending.storage().orElseThrow().toArray();
+        if (!pending.paletteEntries().equals(java.util.List.of(ids.byId(3), ids.byId(2), air))
+                || frozen[0] != 0x2222222222222210L || frozen[255] != 0x2222222222222222L) {
+            throw new AssertionError("Reordered or aliased block section");
+        }
         var registry = probedLevel.registryAccess().registryOrThrow(net.minecraft.core.registries.Registries.BIOME);
         var names = new net.minecraft.nbt.ListTag();
         names.add(net.minecraft.nbt.StringTag.valueOf("minecraft:plains"));

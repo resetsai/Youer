@@ -111,7 +111,9 @@ public final class NewChunkHolder {
 
             if (!transientChunk) {
                 this.pendingEntityChunk = null;
-                entityChunk = pendingEntityChunk == EMPTY_ENTITY_CHUNK ? null : pendingEntityChunk;
+                // An absent region entry needs no delete until entities have actually been saved.
+                this.lastEntitySaveNull = pendingEntityChunk == EMPTY_ENTITY_CHUNK;
+                entityChunk = this.lastEntitySaveNull ? null : pendingEntityChunk;
             } else {
                 entityChunk = null;
             }
