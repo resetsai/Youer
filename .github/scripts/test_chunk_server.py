@@ -95,6 +95,9 @@ def boot(root, phase, port, releases, migrate=False):
             else:
                 errors.append(f"Expected one injected {operation} failure at {position}, saw {len(matches)}")
     if phase != "legacy":
+        callbacks = [line for line in output.splitlines() if "Light completion failed at " in line]
+        if len(callbacks) != 1 or "[39, 30]" not in callbacks[0] or "injected fixture light callback failure" not in output:
+            errors.append("Unexpected light callback failures " + str(callbacks))
         faults = [line for line in output.splitlines() if "Chunk ticket listener failed at " in line]
         if len(faults) != 1 or "(-81,85)" not in faults[0] or "injected fixture ticket failure" not in output:
             errors.append("Unexpected ticket listener failures " + str(faults))

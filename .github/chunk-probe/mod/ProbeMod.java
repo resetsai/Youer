@@ -41,7 +41,7 @@ public final class ProbeMod {
             new net.neoforged.neoforge.common.world.chunk.TicketController(
                     net.minecraft.resources.ResourceLocation.parse("youer_probe:loading"));
     private boolean controllerReleased;
-    private static final BlockPos ISOLATED = new BlockPos(632, 148, 488);
+    private static final BlockPos ISOLATED = new BlockPos(639, 148, 488);
     private static final ChunkPos ISOLATED_CHUNK = new ChunkPos(ISOLATED);
     private int detachStage;
     private int saveStage;
@@ -171,6 +171,10 @@ public final class ProbeMod {
             // Light workers have halted. This deliberately creates one last cross-border update.
             if (probedLevel.getBrightness(LightLayer.BLOCK, LATE.east()) != 10) mark("FAIL missing shutdown light");
             chunk.getAuxLightManager(LATE_CHUNK).removeLightAt(LATE);
+            var engine = probedLevel.getChunkSource().getLightEngine();
+            expectFailure(engine.waitForPendingTasks(LATE_CHUNK.x, LATE_CHUNK.z),
+                    java.util.concurrent.RejectedExecutionException.class);
+            if (chunk.isLightCorrect() || engine.hasLightWork()) mark("FAIL work admitted after light shutdown");
             mark("UNLIT");
             // The following read boot verifies that saving and the I/O drain still complete.
             throw new IllegalStateException("injected fixture unload failure");
@@ -755,7 +759,7 @@ public final class ProbeMod {
         engine.waitForPendingTasks(x, z).orTimeout(10, timeout).join();
         var running = new java.util.concurrent.CountDownLatch(1);
         var release = new java.util.concurrent.CountDownLatch(1);
-        lighting.getServerLightQueue().queueChunkLightTask(ISOLATED_CHUNK, () -> {
+        var blockedTask = lighting.getServerLightQueue().queueChunkLightTask(ISOLATED_CHUNK, () -> {
             running.countDown();
             try {
                 if (!release.await(10, timeout)) mark("FAIL light latch timed out");
@@ -766,9 +770,13 @@ public final class ProbeMod {
             return false;
         }, ca.spottedleaf.concurrentutil.util.Priority.NORMAL);
         java.util.concurrent.CompletableFuture<?> first;
+        var drained = new java.util.concurrent.CompletableFuture<Void>();
         try {
             if (!running.await(10, timeout)) throw new AssertionError("Light task did not start");
-            first = engine.waitForPendingTasks(x, z);
+            blockedTask.queueOrRunTask(() -> { throw new IllegalStateException("injected fixture light callback failure"); });
+            blockedTask.queueOrRunTask(() -> drained.complete(null));
+            first = engine.waitForPendingTasks(x, z).thenRun(() ->
+                    engine.waitForPendingTasks(x, z).orTimeout(5, timeout).join());
             if (first.isDone() || !engine.hasLightWork()
                     || ChunkSerializer.write(level, center).contains("starlight.light_version")
                     || ChunkSerializer.write(level, neighbor).contains("starlight.light_version")) {
@@ -784,6 +792,7 @@ public final class ProbeMod {
             release.countDown();
         }
         first.orTimeout(10, timeout).join();
+        drained.orTimeout(5, timeout).join();
         engine.waitForPendingTasks(x, z).orTimeout(10, timeout).join();
         if (level.getBrightness(LightLayer.BLOCK, ISOLATED.east()) != 3) throw new AssertionError("Missing updated light");
         var manager = ((ca.spottedleaf.moonrise.patches.chunk_system.level.ChunkSystemServerLevel)(Object)level)
@@ -805,6 +814,8 @@ public final class ProbeMod {
         }
         if (detachStage == 2 && event.getLevel() == probedLevel) {
             detachStage = 3;
+            probedLevel.getChunk(ISOLATED_CHUNK.x + 1, ISOLATED_CHUNK.z);
+            if (probedLevel.getBrightness(LightLayer.BLOCK, ISOLATED.east()) != 0) mark("FAIL stale adjacent light before source load");
             var chunk = probedLevel.getChunk(ISOLATED_CHUNK.x, ISOLATED_CHUNK.z);
             mark(saveStage == 4 && Integer.valueOf(73).equals(chunk.getExistingDataOrNull(TOKEN))
                     ? "REENTRANT_SAVE" : "FAIL missing final save " + saveStage);

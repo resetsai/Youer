@@ -208,6 +208,8 @@ public final class ChunkHolderManager {
         // Stop-server saveAll and CraftWorld unload both pass through here.
         try {
             source.youerRequests.finishLightingShutdown();
+            ((ca.spottedleaf.moonrise.patches.starlight.light.StarLightLightingProvider)(Object)
+                    this.world.getChunkSource().getLightEngine()).starlight$getLightEngine().youer$invalidatePending();
             if (save) this.saveAllChunks(true, true, true);
         } finally {
             MoonriseRegionFileIO.closeAndFlush(this.world);
@@ -320,8 +322,6 @@ public final class ChunkHolderManager {
                     }
                 }
             }
-            ((ca.spottedleaf.moonrise.patches.starlight.light.StarLightLightingProvider)(Object)
-                    this.world.getChunkSource().getLightEngine()).starlight$getLightEngine().youer$invalidatePending();
         }
         for (int i = 0, len = holders.size(); i < len; ++i) {
             final NewChunkHolder holder = holders.get(i);

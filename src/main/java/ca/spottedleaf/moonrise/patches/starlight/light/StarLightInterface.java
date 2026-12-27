@@ -368,11 +368,18 @@ public final class StarLightInterface {
         }
     }
 
-    /** Called after stopping light workers and posting unload events, before the final save. */
+    /** Called after halting the scheduler, also for a world closed without saving. */
     public void youer$invalidatePending() {
         if (this.lightQueue instanceof ServerLightQueue queue) {
             for (final var it = queue.chunkTasks.valueIterator(); it.hasNext();) {
-                this.youer$invalidateArea(it.next().chunkCoordinate);
+                final var task = it.next();
+                this.youer$invalidateArea(task.chunkCoordinate);
+                // Only a successful cancellation gives us ownership of the callbacks.
+                // A worker still active after a shutdown timeout drains its own queue.
+                if (task.cancel()) {
+                    queue.chunkTasks.remove(task.chunkCoordinate, task);
+                    task.youer$finish(new java.util.concurrent.RejectedExecutionException("Light queue closed"));
+                }
             }
         }
     }
@@ -442,6 +449,10 @@ public final class StarLightInterface {
             return null;
         }
 
+        if (this.world instanceof ServerLevel server && server.getChunkSource().youerRequests.isClosed()) {
+            this.youer$invalidateArea(CoordinateUtils.getChunkKey(pos));
+            return null;
+        }
         return this.lightQueue.queueBlockChange(pos);
     }
 
@@ -450,6 +461,10 @@ public final class StarLightInterface {
             return null;
         }
 
+        if (this.world instanceof ServerLevel server && server.getChunkSource().youerRequests.isClosed()) {
+            this.youer$invalidateArea(CoordinateUtils.getChunkKey(pos));
+            return null;
+        }
         return this.lightQueue.queueSectionChange(pos, newEmptyValue);
     }
 
@@ -583,6 +598,7 @@ public final class StarLightInterface {
             protected final StarLightInterface lightEngine;
             protected final LightQueue queue;
             protected final MultiThreadedQueue<Runnable> onComplete = new MultiThreadedQueue<>();
+            protected volatile Throwable youer$failure;
             protected final Set<BlockPos> changedPositions = new HashSet<>();
             protected Boolean[] changedSectionSet;
             protected ShortOpenHashSet queuedEdgeChecksSky;
@@ -637,18 +653,31 @@ public final class StarLightInterface {
             }
 
             protected final void runTasks() {
+                Throwable error = null;
                 try {
                     this.runLighting();
                 } catch (final RuntimeException | Error failure) {
+                    error = failure;
                     if (this.lightEngine.world instanceof ServerLevel) {
                         this.lightEngine.youer$invalidateArea(this.chunkCoordinate);
                     }
                     throw failure;
                 } finally {
-                    // Includes the work ticket. A throwing modded light hook must not pin this region.
-                    Runnable completion;
-                    while ((completion = this.onComplete.pollOrBlockAdds()) != null) {
+                    this.youer$finish(error);
+                }
+            }
+
+            protected final void youer$finish(final Throwable failure) {
+                this.youer$failure = failure;
+                // Includes the work ticket and save invalidations. A single failed
+                // notification must never prevent the rest of the queue draining.
+                Runnable completion;
+                while ((completion = this.onComplete.pollOrBlockAdds()) != null) {
+                    try {
                         completion.run();
+                    } catch (final Throwable problem) {
+                        com.mojang.logging.LogUtils.getLogger().error("Light completion failed at {}",
+                                new ChunkPos(this.chunkCoordinate), problem);
                     }
                 }
             }
@@ -787,10 +816,20 @@ public final class StarLightInterface {
         }
 
         public java.util.concurrent.CompletableFuture<Void> youer$await(final int x, final int z) {
+            final var bridge = ((ServerLevel)this.lightInterface.world).getChunkSource().youerRequests;
             final ServerChunkTasks task = this.chunkTasks.get(CoordinateUtils.getChunkKey(x, z));
-            if (task == null) return java.util.concurrent.CompletableFuture.completedFuture(null);
-            final var result = new java.util.concurrent.CompletableFuture<Void>();
-            task.queueOrRunTask(() -> result.complete(null));
+            if (task == null && !bridge.isClosed()) return java.util.concurrent.CompletableFuture.completedFuture(null);
+            final var result = bridge.<Void>track();
+            if (task == null || result.isDone()) return result;
+            task.queueOrRunTask(() -> {
+                // A dependent stage can synchronously wait for another light task in
+                // this radius. Never execute it while the worker still owns the radius.
+                if (!result.isDone()) java.util.concurrent.CompletableFuture.runAsync(() -> {
+                    final Throwable failure = task.youer$failure;
+                    if (failure == null) result.complete(null);
+                    else result.completeExceptionally(failure);
+                });
+            });
             return result;
         }
 
