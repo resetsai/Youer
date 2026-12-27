@@ -493,7 +493,8 @@ def main():
                 print("BENCH ERROR", label, repr(error), flush=True)
                 failures.append(label)
             finally:
-                filename = "profile-results.json" if args.profile else "tuning-results.json" if args.tune else "benchmark-results.json"
+                filename = ("profile-results.json" if args.profile else "tuning-results.json" if args.tune
+                            else "ticket-results.json" if args.hold_ticks else "benchmark-results.json")
                 Path(filename).write_text(json.dumps(results, indent=2) + "\n")
     if failures:
         raise SystemExit(f"Incomplete or invalid runs: {failures}")
