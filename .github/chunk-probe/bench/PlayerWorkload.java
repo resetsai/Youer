@@ -20,6 +20,8 @@ abstract class PlayerWorkload {
     private static final int WINDOW = 100;
     private final double[] last = new double[CLIENTS];
     private final int[] changes = new int[CLIENTS];
+    private final double[] distance = new double[CLIENTS];
+    private final String token = java.util.Objects.requireNonNull(System.getProperty("bench.session"));
     private final long[] elapsed = new long[WINDOW];
     private int age;
     private int start;
@@ -33,6 +35,7 @@ abstract class PlayerWorkload {
     protected abstract boolean online(int index);
     protected abstract void teleport(int index, double x, double z);
     protected abstract double position(int index, double z);
+    protected abstract void signal(int index, String message);
     protected abstract long[] tickTimes();
     protected abstract void stop();
 
@@ -69,6 +72,7 @@ abstract class PlayerWorkload {
 
     private void begin() {
         Arrays.fill(changes, 0);
+        Arrays.fill(distance, 0.0);
         start = age;
         gc = gcTime();
         cpu = CPU.getProcessCpuTime();
@@ -96,22 +100,56 @@ abstract class PlayerWorkload {
         }
         System.out.printf(Locale.ROOT, "PLAYER_BENCH sample phase=%s window=%d ticks=%d wall_ms=%.3f " +
                         "p50_ms=%.3f p95_ms=%.3f p99_ms=%.3f max_ms=%.3f gap95_ms=%.3f " +
-                        "cpu_ms_tick=%.4f main_ms_tick=%.4f main_bytes_tick=%.1f gc_ms=%d min_moves=%d max_moves=%d%n",
+                        "cpu_ms_tick=%.4f main_ms_tick=%.4f main_bytes_tick=%.1f gc_ms=%d min_moves=%d max_moves=%d " +
+                        "moves=%d min_blocks=%.1f max_blocks=%.1f%n",
                 moving ? "moving" : "stationary", ++windows, WINDOW, (now - wall) / 1e6,
                 times[49] / 1e6, times[94] / 1e6, times[98] / 1e6, times[99] / 1e6, elapsed[94] / 1e6,
-                processCost / 1e6 / WINDOW, mainCost / 1e6 / WINDOW, (double)allocated / WINDOW, gcCost, min, max);
+                processCost / 1e6 / WINDOW, mainCost / 1e6 / WINDOW, (double)allocated / WINDOW, gcCost, min, max,
+                Arrays.stream(changes).sum(), Arrays.stream(distance).min().orElseThrow(), Arrays.stream(distance).max().orElseThrow());
         start = 0;
         if (windows == WINDOWS) {
             if (moving) {
-                done = true;
-                System.out.println("PLAYER_BENCH PASS");
-                stop();
+                for (int i = 0; i < CLIENTS; ++i) signal(i, token + "-pause");
+                exitStep = 1;
             } else {
                 moving = true;
                 windows = 0;
-                warm = 70;
+                warm = 140;
                 System.out.println("PLAYER_BENCH MOVE");
             }
+        }
+    }
+
+    // Outside timed windows, cross the tracking boundary in both directions. Require all
+    // sockets to consume the final ordered marker before shutdown can remove any entities.
+    private int exitStep;
+    private int settle;
+
+    private void verifyRoundTrip() {
+        if (age % 5 != 0) return;
+        switch (exitStep) {
+            case 1 -> {
+                if (!Files.exists(Path.of("clients.paused"))) return;
+                for (int i = 0; i < CLIENTS; ++i) teleport(i, x(i), z(i) + 160);
+                exitStep = 2;
+            }
+            case 2 -> {
+                if (!Files.exists(Path.of("clients.away"))) return;
+                for (int i = 0; i < CLIENTS; ++i) teleport(i, x(i), z(i));
+                exitStep = 3;
+            }
+            case 3 -> {
+                if (!Files.exists(Path.of("clients.returned")) || ++settle < 4) return;
+                for (int i = 0; i < CLIENTS; ++i) signal(i, token + "-finish");
+                exitStep = 4;
+            }
+            case 4 -> {
+                if (!Files.exists(Path.of("clients.done"))) return;
+                done = true;
+                System.out.println("PLAYER_BENCH PASS");
+                stop();
+            }
+            default -> throw new AssertionError("Invalid exit step");
         }
     }
 
@@ -127,6 +165,10 @@ abstract class PlayerWorkload {
                 return;
             }
             if (age > 3400) throw new AssertionError("Client workload stalled");
+            if (exitStep != 0) {
+                verifyRoundTrip();
+                return;
+            }
             if (!joined) {
                 for (int i = 0; i < CLIENTS; ++i) if (!online(i)) return;
                 for (int i = 0; i < CLIENTS; ++i) teleport(i, x(i), z(i));
@@ -143,7 +185,10 @@ abstract class PlayerWorkload {
                 if (!Double.isFinite(here) || Math.abs(here - x(i)) > (moving ? 11 : 0)) {
                     throw new AssertionError("Player left test lane " + name(i) + " at " + here);
                 }
-                if (here != last[i]) ++changes[i];
+                if (here != last[i]) {
+                    ++changes[i];
+                    distance[i] += Math.abs(here - last[i]);
+                }
                 last[i] = here;
             }
             if (warm-- > 0) return;

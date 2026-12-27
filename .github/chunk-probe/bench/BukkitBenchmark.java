@@ -33,6 +33,7 @@ public final class BukkitBenchmark extends JavaPlugin {
                         throw new AssertionError("Teleport failed " + index);
                     }
                 }
+                @Override protected void signal(int index, String message) { players[index].sendMessage(message); }
                 @Override protected double position(int index, double z) {
                     var player = players[index];
                     if (!player.isOnline() || player.getWorld() != world) return Double.NaN;

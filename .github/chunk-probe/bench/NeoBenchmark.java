@@ -42,6 +42,9 @@ public final class NeoBenchmark extends ChunkWorkload {
         @Override protected void teleport(int index, double x, double z) {
             clients[index].teleportTo(level, x, -60, z, 0, 0);
         }
+        @Override protected void signal(int index, String message) {
+            clients[index].sendSystemMessage(net.minecraft.network.chat.Component.literal(message));
+        }
         @Override protected double position(int index, double z) {
             var player = clients[index];
             if (player.isRemoved() || player.level() != level) return Double.NaN;

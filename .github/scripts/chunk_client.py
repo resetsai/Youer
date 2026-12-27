@@ -35,15 +35,23 @@ def read_int(stream):
 
 
 @contextmanager
-def session(port, name, identity, view_distance):
+def session(port, name, identity, view_distance, connected=None):
     with socket.create_connection(("127.0.0.1", port), timeout=10) as client, client.makefile("rb", buffering=0) as stream:
+        if connected is not None:
+            connected(client)
         client.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        deadline = time.monotonic() + 60
 
         def send(kind, payload=b""):
             data = varint(kind) + payload
             client.sendall(varint(len(data)) + data)
 
         def receive():
+            if deadline is not None:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise TimeoutError("Login and configuration timed out")
+                client.settimeout(min(10, remaining))
             length = read_int(stream)
             if not 0 < length <= 2_097_152:
                 raise ValueError(f"Bad packet length {length}")
@@ -58,7 +66,6 @@ def session(port, name, identity, view_distance):
 
         send(0, varint(767) + string("localhost") + struct.pack(">HB", port, 2))
         send(0, string(name) + identity.bytes)
-        deadline = time.monotonic() + 60
         while True:
             kind, payload = receive()
             if kind == 2:
@@ -85,6 +92,8 @@ def session(port, name, identity, view_distance):
         else:
             raise TimeoutError("Configuration timed out")
 
+        deadline = None
+        client.settimeout(10)
         yield client, send, receive
 
 

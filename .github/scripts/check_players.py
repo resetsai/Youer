@@ -27,7 +27,11 @@ SERVERS = {"bukkit": ("original", "youer", "paper", "purpur"), "neo": ("original
 class Clients:
     def __init__(self, root, dense):
         self.root, self.dense = root, dense
-        self.ready = [threading.Event() for _ in range(CLIENTS)]
+        self.token = uuid.uuid4().hex
+        self.sockets = [None] * CLIENTS
+        self.barriers = {name: [threading.Event() for _ in range(CLIENTS)]
+                         for name in ("ready", "paused", "away", "returned", "done")}
+        self.progress = [None] * CLIENTS
         self.move = threading.Event()
         self.stop = threading.Event()
         self.results = []
@@ -63,89 +67,122 @@ max-tick-time=90000
         center = 1032.5 + (0 if self.dense else 256 * index)
         lane = 1032.5 + (2 * index - 5 if self.dense else 0)
         expected = {key: coord for key, (group, coord) in self.stands.items() if self.dense or index == group}
+        footprint = {(int(x) >> 4, int(z) >> 4) for x, z in expected.values()}
+        route = {((int(center) >> 4) + dx, 64) for dx in (-1, 0, 1)}
+        home, away = (center, -60.0, lane), (center, -60.0, lane + 160)
         active, paired, loaded, centers = {}, set(), set(), set()
         location, next_move, steps, direction = None, 0, 0, 1
-        arrived, early, batches, corrections = False, 0, 0, 0
+        phase, early, batches, corrections, removed = "spawn", 0, 0, 0, 0
         name = f"PerfClient{index}"
-        with session(self.port, name, uuid.uuid5(uuid.NAMESPACE_DNS, name), 4) as (client, send, receive):
-            try:
-                while not self.stop.is_set():
-                    now = time.monotonic()
-                    if self.move.is_set() and now >= next_move:
-                        x, y, z = location
-                        if abs(x - center) == 11:
-                            direction = -direction
-                        x += direction
+        pause, finish = (self.token + "-pause").encode(), (self.token + "-finish").encode()
+
+        def connected(client):
+            self.sockets[index] = client
+            if self.stop.is_set():
+                raise RuntimeError("Client workload already ended")
+
+        def confirm(stage):
+            self.barriers[stage][index].set()
+
+        with session(self.port, name, uuid.uuid5(uuid.NAMESPACE_DNS, name), 4, connected) as (client, send, receive):
+            while not self.stop.is_set():
+                now = time.monotonic()
+                moving = phase == "home" and self.move.is_set()
+                if moving and now >= next_move:
+                    x, y, z = location
+                    if abs(x - center) == 11:
+                        direction = -direction
+                    x += direction
+                    if (int(x) >> 4, int(z) >> 4) not in loaded:
+                        raise AssertionError(f"{name} moved into an unsent chunk at {x},{z}")
+                    send(0x1A, struct.pack(">ddd?", x, y, z, True))
+                    location = x, y, z
+                    steps += 1
+                    next_move = max(next_move + 0.1, now + 0.08)
+                if not select.select([client], [], [], 0.015)[0]:
+                    continue
+                kind, data = receive()
+                if kind == 0x40:
+                    values = struct.unpack_from(">ddd", data)
+                    flags = data[32]
+                    last = location or (0, 0, 0)
+                    location = tuple(v + (last[i] if flags & (1 << i) else 0) for i, v in enumerate(values))
+                    # An extra immediate move here races the server's firstGood position
+                    # when the NeoForge driver teleports at the end of a server tick.
+                    send(0, data[33:])
+                    if phase == "spawn":
+                        if location == home:
+                            phase = "home"
+                    elif phase == "paused" and location == away:
+                        phase = "away"
+                    elif phase == "away" and location == home and self.barriers["away"][index].is_set():
+                        phase = "returned"
+                    else:
+                        corrections += 1
+                        raise AssertionError(f"{name} unexpected correction at {location} in {phase}")
+                elif kind == 0x01:
+                    packet = BytesIO(data)
+                    entity = read_int(packet)
+                    key = packet.read(16)
+                    read_int(packet)
+                    x, y, z = struct.unpack(">ddd", packet.read(24))
+                    if key in self.stands:
+                        if key not in expected or entity in active or key in paired or phase == "paused":
+                            raise AssertionError(f"{name} duplicate or foreign stand {entity} in {phase}")
+                        if (x, z) != expected[key] or y != -60:
+                            raise AssertionError(f"{name} stand at unexpected location {(x, y, z)}")
                         if (int(x) >> 4, int(z) >> 4) not in loaded:
-                            raise AssertionError(f"{name} moved into an unsent chunk at {x},{z}")
-                        send(0x1A, struct.pack(">ddd?", x, y, z, True))
-                        location = x, y, z
-                        steps += 1
-                        next_move = max(next_move + 0.1, now + 0.08)
-                    if not select.select([client], [], [], 0.015)[0]:
-                        continue
-                    kind, data = receive()
-                    if kind == 0x40:
-                        values = struct.unpack_from(">ddd", data)
-                        flags = data[32]
-                        last = location or (0, 0, 0)
-                        location = tuple(v + (last[i] if flags & (1 << i) else 0) for i, v in enumerate(values))
-                        if arrived:
-                            corrections += 1
-                            raise AssertionError(f"{name} unexpected correction at {location}")
-                        send(0, data[33:])
-                        send(0x1A, struct.pack(">ddd?", *location, True))
-                        arrived = location == (center, -60.0, lane)
-                    elif kind == 0x01:
-                        packet = BytesIO(data)
+                            early += 1
+                        active[entity] = key
+                        paired.add(key)
+                elif kind == 0x42:
+                    packet = BytesIO(data)
+                    for _ in range(read_int(packet)):
                         entity = read_int(packet)
-                        key = packet.read(16)
-                        read_int(packet)
-                        x, y, z = struct.unpack(">ddd", packet.read(24))
-                        if key in self.stands:
-                            if key not in expected or entity in active or key in paired:
-                                raise AssertionError(f"{name} duplicate or foreign stand {entity}")
-                            if (x, z) != expected[key] or y != -60:
-                                raise AssertionError(f"{name} stand at unexpected location {(x, y, z)}")
-                            if (int(x) >> 4, int(z) >> 4) not in loaded:
-                                early += 1
-                            active[entity] = key
-                            paired.add(key)
-                    elif kind == 0x42:
-                        packet = BytesIO(data)
-                        for _ in range(read_int(packet)):
-                            entity = read_int(packet)
-                            if entity in active and b"PLAYER_BENCH PASS" not in self.log.read_bytes():
-                                raise AssertionError(f"{name} lost tracked stand {entity}")
-                    elif kind == 0x0C:
-                        batches += 1
-                        send(8, struct.pack(">f", 8.0))
-                    elif kind == 0x26:
-                        send(0x18, data)
-                    elif kind == 0x35:
-                        send(0x27, data)
-                    elif kind == 0x27:
-                        loaded.add(struct.unpack_from(">ii", data))
-                    elif kind == 0x21:
-                        z, x = struct.unpack(">ii", data)
-                        loaded.discard((x, z))
-                    elif kind == 0x54:
-                        packet = BytesIO(data)
-                        centers.add((read_int(packet), read_int(packet)))
-                    elif kind == 0x1D:
-                        raise EOFError(f"{name} play disconnect {data[:140]!r}")
-                    if arrived and len(active) == len(expected) and not self.ready[index].is_set():
-                        self.ready[index].set()
-            except (OSError, EOFError):
-                if b"PLAYER_BENCH PASS" not in self.log.read_bytes():
-                    raise
-        if not arrived or len(active) != len(expected) or steps < 200 or len(centers) < 3 or not loaded:
-            raise AssertionError(f"{name} incomplete: {arrived=} {len(active)=} {location=} {steps=} {len(centers)=} {len(loaded)=}")
-        return dict(client=index, stands=len(active), early=early, moves=steps, batches=batches,
-                    centers=len(centers), corrections=corrections)
+                        if entity in active:
+                            if phase not in ("paused", "away"):
+                                raise AssertionError(f"{name} lost tracked stand {entity} in {phase}")
+                            paired.remove(active.pop(entity))
+                            removed += 1
+                elif kind == 0x0C:
+                    batches += 1
+                    send(8, struct.pack(">f", 8.0))
+                elif kind == 0x26:
+                    send(0x18, data)
+                elif kind == 0x35:
+                    send(0x27, data)
+                elif kind == 0x27:
+                    loaded.add(struct.unpack_from(">ii", data))
+                elif kind == 0x21:
+                    z, x = struct.unpack(">ii", data)
+                    loaded.discard((x, z))
+                elif kind == 0x54 and moving:
+                    packet = BytesIO(data)
+                    centers.add((read_int(packet), read_int(packet)))
+                elif kind == 0x1D:
+                    raise EOFError(f"{name} play disconnect {data[:140]!r}")
+                elif kind == 0x6C and pause in data:
+                    if phase != "home" or steps < 235 or not route <= centers or len(active) != len(expected):
+                        raise AssertionError(f"{name} incomplete movement: {phase=} {steps=} {centers=} {len(active)=}")
+                    phase = "paused"
+                    confirm("paused")
+                elif kind == 0x6C and finish in data:
+                    if (phase != "returned" or paired != expected.keys() or not footprint <= loaded
+                            or len(active) != len(expected) or removed != len(expected)):
+                        raise AssertionError(f"{name} failed final tracking check in {phase}")
+                    confirm("done")
+                    self.stop.wait(15)
+                    return dict(client=index, stands=len(active), early=early, moves=steps, batches=batches,
+                                centers=len(centers), corrections=corrections, removed=removed, paired_again=len(paired))
+                if phase in ("home", "returned") and len(active) == len(expected) and footprint <= loaded:
+                    confirm("ready" if phase == "home" else "returned")
+                if (phase == "away" and not active and not footprint.intersection(loaded)
+                        and (int(center) >> 4, int(away[2]) >> 4) in loaded):
+                    confirm("away")
+                self.progress[index] = (phase, len(active), removed, len(loaded), len(footprint - loaded), steps)
+        raise AssertionError(f"{name} stopped before final marker")
 
     def supervise(self, process, log):
-        self.log = log
         deadline = time.monotonic() + 210
         while b"PLAYER_BENCH READY" not in log.read_bytes():
             if process.poll() is not None or time.monotonic() > deadline:
@@ -160,11 +197,12 @@ max-tick-time=90000
         deadline = time.monotonic() + 160
         with ThreadPoolExecutor(max_workers=CLIENTS) as pool:
             clients = []
+            armed = set()
             try:
                 for index in range(CLIENTS):
                     clients.append(pool.submit(self.serve, index))
                     time.sleep(0.25)
-                armed = False
+                started = time.monotonic()
                 while time.monotonic() < deadline:
                     data = log.read_bytes()
                     if b"PLAYER_BENCH PASS" in data:
@@ -175,16 +213,28 @@ max-tick-time=90000
                         if request.done():
                             request.result()
                             raise RuntimeError("Client stopped early")
-                    if not armed and all(event.is_set() for event in self.ready):
-                        (self.root / "clients.ready").touch()
-                        armed = True
+                    for stage, events in self.barriers.items():
+                        if stage not in armed and all(event.is_set() for event in events):
+                            (self.root / f"clients.{stage}").touch()
+                            armed.add(stage)
+                    if "ready" not in armed and time.monotonic() - started > 60:
+                        raise TimeoutError(f"Initial pairing stalled {self.progress}")
                     if b"PLAYER_BENCH MOVE" in data:
                         self.move.set()
                     time.sleep(0.05)
                 else:
-                    raise TimeoutError("Client scenario stalled")
+                    raise TimeoutError(f"Client scenario stalled {armed} {self.progress}")
+                if "done" not in armed:
+                    raise AssertionError("Server stopped before the client barrier")
             finally:
                 self.stop.set()
+                if "done" not in armed:
+                    for sock in self.sockets:
+                        if sock is not None:
+                            try:
+                                sock.shutdown(socket.SHUT_RDWR)
+                            except OSError:
+                                pass
             self.results = [request.result() for request in clients]
 
 
@@ -207,6 +257,12 @@ def summarize(output, clients):
             raise AssertionError("Missing or repeated windows")
         summary[phase] = {key: round(statistics.median(r[key] for r in rows), 4)
                           for key in ("p50_ms", "p95_ms", "p99_ms", "gap95_ms", "cpu_ms_tick", "main_ms_tick", "main_bytes_tick")}
+        summary[phase]["moves"] = sum(int(r["moves"]) for r in rows)
+        summary[phase]["gc_ms"] = sum(int(r["gc_ms"]) for r in rows)
+        summary[phase]["comparable"] = (not any(row["early"] for row in clients) and
+                                         all(4800 <= r["wall_ms"] <= 5200 for r in rows) and
+                                         (phase == "stationary" or all(47 <= r["min_blocks"] <= r["max_blocks"] <= 53
+                                                                     and 286 <= r["moves"] <= 314 for r in rows)))
         summary[phase]["max_ms"] = max(r["max_ms"] for r in rows)
         summary[phase]["max_p95_ms"] = max(r["p95_ms"] for r in rows)
     return dict(samples=samples, clients=clients, summary=summary)
@@ -241,12 +297,16 @@ def main():
                         root = Path(directory) / "server"
                         launch, entry["jar_sha256"] = install(root, flavor, driver, args)
                         clients = Clients(root, layout == "dense")
-                        settings = ("-Dbench.players=true", "-Dbench.dense=" + str(clients.dense).lower())
+                        settings = ("-Dbench.players=true", "-Dbench.dense=" + str(clients.dense).lower(),
+                                    "-Dbench.session=" + clients.token)
                         output = run(root, launch, flavor, "players", args, settings, clients=clients)
                         entry.update(summarize(output, clients.results))
                         early = sum(row["early"] for row in clients.results)
                         print("PLAYERS CHECK", label, "moves", [row["moves"] for row in clients.results],
-                              "paired", sum(row["stands"] for row in clients.results), "before_chunk", early, flush=True)
+                              "paired", sum(row["stands"] for row in clients.results),
+                              "removed", sum(row["removed"] for row in clients.results),
+                              "paired_again", sum(row["paired_again"] for row in clients.results),
+                              "before_chunk", early, flush=True)
                         if early and flavor == "youer":
                             raise AssertionError("Entity spawn before its chunk")
                         for phase, values in entry["summary"].items():
