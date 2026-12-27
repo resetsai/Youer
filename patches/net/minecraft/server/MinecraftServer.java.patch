@@ -416,7 +416,7 @@
          worldborder.applySettings(serverleveldata.getWorldBorder());
 +        YouerPlugin.init(); // Youer init mohist plugins
 +        for (ServerLevel worldserver : this.getAllLevels()) {
-+            worldserver.entityManager.tick(); // SPIGOT-6526: Load pending entities so they are available to the API
++            if (worldserver.entityManager != null) worldserver.entityManager.tick(); // SPIGOT-6526: Load pending entities so they are available to the API
 +            this.server.getPluginManager().callEvent(new org.bukkit.event.world.WorldLoadEvent(worldserver.getWorld()));
 +        }
 +        // Paper start - Configurable player collision; Handle collideRule team for player collision toggle
@@ -598,7 +598,7 @@
          }
  
          return flag;
-@@ -582,24 +_,60 @@
+@@ -582,24 +_,61 @@
          this.stopServer();
      }
  
@@ -620,6 +620,7 @@
 +            if (hasStopped) return;
 +            hasStopped = true;
 +        }
++        for (ServerLevel world : this.getAllLevels()) world.getChunkSource().youerRequests.close();
 +        if (!hasLoggedStop && isDebugging()) io.papermc.paper.util.TraceUtil.dumpTraceForThread("Server stopped"); // Paper - Debugging
 +        // Paper start - kill main thread, and kill it hard
 +        shutdownThread = Thread.currentThread();

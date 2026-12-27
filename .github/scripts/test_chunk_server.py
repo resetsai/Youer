@@ -21,7 +21,7 @@ def boot(root, phase):
         process = subprocess.Popen([
             "java", "-Xms1G", "-Xmx4G", "-XX:ActiveProcessorCount=4",
             "-Djava.awt.headless=true", "-Dterminal.jline=false", "-Dterminal.ansi=false",
-            "-Duser.language=en", "-Duser.country=US", "-Dyouer.verifyChunkTicks=true",
+            "-Dyouer.moonrise=true", "-Duser.language=en", "-Duser.country=US", "-Dyouer.verifyChunkTicks=true",
             "-Djdk.net.hosts.file=" + str(root / "hosts"),
             "-Dyouer.probe.phase=" + phase, "-jar", "server.jar", "nogui",
         ], cwd=root, stdin=subprocess.PIPE, stdout=stream, stderr=subprocess.STDOUT,
@@ -41,14 +41,15 @@ def boot(root, phase):
     markers = [line for line in output.splitlines() if "CHUNK_PROBE" in line]
     print(*markers, sep="\n", flush=True)
     if (process.returncode != 0 or f"CHUNK_PROBE PASS {phase}" not in output
+            or "Moonrise chunk scheduler, region I/O and Starlight enabled" not in output
             or any(error in output for error in (
                 "CHUNK_PROBE FAIL", "Exception stopping the server", "Failed to save chunk",
                 "Failed to save level", "Exception in server tick loop", "Failed to write chunk",
                 "Failed to read chunk", "Could not save data", "Mixin apply failed",
             ))):
-        print(output[:2500], output[-15000:])
+        print(output[:1500], output[-12000:])
         for line in output.splitlines():
-            if "Caused by:" in line or "ERROR]" in line:
+            if "Caused by:" in line or "ERROR]" in line or "Mixin" in line and "Exception" in line:
                 print(line[:800])
         raise SystemExit(f"Server probe failed during {phase} (exit {process.returncode})")
 

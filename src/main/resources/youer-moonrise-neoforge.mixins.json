@@ -1,0 +1,18 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "ca.spottedleaf.moonrise.neoforge.mixin",
+  "plugin": "com.mohistmc.youer.chunk.MoonrisePlugin",
+  "compatibilityLevel": "JAVA_21",
+  "server": [
+    "chunk_system.NeoForgeDistanceManagerMixin",
+    "chunk_system.NeoForgeMinecraftServerMixin",
+    "chunk_system.NeoForgeServerLevelMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  },
+  "overwrites": {
+    "conformVisibility": true
+  }
+}

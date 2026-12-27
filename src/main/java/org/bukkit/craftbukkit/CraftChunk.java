@@ -30,7 +30,6 @@ import net.minecraft.world.level.chunk.PalettedContainerRO;
 import net.minecraft.world.level.chunk.status.ChunkStatus;
 import net.minecraft.world.level.chunk.storage.ChunkSerializer;
 import net.minecraft.world.level.chunk.storage.EntityStorage;
-import net.minecraft.world.level.entity.PersistentEntitySectionManager;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.levelgen.WorldgenRandom;
 import net.minecraft.world.level.lighting.LevelLightEngine;
@@ -81,6 +80,10 @@ public class CraftChunk implements Chunk {
     }
 
     public ChunkAccess getHandle(ChunkStatus chunkStatus) {
+        if ((Object)this.worldServer instanceof ca.spottedleaf.moonrise.patches.chunk_system.level.ChunkSystemServerLevel level) {
+            var full = level.moonrise$getFullChunkIfLoaded(this.x, this.z);
+            if (full != null) return full;
+        }
         ChunkAccess chunkAccess = this.worldServer.getChunk(this.x, this.z, chunkStatus);
 
         // SPIGOT-7332: Get unwrapped extension
@@ -115,22 +118,17 @@ public class CraftChunk implements Chunk {
 
     @Override
     public boolean isEntitiesLoaded() {
-        return this.getCraftWorld().getHandle().entityManager.areEntitiesLoaded(ChunkPos.asLong(this.x, this.z));
+        if ((Object)this.worldServer instanceof ca.spottedleaf.moonrise.patches.chunk_system.level.ChunkSystemServerLevel level) {
+            return com.mohistmc.youer.chunk.MoonriseBridge.entities(level, this.x, this.z) != null;
+        }
+        return this.worldServer.entityManager.areEntitiesLoaded(ChunkPos.asLong(this.x, this.z));
     }
 
     @Override
     public Entity[] getEntities() {
-        PersistentEntitySectionManager<net.minecraft.world.entity.Entity> entityManager = this.getCraftWorld().getHandle().entityManager;
-        long pair = ChunkPos.asLong(this.x, this.z);
-
-        if (entityManager.areEntitiesLoaded(pair)) {
-            return entityManager.getEntities(new ChunkPos(this.x, this.z)).stream()
-                    .map(net.minecraft.world.entity.Entity::getBukkitEntity)
-                    .filter(Objects::nonNull).toArray(Entity[]::new);
-        }
-
-        // Youer - non-blocking: avoid re-entrant chunk load when called from unload callbacks (C2ME)
-        return new Entity[0];
+        return com.mohistmc.youer.chunk.MoonriseBridge.loadedEntities(this.worldServer, new ChunkPos(this.x, this.z))
+                .stream().map(net.minecraft.world.entity.Entity::getBukkitEntity)
+                .filter(Objects::nonNull).toArray(Entity[]::new);
     }
 
     @Override

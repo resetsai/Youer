@@ -28,3 +28,9 @@ license="LGPL v2.1"
 
 [[mixins]]
     config = "youer.mixins.json"
+
+[[mixins]]
+    config = "youer-moonrise.mixins.json"
+
+[[mixins]]
+    config = "youer-moonrise-neoforge.mixins.json"

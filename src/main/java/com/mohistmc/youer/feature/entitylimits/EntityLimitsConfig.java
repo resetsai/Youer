@@ -97,12 +97,8 @@ public class EntityLimitsConfig extends YouerPluginConfig {
         long entitySize = 0;
         net.minecraft.server.level.ServerLevel serverLevel = WorldAPI.getServerLevel(entity.level().getWorld());
         net.minecraft.world.level.ChunkPos pos = new net.minecraft.world.level.ChunkPos(entity.blockPosition());
-        if (serverLevel.entityManager.areEntitiesLoaded(pos.toLong())) {
-            for (Entity e : serverLevel.entityManager.getEntities(pos)) {
-                if (e instanceof Mob) {
-                    entitySize++;
-                }
-            }
+        for (Entity e : com.mohistmc.youer.chunk.MoonriseBridge.loadedEntities(serverLevel, pos)) {
+            if (e instanceof Mob) ++entitySize;
         }
         return entitySize >= limit;
     }

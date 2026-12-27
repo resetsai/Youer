@@ -192,11 +192,21 @@ public final class MCUtil {
     public static CompletableFuture<Void> scheduleChunkLoads(final net.minecraft.server.level.ServerLevel level,
                                                             final List<ChunkPos> positions,
                                                             final Consumer<net.minecraft.world.level.chunk.ChunkAccess> onLoad) {
+        return scheduleChunkLoads(level, positions, onLoad, false);
+    }
+
+    public static CompletableFuture<Void> scheduleChunkLoads(net.minecraft.server.level.ServerLevel level,
+            List<ChunkPos> positions, Consumer<net.minecraft.world.level.chunk.ChunkAccess> onLoad, boolean urgent) {
         if (positions.isEmpty()) return CompletableFuture.completedFuture(null);
+        if ((Object)level instanceof ca.spottedleaf.moonrise.patches.chunk_system.level.ChunkSystemServerLevel moon) {
+            return level.getChunkSource().youerRequests.loadBatch(level, moon, List.copyOf(positions),
+                    urgent ? ca.spottedleaf.concurrentutil.util.Priority.HIGHER : ca.spottedleaf.concurrentutil.util.Priority.NORMAL, onLoad);
+        }
         final var server = level.getServer();
         final List<ChunkPos> targets = List.copyOf(positions);
-        final CompletableFuture<Void> result = new CompletableFuture<>();
+        final CompletableFuture<Void> result = level.getChunkSource().youerRequests.track();
         MAIN_EXECUTOR.execute(() -> {
+            if (result.isDone()) return;
             final var source = level.getChunkSource();
             final long id = FUTURE_AWAIT_ID.incrementAndGet();
             final var tickets = new java.util.ArrayList<ChunkPos>(targets.size());

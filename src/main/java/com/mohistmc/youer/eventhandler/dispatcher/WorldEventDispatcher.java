@@ -38,6 +38,7 @@ public class WorldEventDispatcher {
 
     @SubscribeEvent
     public void onChunkLoad(ChunkEvent.Load event) {
+        if (event.getLevel() instanceof ca.spottedleaf.moonrise.patches.chunk_system.level.ChunkSystemServerLevel) return;
         if (event.getChunk() instanceof LevelChunk levelChunk) {
             levelChunk.loadCallback();
         }
@@ -45,6 +46,7 @@ public class WorldEventDispatcher {
 
     @SubscribeEvent
     public void onChunkUnload(ChunkEvent.Unload event) {
+        if (event.getLevel() instanceof ca.spottedleaf.moonrise.patches.chunk_system.level.ChunkSystemServerLevel) return;
         if (event.getChunk() instanceof LevelChunk levelChunk) {
             levelChunk.unloadCallback();
         }

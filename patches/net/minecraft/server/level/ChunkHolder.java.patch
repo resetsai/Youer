@@ -1,6 +1,6 @@
 --- a/net/minecraft/server/level/ChunkHolder.java
 +++ b/net/minecraft/server/level/ChunkHolder.java
-@@ -71,6 +_,33 @@
+@@ -71,6 +_,35 @@
          this.changedBlocksPerSection = new ShortSet[p_142988_.getSectionsCount()];
      }
  
@@ -16,6 +16,7 @@
 +
 +    // CraftBukkit start
 +    public @org.jspecify.annotations.Nullable LevelChunk getFullChunkNow() {
++        if ((Object)this instanceof ca.spottedleaf.moonrise.patches.chunk_system.level.chunk.ChunkSystemChunkHolder holder) return holder.moonrise$getFullChunk();
 +        // Note: We use the oldTicketLevel for isLoaded checks.
 +        // Youer - C2ME noops ChunkHolder#setLevel so oldTicketLevel never reaches FULL; fall back to the
 +        // full-chunk future (C2ME implements it against its own status system) in that case
@@ -27,6 +28,7 @@
 +    // CraftBukkit end
 +
 +    public LevelChunk getFullChunkNowUnchecked() {
++        if ((Object)this instanceof ca.spottedleaf.moonrise.patches.chunk_system.level.chunk.ChunkSystemChunkHolder holder) return holder.moonrise$getFullChunk();
 +        return (LevelChunk) this.getChunkIfPresentUnchecked(ChunkStatus.FULL);
 +    }
 +    // CraftBukkit end
