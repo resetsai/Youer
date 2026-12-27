@@ -286,7 +286,7 @@ public final class RegionizedPlayerChunkLoader {
             return false;
         }
 
-        return loader.sentChunks.contains(CoordinateUtils.getChunkKey(chunkX, chunkZ));
+        return loader.hasSent(chunkX, chunkZ);
     }
 
     public boolean isChunkSentBorderOnly(final ServerPlayer player, final int chunkX, final int chunkZ) {
@@ -297,7 +297,7 @@ public final class RegionizedPlayerChunkLoader {
 
         for (int dz = -1; dz <= 1; ++dz) {
             for (int dx = -1; dx <= 1; ++dx) {
-                if (!loader.sentChunks.contains(CoordinateUtils.getChunkKey(dx + chunkX, dz + chunkZ))) {
+                if (!loader.hasSent(dx + chunkX, dz + chunkZ)) {
                     return true;
                 }
             }
@@ -348,6 +348,18 @@ public final class RegionizedPlayerChunkLoader {
 
         private final ArrayDeque<ChunkHolderManager.TicketOperation<?, ?>> delayedTicketOps = new ArrayDeque<>();
         private final LongOpenHashSet sentChunks = new LongOpenHashSet();
+        // Tracking checks nearby chunks repeatedly. Only a full, nonzero key is a hit.
+        // On a collision or at the origin the complete set remains authoritative.
+        private final long[] recentSends = new long[256];
+
+        private static int sendSlot(final int x, final int z) {
+            return (x & 15) | ((z & 15) << 4);
+        }
+
+        private boolean hasSent(final int x, final int z) {
+            final long key = CoordinateUtils.getChunkKey(x, z);
+            return (key != 0L && this.recentSends[sendSlot(x, z)] == key) || this.sentChunks.contains(key);
+        }
 
         private static final byte CHUNK_TICKET_STAGE_NONE           = 0;
         private static final byte CHUNK_TICKET_STAGE_LOADING        = 1;
@@ -417,7 +429,9 @@ public final class RegionizedPlayerChunkLoader {
         }
 
         private void sendChunk(final int chunkX, final int chunkZ) {
-            if (this.sentChunks.add(CoordinateUtils.getChunkKey(chunkX, chunkZ))) {
+            final long key = CoordinateUtils.getChunkKey(chunkX, chunkZ);
+            if (this.sentChunks.add(key)) {
+                this.recentSends[sendSlot(chunkX, chunkZ)] = key;
                 ((ChunkSystemChunkHolder)((ChunkSystemServerLevel)this.world).moonrise$getChunkTaskScheduler().chunkHolderManager
                         .getChunkHolder(chunkX, chunkZ).vanillaChunkHolder).moonrise$addReceivedChunk(this.player);
 
@@ -439,6 +453,7 @@ public final class RegionizedPlayerChunkLoader {
 
         private void sendUnloadChunkRaw(final int chunkX, final int chunkZ) {
             // Both the area-map and the rounded view-distance boundary remove sentChunks first.
+            this.recentSends[sendSlot(chunkX, chunkZ)] = 0L;
             PlatformHooks.get().onChunkUnWatch(this.world, new ChunkPos(chunkX, chunkZ), this.player);
             // Note: Check PlayerChunkSender#dropChunk for other logic
             // Note: drop isAlive() check so that chunks properly unload client-side when the player dies

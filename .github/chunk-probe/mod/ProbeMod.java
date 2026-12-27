@@ -277,6 +277,29 @@ public final class ProbeMod {
         }
     }
 
+    private void referenceLists() {
+        var list = new ca.spottedleaf.moonrise.common.list.ReferenceList<String>();
+        String[] keys = new String[12];
+        for (int i = 0; i < keys.length; ++i) {
+            keys[i] = new String("equal but distinct");
+            if (!list.add(keys[i]) || list.add(keys[i]) || !list.contains(keys[i]) || list.size() != i + 1) {
+                throw new AssertionError("Reference list identity " + i);
+            }
+            var copy = list.copy();
+            if (!copy.remove(keys[0]) || copy.remove(keys[0]) || !list.contains(keys[0]) || copy.size() != i) {
+                throw new AssertionError("Reference list copy " + i);
+            }
+            if (i != 0 && (copy.getUnchecked(0) != keys[i] || !copy.remove(keys[i]))) {
+                throw new AssertionError("Reference list swap " + i);
+            }
+            copy.clear();
+            if (!copy.add(keys[0]) || copy.size() != 1) throw new AssertionError("Reference list reuse");
+        }
+        list.clear();
+        for (var key : keys) if (list.contains(key)) throw new AssertionError("Stale reference");
+        mark("LIST");
+    }
+
     private void storage(ServerLevel level) {
         probedLevel = level;
         regionFailure(level);
@@ -369,6 +392,7 @@ public final class ProbeMod {
             }
             verifyStructureSeeds(level);
             verifyPalette();
+            referenceLists();
             storage(level);
             var generation = new net.neoforged.neoforge.server.command.generation.GenerationTask(level, 128, 128, 3);
             generation.run(new net.neoforged.neoforge.server.command.generation.GenerationTask.Listener() {

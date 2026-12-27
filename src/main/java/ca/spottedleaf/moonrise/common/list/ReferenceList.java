@@ -9,7 +9,10 @@ public final class ReferenceList<E> implements Iterable<E> {
 
     private static final Object[] EMPTY_LIST = new Object[0];
 
-    private final Reference2IntOpenHashMap<E> referenceToIndex;
+    // Most nearby-player lists contain zero or one element. Index larger lists once
+    // and retain their map across removals to avoid churn at the threshold.
+    private static final int LINEAR_LIMIT = 4;
+    private Reference2IntOpenHashMap<E> referenceToIndex;
     private E[] references;
     private int count;
 
@@ -19,8 +22,6 @@ public final class ReferenceList<E> implements Iterable<E> {
 
     public ReferenceList(final E[] referenceArray) {
         this.references = referenceArray;
-        this.referenceToIndex = new Reference2IntOpenHashMap<>(2, 0.8f);
-        this.referenceToIndex.defaultReturnValue(Integer.MIN_VALUE);
     }
 
     private ReferenceList(final E[] references, final int count, final Reference2IntOpenHashMap<E> referenceToIndex) {
@@ -30,19 +31,26 @@ public final class ReferenceList<E> implements Iterable<E> {
     }
 
     public ReferenceList<E> copy() {
-        return new ReferenceList<>(this.references.clone(), this.count, this.referenceToIndex.clone());
+        return new ReferenceList<>(this.references.clone(), this.count, this.referenceToIndex == null ? null : this.referenceToIndex.clone());
     }
 
     public int size() {
         return this.count;
     }
 
+    private int findSmall(final E obj) {
+        for (int i = 0; i < this.count; ++i) {
+            if (this.references[i] == obj) return i;
+        }
+        return Integer.MIN_VALUE;
+    }
+
     public boolean contains(final E obj) {
-        return this.referenceToIndex.containsKey(obj);
+        return this.referenceToIndex == null ? this.findSmall(obj) >= 0 : this.referenceToIndex.containsKey(obj);
     }
 
     public boolean remove(final E obj) {
-        final int index = this.referenceToIndex.removeInt(obj);
+        final int index = this.referenceToIndex == null ? this.findSmall(obj) : this.referenceToIndex.removeInt(obj);
         if (index == Integer.MIN_VALUE) {
             return false;
         }
@@ -50,7 +58,7 @@ public final class ReferenceList<E> implements Iterable<E> {
         // move the object at the end to this index
         final int endIndex = --this.count;
         final E end = (E)this.references[endIndex];
-        if (index != endIndex) {
+        if (index != endIndex && this.referenceToIndex != null) {
             // not empty after this call
             this.referenceToIndex.put(end, index); // update index
         }
@@ -62,10 +70,16 @@ public final class ReferenceList<E> implements Iterable<E> {
 
     public boolean add(final E obj) {
         final int count = this.count;
-        final int currIndex = this.referenceToIndex.putIfAbsent(obj, count);
-
-        if (currIndex != Integer.MIN_VALUE) {
-            return false; // already in this list
+        if (this.referenceToIndex == null) {
+            if (this.findSmall(obj) >= 0) return false;
+            if (count == LINEAR_LIMIT) {
+                this.referenceToIndex = new Reference2IntOpenHashMap<>(count + 1, 0.8f);
+                this.referenceToIndex.defaultReturnValue(Integer.MIN_VALUE);
+                for (int i = 0; i < count; ++i) this.referenceToIndex.put(this.references[i], i);
+                this.referenceToIndex.put(obj, count);
+            }
+        } else if (this.referenceToIndex.putIfAbsent(obj, count) != Integer.MIN_VALUE) {
+            return false;
         }
 
         E[] list = this.references;
@@ -101,7 +115,7 @@ public final class ReferenceList<E> implements Iterable<E> {
     }
 
     public void clear() {
-        this.referenceToIndex.clear();
+        if (this.referenceToIndex != null) this.referenceToIndex.clear();
         Arrays.fill(this.references, 0, this.count, null);
         this.count = 0;
     }
