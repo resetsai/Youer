@@ -65,7 +65,7 @@ def boot(root, phase, port, releases, migrate=False):
         if "Multiverse-Core" in line or "Loaded configuration file for ModernFix" in line:
             print(line[:300])
     events = [line.split("CHUNK_PROBE MOD ")[1].strip() for line in markers if "CHUNK_PROBE MOD " in line]
-    required = {"INIT", "LOAD", "LIGHT", "TICKET", "SAVE", "UNLOAD", "PREGEN", "EXPIRE", "EARLY", "IO"}
+    required = {"INIT", "LOAD", "LIGHT", "TICKET", "SAVE", "UNLOAD", "PREGEN", "EXPIRE", "EARLY", "IO", "PALETTE"}
     if phase == "legacy":
         required.clear()
     elif migrate:

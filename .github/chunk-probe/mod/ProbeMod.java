@@ -160,6 +160,40 @@ public final class ProbeMod {
                 ? "WATCH" : "FAIL watch balance sent=" + sentCount + " dropped=" + droppedCount);
     }
 
+    private void verifyPalette() {
+        var ids = Block.BLOCK_STATE_REGISTRY;
+        var air = net.minecraft.world.level.block.Blocks.AIR.defaultBlockState();
+        var palette = new net.minecraft.world.level.chunk.PalettedContainer<>(
+                ids, air, net.minecraft.world.level.chunk.PalettedContainer.Strategy.SECTION_STATES);
+        var decoded = palette.copy();
+        int filled = 0;
+        for (int count : new int[]{1, 16, 17, 128, 256, 257, 512}) {
+            while (filled < count) {
+                int i = filled++;
+                if (palette.getAndSet(i & 15, i >>> 8, (i >>> 4) & 15, ids.byId(i)) != air) {
+                    throw new AssertionError("Wrong previous block during palette resize at " + i);
+                }
+            }
+            var buffer = new net.minecraft.network.FriendlyByteBuf(io.netty.buffer.Unpooled.buffer());
+            try {
+                palette.write(buffer);
+                decoded.read(buffer);
+                if (buffer.isReadable()) throw new AssertionError("Palette trailing data");
+            } finally {
+                buffer.release();
+            }
+            var copy = palette.copy();
+            for (int i = 0; i < count; ++i) {
+                int x = i & 15, y = i >>> 8, z = (i >>> 4) & 15;
+                if (palette.get(x, y, z) != ids.byId(i) || copy.get(x, y, z) != ids.byId(i)
+                        || decoded.get(x, y, z) != ids.byId(i)) {
+                    throw new AssertionError("Palette alias at " + i + " of " + count);
+                }
+            }
+        }
+        mark("PALETTE");
+    }
+
     private void storage(ServerLevel level) {
         // A separate region, outside the terrain workload. The sentinel lives for this test only.
         var pos = new ChunkPos(420, 420);
@@ -229,6 +263,7 @@ public final class ProbeMod {
             if (Boolean.getBoolean("youer.probe.releases")) {
                 mark(net.neoforged.fml.ModList.get().isLoaded("modernfix") ? "MODERNFIX" : "FAIL ModernFix missing");
             }
+            verifyPalette();
             storage(level);
             var generation = new net.neoforged.neoforge.server.command.generation.GenerationTask(level, 128, 128, 3);
             generation.run(new net.neoforged.neoforge.server.command.generation.GenerationTask.Listener() {
