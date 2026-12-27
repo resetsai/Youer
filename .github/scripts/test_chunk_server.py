@@ -1,5 +1,7 @@
 """Boot disposable servers, optionally migrating an original Youer save to the new backend."""
 import argparse
+import hashlib
+import re
 import os
 from pathlib import Path
 import shutil
@@ -10,6 +12,7 @@ import tempfile
 import time
 import zipfile
 
+from check_regions import check_transfer
 from chunk_client import walk
 from server_artifacts import install_releases
 
@@ -140,6 +143,10 @@ def boot(root, phase, port, releases, migrate=False):
             if "Caused by:" in line or "ERROR]" in line or "Mixin" in line and "Exception" in line:
                 print(line[:800])
         raise SystemExit(f"Server probe failed during {phase} (exit {process.returncode})")
+    if phase != "legacy":
+        value, = [line.split("CHUNK_PROBE TRANSFER ", 1)[1].strip() for line in markers if "CHUNK_PROBE TRANSFER " in line]
+        check_transfer(root / "async-ci", value, phase == "write")
+        return value
 
 
 def check_conflict(root):
@@ -150,18 +157,23 @@ def check_conflict(root):
     subprocess.run(["javac", "-proc:none", "-d", "conflict", "ScalableLuxEntrypoint.java"],
                    cwd=root, check=True, timeout=30)
     marker = "ca/spottedleaf/starlight/common/ScalableLuxEntrypoint.class"
-    conflict = root / "mods/fixture-conflict.jar"
-    with zipfile.ZipFile(conflict, "x") as jar:
-        jar.write(root / "conflict" / marker, marker)
-        jar.writestr("META-INF/neoforge.mods.toml", """modLoader="lowcodefml"
+    ids = ("moonrise", "starlight", "scalablelux", "canary", "c2me",
+           "c2me_rewrites_chunk_system", "c2me_rewrites_chunkio", "c2me_threading_lighting")
+    before = {}
+    for name in ids:
+        conflict = root / f"mods/fixture-{name}.jar"
+        with zipfile.ZipFile(conflict, "x") as jar:
+            if name == "scalablelux":
+                jar.write(root / "conflict" / marker, marker)
+            jar.writestr("META-INF/neoforge.mods.toml", f"""modLoader="lowcodefml"
 loaderVersion="[1,)"
 license="MIT"
 [[mods]]
-modId="scalablelux"
+modId="{name}"
 version="1.0"
-displayName="CI conflict fixture"
+displayName="CI conflict fixture {name}"
 """)
-    before = conflict.read_bytes()
+        before[conflict] = conflict.read_bytes()
     with (root / "conflict.log").open("wb") as stream:
         process = subprocess.Popen([
             "java", "-Xms1G", "-Xmx4G", "-XX:ActiveProcessorCount=4", "-Djava.awt.headless=true",
@@ -175,15 +187,19 @@ displayName="CI conflict fixture"
             process.wait()
             raise AssertionError("Incompatible engine reached startup")
     output = (root / "conflict.log").read_text(errors="replace").lower()
-    if (not conflict.is_file() or conflict.read_bytes() != before or "scalablelux" not in output
-            or not any(marker in output for marker in ("incompatible", "conflicting scalablelux", "incompatibilit"))
-            or "chunk_probe mod init" in output or "done (" in output):
-        print(output[-3000:])
-        raise AssertionError("No FML rejection or conflicting jar modified")
-    print("CHUNK_PROBE PASS conflict (rejected before startup, jar unmodified)")
+    diagnostics = [line for line in output.splitlines() if
+                   any(word in line for word in ("incompatible", "conflicting", "incompatibilit"))]
+    for line in diagnostics[:24]:
+        print(line[:400])
+    missing = [name for name in ids if not any(re.search(rf"\b{name}\b", line) for line in diagnostics)]
+    changed = [path.name for path, data in before.items() if not path.is_file() or path.read_bytes() != data]
+    if missing or changed or "chunk_probe mod init" in output or "done (" in output:
+        print(output[-3800:])
+        raise AssertionError(f"Missing FML rejections {missing}, modified jars {changed}")
+    print("CHUNK_PROBE PASS conflict (8 rejected before startup, jars unmodified)")
 
 
-def main():
+def main():def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--accept-eula", required=True, action="store_true",
                         help="You must have agreed to https://aka.ms/MinecraftEULA")
@@ -202,6 +218,8 @@ def main():
         if args.releases:
             install_releases(root)
             write(root, "plugins/bStats/config.yml", "enabled: false\n")
+        installed = {path: hashlib.sha256(path.read_bytes()).digest()
+                     for folder in ("plugins", "mods") for path in (root / folder).glob("*.jar")}
         write(root, "eula.txt", "eula=true\n")
         write(root, "hosts", f"127.0.0.1 localhost {socket.gethostname()}\n::1 localhost\n")
         with socket.socket() as sock:
@@ -255,15 +273,19 @@ spawn-animals=false
         broken = (513).to_bytes(4, "big") + bytes(3 * 4096 - 4)
         with (regions / "r.31.31.mca").open("xb") as stream:
             stream.write(broken)
-        boot(root, "write", port, args.releases, bool(args.legacy))
+        stored_uuid = boot(root, "write", port, args.releases, bool(args.legacy))
         if (regions / "r.31.31.mca").read_bytes() != broken:
             raise SystemExit("Corrupt chunk was overwritten")
         for region in ("r.1.2.mca", "r.2.2.mca"):
             file = root / "async-ci/region" / region
             if not file.exists() or file.stat().st_size <= 8192:
                 raise SystemExit(f"Missing generated region {region}")
-        boot(root, "read", port, args.releases, bool(args.legacy))
+        if boot(root, "read", port, args.releases, bool(args.legacy)) != stored_uuid:
+            raise AssertionError("Transferred UUID changed on restart")
         check_conflict(root)
+        for path, digest in installed.items():
+            if not path.is_file() or hashlib.sha256(path.read_bytes()).digest() != digest:
+                raise AssertionError(f"Installed file changed during testing: {path.name}")
 
 
 if __name__ == "__main__":

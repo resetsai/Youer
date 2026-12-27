@@ -16,6 +16,7 @@ import tempfile
 import urllib.parse
 import zipfile
 
+from check_regions import check_terrain
 from test_chunk_server import write
 from server_artifacts import download
 
@@ -347,6 +348,8 @@ def main():
                                 (root / "workload").rename(Path(directory) / ("after-" + phases[phases.index(phase) - 1]))
                             shutil.copytree(backup, root / "workload")
                         rows = run(root, launch, flavor, phase, args, settings)
+                        if phase == "write" and args.support and not rows[-1]["errors"]:
+                            result["verified_chunks"] = check_terrain(root / "workload", args.rounds, args.side)
                         output = (root / (phase + ".log")).read_text(errors="replace")
                         threads = worker_settings(output, settings)
                         if (matched or (flavor == "youer" and not args.tune)) and (

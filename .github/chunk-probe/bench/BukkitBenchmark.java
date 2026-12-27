@@ -54,7 +54,7 @@ public final class BukkitBenchmark extends JavaPlugin {
                     try {
                         // Bukkit does not promise to keep a chunk resident after its callback returns.
                         if (valid && reading) {
-                            valid = chunk.isLoaded() && chunk.getBlock(7, 238, 7).getType() == Material.EMERALD_BLOCK;
+                            valid = chunk.isLoaded() && chunk.getBlock(markerX(x), markerY(x, z), markerZ(z)).getType() == Material.EMERALD_BLOCK;
                         }
                         if (valid && !direct && !urgent) {
                             valid = world.addPluginChunkTicket(x, z, BukkitBenchmark.this);
@@ -80,7 +80,7 @@ public final class BukkitBenchmark extends JavaPlugin {
                 return chunk != null && chunk.getX() == x && chunk.getZ() == z;
             }
             @Override protected boolean marker(int x, int z, boolean write) {
-                var block = world.getBlockAt(x * 16 + 7, 238, z * 16 + 7);
+                var block = world.getBlockAt(x * 16 + markerX(x), markerY(x, z), z * 16 + markerZ(z));
                 if (write) block.setType(Material.EMERALD_BLOCK, false);
                 return block.getType() == Material.EMERALD_BLOCK;
             }

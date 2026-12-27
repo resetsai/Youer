@@ -125,6 +125,14 @@ public abstract class ChunkWorkload {
     private static int x(int round, int i) { return 251 + 32 * round + i % SIDE; }
     private static int z(int i) { return 251 + i / SIDE; }
 
+    // Each marker has a distinct position within its chunk across all groups.
+    // Keep every column at least four blocks away from a chunk edge.
+    protected static int markerX(int x) { return 4 + ((x - 219) & 7); }
+    protected static int markerZ(int z) { return 4 + ((z - 251) & 7); }
+    protected static int markerY(int x, int z) {
+        return 224 + ((x - 219) >> 5) * 4 + ((x - 219) & 8) / 4 + ((z - 251) & 8) / 8;
+    }
+
     private int hotX(int index) {
         return collision ? x(ROUNDS - 1 - (index & 1), index >>> 1) : x(ROUNDS - 1, index);
     }
@@ -210,6 +218,9 @@ public abstract class ChunkWorkload {
                 throw new AssertionError("Ticket footprint timed out at " + perBatch[round + 1] + "/" + FOOTPRINT);
             }
             if (perBatch[round + 1] != FOOTPRINT) return false;
+            for (int j = 0; j < FOOTPRINT; ++j) {
+                if (!loaded(x(round, 0) + j % WIDTH - 2, z(0) + j / WIDTH - 2)) return false;
+            }
             for (int i = 0; i < unique; ++i) {
                 if (!entityTicking(x(round, i), z(i))) return false;
             }
@@ -234,6 +245,7 @@ public abstract class ChunkWorkload {
                     else if (!marker(x, z, write)) ++missing;
                 }
             }
+            int beforeRelease = perBatch[round + 1];
             for (int i = 0; i < unique; ++i) if (!release(x(round, i), z(i))) ++releaseErrors;
             int bad = callbackErrors + absent + missing + releaseErrors;
             if (bad != 0) report("validation phase=%s round=%d callback=%d absent=%d marker=%d release=%d",
@@ -245,7 +257,7 @@ public abstract class ChunkWorkload {
             }
             report("coverage phase=%s round=%d first_tick=%d release_tick=%d callbacks_ms=%.3f footprint_ms=%.3f before_release=%d",
                     phase, round, firstTick, tick, ms(callbacks - start),
-                    fullAt[round + 1] == 0 ? -1 : ms(fullAt[round + 1] - start), perBatch[round + 1]);
+                    fullAt[round + 1] == 0 ? -1 : ms(fullAt[round + 1] - start), beforeRelease);
             Arrays.sort(latency);
             Arrays.sort(submitted);
             Arrays.sort(duplicate);

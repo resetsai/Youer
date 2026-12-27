@@ -1,0 +1,134 @@
+"""Offline checks for the unencrypted disposable Anvil fixtures. No game classes are loaded."""
+import io
+from pathlib import Path
+import struct
+import uuid
+import zlib
+
+
+class Nbt:
+    def __init__(self, data):
+        self.data = io.BytesIO(data)
+
+    def take(self, length):
+        if length < 0 or length > 16 * 1024 * 1024:
+            raise ValueError(f"Bad NBT field length {length}")
+        result = self.data.read(length)
+        if len(result) != length:
+            raise ValueError("Truncated NBT field")
+        return result
+
+    def count(self):
+        size = int.from_bytes(self.take(4), "big", signed=True)
+        if not 0 <= size <= 4 * 1024 * 1024:
+            raise ValueError(f"Bad NBT collection length {size}")
+        return size
+
+    def string(self):
+        # The structural keys used here are all ASCII. Other values can use Java modified UTF-8.
+        return self.take(int.from_bytes(self.take(2), "big")).decode("utf-8", "replace")
+
+    def read(self, kind, depth=0, keys=None):
+        if depth > 64:
+            raise ValueError("Excessive fixture depth")
+        if 1 <= kind <= 6:
+            size = (0, 1, 2, 4, 8, 4, 8)[kind]
+            return struct.unpack(">" + "_bhiqfd"[kind], self.take(size))[0]
+        if kind in (7, 11, 12):
+            return self.take(self.count() * {7: 1, 11: 4, 12: 8}[kind])
+        if kind == 8:
+            return self.string()
+        if kind == 9:
+            child = self.take(1)[0]
+            count = self.count()
+            if child == 0 and count:
+                raise ValueError("Non-empty end tag list")
+            return [self.read(child, depth + 1) for _ in range(count)]
+        if kind == 10:
+            result = {}
+            while child := self.take(1)[0]:
+                key = self.string()
+                result[key] = self.read(child, depth + 1)
+                if keys and keys <= result.keys():
+                    break
+            return result
+        raise ValueError(f"Unknown NBT tag {kind}")
+
+
+def chunk(directory: Path, x, z, keys=None):
+    region = directory / f"r.{x >> 5}.{z >> 5}.mca"
+    if not region.exists():
+        return None
+    with region.open("rb") as stream:
+        stream.seek(4 * ((x & 31) + 32 * (z & 31)))
+        location, = struct.unpack(">I", stream.read(4))
+        if not location:
+            return None
+        sector, sectors = location >> 8, location & 255
+        if sector < 2 or not sectors:
+            raise ValueError(f"Invalid region entry {region} {x} {z}")
+        stream.seek(sector * 4096)
+        length, compression = struct.unpack(">IB", stream.read(5))
+        if not 1 <= length <= sectors * 4096 - 4:
+            raise ValueError(f"Invalid chunk length in {region} {x} {z}")
+        if compression & 128:
+            raw = (directory / f"c.{x}.{z}.mcc").read_bytes()
+            compression &= 127
+        else:
+            raw = stream.read(length - 1)
+            if len(raw) != length - 1:
+                raise ValueError(f"Truncated data in {region} {x} {z}")
+    if compression == 3:
+        data = raw
+    elif compression in (1, 2):
+        decoder = zlib.decompressobj(31 if compression == 1 else 15)
+        data = decoder.decompress(raw, 16 * 1024 * 1024)
+        if not decoder.eof:
+            raise ValueError(f"Truncated or oversized chunk {region} {x} {z}")
+    else:
+        raise ValueError(f"Unexpected compression {compression} in {region}")
+    nbt = Nbt(data)
+    if nbt.take(1) != b"\x0a":
+        raise ValueError(f"Expected root compound in {region}")
+    nbt.string()
+    return nbt.read(10, keys=keys)
+
+
+def check_transfer(world, value, present):
+    target = uuid.UUID(value).bytes
+    matches = []
+    for path in sorted((world / "entities").glob("r.*.*.mca")):
+        _, rx, rz, _ = path.name.split(".")
+        with path.open("rb") as entries:
+            locations = struct.unpack(">1024I", entries.read(4096))
+        for index, location in enumerate(locations):
+            if not location:
+                continue
+            x, z = (int(rx) << 5) + index % 32, (int(rz) << 5) + index // 32
+            record = chunk(path.parent, x, z)
+            if record["Position"] != struct.pack(">ii", x, z):
+                raise AssertionError(f"Misplaced entity record in {path} {x} {z}")
+            entities = list(record["Entities"])
+            while entities:
+                entity = entities.pop()
+                entities.extend(entity.get("Passengers", ()))
+                if entity.get("UUID") == target:
+                    matches.append((x, z, entity["id"], entity["Pos"]))
+    expected = [(63, 64, "minecraft:armor_stand", [1023.75, 107.0, 1030.5])] if present else []
+    if matches != expected:
+        raise AssertionError(f"Unexpected stored entity {value} {matches}, expected {expected}")
+    print("CHUNK_PROBE DISK_ENTITY matches", len(matches), flush=True)
+
+
+def check_terrain(world, rounds, side):
+    keys = {"xPos", "zPos", "Status"}
+    total = 0
+    for group in range(-1, rounds):
+        for x in range(249 + 32 * group, 253 + side + 32 * group):
+            for z in range(249, 253 + side):
+                record = chunk(world / "region", x, z, keys)
+                if not record or (record["xPos"], record["zPos"], record["Status"]) != (x, z, "minecraft:full"):
+                    raise AssertionError(f"Missing, misplaced or incomplete saved chunk at {x},{z}")
+                total += 1
+    print("BENCH DISK verified FULL positions", total, flush=True)
+    return total

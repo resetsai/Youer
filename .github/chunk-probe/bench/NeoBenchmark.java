@@ -121,7 +121,7 @@ public final class NeoBenchmark extends ChunkWorkload {
         return chunk != null && chunk.getPos().x == x && chunk.getPos().z == z;
     }
     @Override protected boolean marker(int x, int z, boolean write) {
-        var pos = new BlockPos(x * 16 + 7, 238, z * 16 + 7);
+        var pos = new BlockPos(x * 16 + markerX(x), markerY(x, z), z * 16 + markerZ(z));
         if (write) level.setBlock(pos, Blocks.EMERALD_BLOCK.defaultBlockState(), 18);
         return level.getBlockState(pos).is(Blocks.EMERALD_BLOCK);
     }

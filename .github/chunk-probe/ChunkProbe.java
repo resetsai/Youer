@@ -548,6 +548,7 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
             stand.setGravity(false);
             stand.setPersistent(true);
             source.getPersistentDataContainer().set(entityKey, PersistentDataType.STRING, stand.getUniqueId().toString());
+            getLogger().info("CHUNK_PROBE TRANSFER " + stand.getUniqueId());
             Location destination = new Location(world, 1023.75, 107, 1030.5);
             // The first request comes from a worker. Cancellation must leave the stand in place.
             CompletableFuture.supplyAsync(() -> stand.teleportAsync(destination)).thenCompose(value -> value)
@@ -566,6 +567,7 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
                     }));
         } else {
             String id = source.getPersistentDataContainer().get(entityKey, PersistentDataType.STRING);
+            getLogger().info("CHUNK_PROBE TRANSFER " + id);
             var saved = Arrays.stream(source.getEntities())
                     .filter(entity -> entity.getUniqueId().toString().equals(id)).toList();
             require(saved.size() == 1 && saved.get(0) instanceof ArmorStand, "Lost or duplicated entity after restart");
