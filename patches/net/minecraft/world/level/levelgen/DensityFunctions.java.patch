@@ -1,5 +1,10 @@
 --- a/net/minecraft/world/level/levelgen/DensityFunctions.java
 +++ b/net/minecraft/world/level/levelgen/DensityFunctions.java
+@@ -281,3 +_,4 @@
+                 case ADD:
++                    if (p_208415_ instanceof NoiseChunk chunk && chunk.youer$addBeard(p_208414_, this.argument2)) break;
+                     double[] adouble = new double[p_208414_.length];
+                     this.argument2.fillArray(adouble, p_208415_);
 @@ -509,6 +_,16 @@
          );
          private static final float ISLAND_THRESHOLD = -0.9F;

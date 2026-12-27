@@ -1,10 +1,11 @@
 --- a/net/minecraft/world/level/levelgen/NoiseChunk.java
 +++ b/net/minecraft/world/level/levelgen/NoiseChunk.java
-@@ -33,4 +_,5 @@
+@@ -33,4 +_,6 @@
      final List<NoiseChunk.NoiseInterpolator> interpolators;
      final List<NoiseChunk.CacheAllInCell> cellCaches;
      private final Map<DensityFunction, DensityFunction> wrapped = new HashMap<>();
 +    private final java.util.function.Function<DensityFunction, DensityFunction> youer$wrapNew = this::wrapNew;
++    private double[] youer$beardValues;
      private final Long2IntMap preliminarySurfaceLevel = new Long2IntOpenHashMap();
 @@ -283,3 +_,5 @@
      public void selectCellYZ(int p_188811_, int p_188812_) {
@@ -34,8 +35,26 @@
 +            this.interpolators.get(i).updateForZ(p_209243_);
 +        }
      }
-@@ -349,4 +_,4 @@
+@@ -349,4 +_,22 @@
  
++    // Only the built-in beardifiers overwrite the whole array without
++    // retaining it. Custom density functions still receive fresh storage.
++    final boolean youer$addBeard(double[] values, DensityFunction right) {
++        if (this.getClass() != NoiseChunk.class
++                || (right.getClass() != Beardifier.class && right != DensityFunctions.BeardifierMarker.INSTANCE)
++                || values.length != this.cellWidth * this.cellWidth * this.cellHeight) return false;
++        double[] extra = this.youer$beardValues;
++        if (extra == null || extra == values) extra = new double[values.length];
++        this.youer$beardValues = null; // Nested fills cannot alias the active array.
++        try {
++            right.fillArray(extra, this);
++            for (int i = 0; i < values.length; ++i) values[i] += extra[i];
++            return true;
++        } finally {
++            this.youer$beardValues = extra;
++        }
++    }
++
      protected DensityFunction wrap(DensityFunction p_209214_) {
 -        return this.wrapped.computeIfAbsent(p_209214_, this::wrapNew);
 +        return this.wrapped.computeIfAbsent(p_209214_, this.youer$wrapNew);

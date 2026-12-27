@@ -23,6 +23,13 @@ import net.minecraft.server.level.TicketType;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.ChunkAccess;
+import net.minecraft.world.level.levelgen.Aquifer;
+import net.minecraft.world.level.levelgen.Beardifier;
+import net.minecraft.world.level.levelgen.DensityFunction;
+import net.minecraft.world.level.levelgen.DensityFunctions;
+import net.minecraft.world.level.levelgen.NoiseBasedChunkGenerator;
+import net.minecraft.world.level.levelgen.NoiseChunk;
+import net.minecraft.world.level.levelgen.blending.Blender;
 import net.minecraft.world.level.chunk.status.ChunkStatus;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.level.ChunkEvent;
@@ -72,6 +79,61 @@ final class TerrainCheck {
         for (int i = 0; i < 100_000; ++i) {
             verifyWrap(Double.longBitsToDouble(random.nextLong()));
             verifyWrap((random.nextDouble() - 0.5) * 60_000_000);
+        }
+    }
+
+    private static final class Retained implements DensityFunctions.BeardifierOrMarker {
+        private final double value;
+        private final List<double[]> buffers = new ArrayList<>();
+        private Runnable onFill;
+        private Retained(double value) { this.value = value; }
+        @Override public double compute(FunctionContext ignored) { return value; }
+        @Override public double minValue() { return -4; }
+        @Override public double maxValue() { return 4; }
+        @Override public void fillArray(double[] output, ContextProvider context) {
+            Arrays.fill(output, value);
+            buffers.add(output);
+            Runnable nested = onFill;
+            onFill = null;
+            if (nested != null) nested.run();
+        }
+    }
+
+    private static void checkDensity(ServerLevel level, ChunkAccess chunk) {
+        var source = level.getChunkSource();
+        var settings = ((NoiseBasedChunkGenerator)source.getGenerator()).generatorSettings().value();
+        var beard = Beardifier.forStructuresInChunk(level.structureManager(), chunk.getPos());
+        var air = new Aquifer.FluidStatus(-64, net.minecraft.world.level.block.Blocks.AIR.defaultBlockState());
+        var noise = NoiseChunk.forChunk(chunk, source.randomState(), beard, settings, (x, y, z) -> air, Blender.empty());
+        var cell = settings.noiseSettings();
+        int n = cell.getCellWidth() * cell.getCellWidth() * cell.getCellHeight();
+        var left = new Retained(1.0);
+        var right = new Retained(2.0);
+        var custom = DensityFunctions.add(left, right);
+        var normal = DensityFunctions.add(left, beard);
+        double[] expected = new double[n];
+        beard.fillArray(expected, noise);
+        for (int i = 0; i < n; ++i) expected[i] += 1.0;
+        var first = new double[n];
+        var nested = new double[n];
+        right.onFill = () -> normal.fillArray(nested, noise);
+        custom.fillArray(first, noise);
+        if (!Arrays.equals(expected, nested)) throw new AssertionError("Nested noise fill changed values");
+        right.onFill = () -> { throw new IllegalStateException("fixture"); };
+        try {
+            custom.fillArray(first, noise);
+            throw new AssertionError("Missing filler exception");
+        } catch (IllegalStateException failure) {
+            if (!"fixture".equals(failure.getMessage())) throw failure;
+        }
+        custom.fillArray(first, noise);
+        normal.fillArray(nested, noise);
+        if (!Arrays.equals(expected, nested) || right.buffers.size() != 3 || new HashSet<>(right.buffers).size() != 3) {
+            throw new AssertionError("Reused an external density buffer");
+        }
+        for (int i = 0; i < n; ++i) {
+            if (first[i] != 3.0) throw new AssertionError("Wrong density sum");
+            for (double[] extra : right.buffers) if (extra[i] != 2.0) throw new AssertionError("Retained array changed");
         }
     }
 
@@ -172,6 +234,7 @@ final class TerrainCheck {
                 // a time and pin the support ring, including the neighbours required for lighting.
                 start(source, ordered && feature < decorated.size() ? ChunkStatus.FEATURES : ChunkStatus.FULL, future, publish);
             } else {
+                if (write && index == 0) checkDensity(level, pending.get(pending.size() / 2).join().orElse(null));
                 System.out.println("TERRAIN group=" + index + " samples=" + rows.size());
                 tickets(source, full, ChunkStatus.FULL, false);
                 pending.clear();
