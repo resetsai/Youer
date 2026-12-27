@@ -367,3 +367,43 @@ def respawn(port, attempt):
                     return
                 raise AssertionError(f"Unexpected respawn disconnect {attempt=} {deaths=} {spawns=} {payload[:220]!r}")
         raise TimeoutError(f"Respawn stalled {attempt=} {deaths=} {spawns=} {positions=} {moved=}")
+
+
+def persist_death(port, attempt):
+    """Leave on the death screen and request a replacement only after logging back in."""
+    with session(port, "PersistCI", uuid.UUID("cc954c11-1448-4a2d-b32a-487254301f01"), 3) as (_, send, receive):
+        until = time.monotonic() + 30
+        requested = restored = False
+        spawns = positions = 0
+        while time.monotonic() < until:
+            kind, payload = receive()
+            if kind == 0x40:
+                pos = struct.unpack_from(">ddd", payload)
+                if pos != (200.5 + 16 * spawns, -60.0, 136.5) or positions != spawns:
+                    raise AssertionError(f"Unexpected position {attempt=} {pos=} {positions=}")
+                send(0, payload[33:])
+                positions += 1
+            elif kind == 0x3C and attempt == 0 and not spawns:
+                return
+            elif kind == 0x47:
+                if not requested or spawns:
+                    raise AssertionError("Unexpected respawn before confirming saved death")
+                spawns += 1
+            elif kind == 0x6C and attempt == 1:
+                if b"CHUNK_PROBE_REJOIN_DEAD" in payload:
+                    requested = True
+                    send(0x09, varint(0))
+                elif b"CHUNK_PROBE_DEATH_RESTORED" in payload:
+                    restored = True
+            elif kind == 0x0C:
+                send(8, struct.pack(">f", 8.0))
+            elif kind == 0x26:
+                send(0x18, payload)
+            elif kind == 0x35:
+                send(0x27, payload)
+            elif kind == 0x1D:
+                raise AssertionError(f"Persisted death disconnected {payload[:220]!r}")
+            if restored and positions == 2 and spawns == 1:
+                print("CHUNK_CLIENT PERSIST_PASS disconnected while dead, restored XP and offhand", flush=True)
+                return
+        raise TimeoutError(f"Persisted death stalled {attempt=} {requested=} {positions=}")

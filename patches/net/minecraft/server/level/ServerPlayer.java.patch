@@ -238,7 +238,7 @@
          @Override
          public void dataChanged(AbstractContainerMenu p_143462_, int p_143463_, int p_143464_) {
          }
-@@ -276,6 +_,46 @@
+@@ -276,6 +_,53 @@
      public final Object object;
      private int containerCounter;
      public boolean wonGame;
@@ -257,7 +257,14 @@
 +    public int newLevel = 0;
 +    public int newTotalExp = 0;
 +    public boolean keepLevel = false;
-+    private @Nullable Boolean youer$keepInventoryOnDeath;
++    public @Nullable Boolean youer$keepInventoryOnDeath;
++    private boolean youer$settlingDeath, youer$deferredRespawn;
++
++    public boolean youer$deferRespawn() {
++        if (!this.youer$settlingDeath) return false;
++        this.youer$deferredRespawn = true;
++        return true;
++    }
 +    private @Nullable com.mohistmc.youer.feature.PlayerDeathDrops youer$stagedDeath;
 +    public double maxHealthCache;
 +    public boolean joining = true;
@@ -578,7 +585,7 @@
          } catch (Throwable throwable) {
              CrashReport crashreport = CrashReport.forThrowable(throwable, "Ticking player");
              CrashReportCategory crashreportcategory = crashreport.addCategory("Player being ticked");
-@@ -656,10 +_,69 @@
+@@ -656,10 +_,72 @@
  
 +    @Override
 +    protected void dropAllDeathLoot(ServerLevel level, DamageSource source) {
@@ -596,7 +603,10 @@
      @Override
      public void die(DamageSource p_9035_) {
 -        this.gameEvent(GameEvent.ENTITY_DIE);
-+        // this.gameEvent(GameEvent.ENTITY_DIE); // Paper - move below event cancellation check
++        if (this.youer$settlingDeath || this.isRemoved()) return;
++        this.youer$settlingDeath = true;
++        boolean settled = false;
++        try {
 +        if (CommonHooks.onLivingDeath(this, p_9035_)) return;
          boolean flag = this.level().getGameRules().getBoolean(GameRules.RULE_SHOWDEATHMESSAGES);
 -        if (flag) {
@@ -651,7 +661,7 @@
              this.connection
                  .send(
                      new ClientboundPlayerCombatKillPacket(this.getId(), component),
-@@ -692,10 +_,16 @@
+@@ -692,10 +_,27 @@
          if (this.level().getGameRules().getBoolean(GameRules.RULE_FORGIVE_DEAD_PLAYERS)) {
              this.tellNeutralMobsThatIDied();
          }
@@ -666,7 +676,18 @@
 +            this.deathEvent = null;
          }
 +        this.setCamera(this); // Remove spectated target
-+        // CraftBukkit end
++        settled = true;
++        } finally {
++            this.youer$settlingDeath = false;
++            if (this.youer$deferredRespawn) {
++                this.youer$deferredRespawn = false;
++                if (settled) this.server.scheduleOnMain(() -> {
++                    if (this.connection.player == this && !this.connection.isDisconnected() && this.isDeadOrDying()) {
++                        this.getBukkitEntity().spigot().respawn();
++                    }
++                });
++            }
++        }
  
          this.getScoreboard().forAllObjectives(ObjectiveCriteria.DEATH_COUNT, this, ScoreAccess::increment);
          LivingEntity livingentity = this.getKillCredit();

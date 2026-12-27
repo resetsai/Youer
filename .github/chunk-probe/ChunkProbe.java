@@ -46,7 +46,7 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
     private int deaths, positions, completedRespawns, movedAfterRespawn, respawnJoins, respawnQuits;
     private org.bukkit.entity.Player sessionPlayer;
     private boolean cancelledDeath;
-
+    private int persistLogins, persistQuits, persistDeaths, persistRestores;
 
     private void kill(org.bukkit.entity.Player player) {
         require(player == sessionPlayer && player.isOnline(), "Lost player wrapper before death");
@@ -65,9 +65,20 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
     }
 
     @EventHandler public void died(org.bukkit.event.entity.PlayerDeathEvent event) {
+        if (event.getEntity().getName().equals("PersistCI")) {
+            require(++persistDeaths == 1, "Duplicate persisted death");
+            event.getDrops().clear();
+            event.setDroppedExp(0);
+            event.setKeepInventory(false);
+            event.setKeepLevel(true);
+            event.getItemsToKeep().add(event.getEntity().getInventory().getItemInOffHand().clone());
+            return;
+        }
         if (!event.getEntity().getName().equals("RespawnCI")) return;
         if (!cancelledDeath) {
             cancelledDeath = true;
+            for (var item : event.getDrops()) if (item.getType() == Material.EMERALD) item.setAmount(1);
+            event.getEntity().spigot().respawn();
             event.setCancelled(true);
             event.setReviveHealth(12.0);
             return;
@@ -88,9 +99,18 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
         event.setNewLevel(7);
         event.setNewTotalExp(91);
         event.setNewExp(0);
+        if (deaths == 2) {
+            event.getEntity().setHealth(0.0);
+            event.getEntity().spigot().respawn();
+            require(positions == 1, "Respawn reentered the death event");
+        }
     }
 
     @EventHandler public void position(org.bukkit.event.player.PlayerRespawnEvent event) {
+        if (event.getPlayer().getName().equals("PersistCI")) {
+            event.setRespawnLocation(new Location(world, 216.5, -60, 136.5));
+            return;
+        }
         if (!event.getPlayer().getName().equals("RespawnCI")) return;
         ++positions;
         require(positions == deaths && event.getPlayer() == sessionPlayer
@@ -106,6 +126,16 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
     }
 
     @EventHandler public void afterRespawn(com.destroystokyo.paper.event.player.PlayerPostRespawnEvent event) {
+        if (event.getPlayer().getName().equals("PersistCI")) {
+            var player = event.getPlayer();
+            var hand = player.getInventory().getItemInOffHand();
+            require(++persistRestores == 1 && player.isOnline() && player.getLevel() == 31 && player.getExp() == 0.25F
+                    && player.getTotalExperience() == 1300 && hand.getType() == Material.AMETHYST_SHARD
+                    && hand.getAmount() == 4 && !player.getInventory().contains(Material.COAL),
+                    "Lost saved death state " + hand + " level=" + player.getLevel() + "/" + player.getTotalExperience());
+            player.sendMessage("CHUNK_PROBE_DEATH_RESTORED");
+            return;
+        }
         if (!event.getPlayer().getName().equals("RespawnCI")) return;
         var player = event.getPlayer();
         ++completedRespawns;
@@ -149,7 +179,6 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
             require(player == sessionPlayer && Math.abs(player.getLocation().getX() - (137.5 + 16 * confirmed)) < 0.01,
                     "Movement rejected after respawn " + confirmed);
             kill(player);
-            if (confirmed == 1) later(2, () -> player.spigot().respawn());
         });
     }
 
@@ -236,6 +265,9 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
     }
 
     @EventHandler public void spawn(org.spigotmc.event.player.PlayerSpawnLocationEvent event) {
+        if (event.getPlayer().getName().equals("PersistCI")) {
+            event.setSpawnLocation(new Location(world, 200.5, -60, 136.5));
+        }
         if (event.getPlayer().getName().equals("RespawnCI")) {
             event.setSpawnLocation(new Location(world, 136.5, -60, 136.5));
         }
@@ -265,6 +297,24 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
     }
 
     @EventHandler public void join(org.bukkit.event.player.PlayerJoinEvent event) {
+        if (event.getPlayer().getName().equals("PersistCI")) {
+            var player = event.getPlayer();
+            ++persistLogins;
+            later(10, () -> {
+                if (persistLogins == 1) {
+                    player.setLevel(31);
+                    player.setExp(0.25F);
+                    player.setTotalExperience(1300);
+                    player.getInventory().setItem(3, new org.bukkit.inventory.ItemStack(Material.COAL));
+                    player.getInventory().setItemInOffHand(new org.bukkit.inventory.ItemStack(Material.AMETHYST_SHARD, 4));
+                    player.setHealth(0.0);
+                } else {
+                    require(player.getHealth() <= 0.0, "Lost death state on login");
+                    player.sendMessage("CHUNK_PROBE_REJOIN_DEAD");
+                }
+            });
+            return;
+        }
         if (event.getPlayer().getName().equals("RespawnCI")) {
             sessionPlayer = event.getPlayer();
             ++respawnJoins;
@@ -272,7 +322,7 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
                 if (respawnJoins == 1) {
                     kill(sessionPlayer);
                     require(cancelledDeath && !sessionPlayer.isDead() && sessionPlayer.getHealth() == 12.0
-                            && sessionPlayer.getInventory().contains(Material.EMERALD), "Cancelled death changed player state");
+                            && sessionPlayer.getInventory().getItem(3).getAmount() == 5, "Cancelled death changed player state");
                     later(3, () -> kill(sessionPlayer));
                 } else if (respawnJoins == 2) kill(sessionPlayer);
                 else sessionPlayer.sendMessage("CHUNK_PROBE_REJOINED");
@@ -327,6 +377,16 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
     }
 
     @EventHandler public void quit(org.bukkit.event.player.PlayerQuitEvent event) {
+        if (event.getPlayer().getName().equals("PersistCI")) {
+            int session = ++persistQuits;
+            later(5, () -> {
+                require(session == persistLogins && persistDeaths == 1 && persistRestores == session - 1,
+                        "Wrong saved death lifecycle " + session + "/" + persistDeaths + "/" + persistRestores);
+                getLogger().info("CHUNK_PROBE PERSIST_CLEAN " + session);
+                if (session == 2) complete();
+            });
+            return;
+        }
         if (event.getPlayer().getName().equals("RespawnCI")) {
             int session = ++respawnQuits;
             var id = event.getPlayer().getUniqueId();
@@ -337,7 +397,6 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
                         && positions == (session == 1 ? 3 : 4) && completedRespawns == 2 && movedAfterRespawn == 2,
                         "Respawn cleanup " + session + " " + positions + "/" + completedRespawns + "/" + movedAfterRespawn);
                 getLogger().info("CHUNK_PROBE RESPAWN_CLEAN " + session);
-                if (session == 3) complete();
             });
             return;
         }

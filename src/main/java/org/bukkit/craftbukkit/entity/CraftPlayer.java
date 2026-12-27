@@ -2406,6 +2406,8 @@ public class CraftPlayer extends CraftHumanEntity implements Player {
                 handle.newLevel = data.getInt("newLevel");
                 handle.expToDrop = data.getInt("expToDrop");
                 handle.keepLevel = data.getBoolean("keepLevel");
+                handle.youer$keepInventoryOnDeath = data.contains("youerDeathInventory", 1)
+                        ? data.getBoolean("youerDeathInventory") : null;
             }
         }
     }
@@ -2424,6 +2426,11 @@ public class CraftPlayer extends CraftHumanEntity implements Player {
         data.putInt("newLevel", handle.newLevel);
         data.putInt("expToDrop", handle.expToDrop);
         data.putBoolean("keepLevel", handle.keepLevel);
+        if (handle.youer$keepInventoryOnDeath != null && handle.isDeadOrDying()) {
+            data.putBoolean("youerDeathInventory", handle.youer$keepInventoryOnDeath);
+        } else {
+            data.remove("youerDeathInventory");
+        }
         data.putLong("firstPlayed", this.getFirstPlayed());
         data.putLong("lastPlayed", System.currentTimeMillis());
         data.putString("lastKnownName", handle.getScoreboardName());
@@ -3410,6 +3417,7 @@ public class CraftPlayer extends CraftHumanEntity implements Player {
             if ( CraftPlayer.this.getHealth() <= 0 && CraftPlayer.this.isOnline() ) {
                 // Youer start
                 ServerPlayer serverPlayer = CraftPlayer.this.getHandle();
+                if (serverPlayer.youer$deferRespawn()) return;
                 if (serverPlayer.youer$respawning != null || serverPlayer.youer$transfer != null) return;
                 serverPlayer.respawn$reason = org.bukkit.event.player.PlayerRespawnEvent.RespawnReason.PLUGIN;
                 CraftPlayer.this.server.getServer().getPlayerList().respawn(serverPlayer, false, Entity.RemovalReason.KILLED);

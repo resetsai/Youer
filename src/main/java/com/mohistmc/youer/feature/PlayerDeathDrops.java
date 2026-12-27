@@ -25,7 +25,7 @@ public final class PlayerDeathDrops {
         var inventory = player.getInventory();
         for (int slot = 0; slot < inventory.getContainerSize(); ++slot) {
             ItemStack item = inventory.getItem(slot);
-            if (canDrop(item)) drops.add(CraftItemStack.asCraftMirror(item).markForInventoryDrop());
+            if (canDrop(item)) drops.add(CraftItemStack.asCraftMirror(item.copy()).markForInventoryDrop());
         }
     }
 

@@ -13,7 +13,7 @@ import time
 import zipfile
 
 from check_regions import check_transfer, check_world_transfer, check_stale_edge
-from chunk_client import walk, warp, rejected_login, respawn
+from chunk_client import walk, warp, rejected_login, respawn, persist_death
 from server_artifacts import install_releases
 
 
@@ -66,6 +66,13 @@ def boot(root, phase, port, releases, migrate=False):
                                                 raise AssertionError(f"Missing barrier {barrier!r}")
                                             time.sleep(0.05)
                                         respawn(port, session_id)
+                                    for attempt, barrier in enumerate((b"CHUNK_PROBE RESPAWN_CLEAN 3", b"CHUNK_PROBE PERSIST_CLEAN 1")):
+                                        ready = time.monotonic() + 15
+                                        while barrier not in log.read_bytes():
+                                            if process.poll() is not None or time.monotonic() > ready:
+                                                raise AssertionError(f"Missing barrier {barrier!r}")
+                                            time.sleep(0.05)
+                                        persist_death(port, attempt)
                                     break
                                 time.sleep(0.1)
                             else:
@@ -121,6 +128,8 @@ def boot(root, phase, port, releases, migrate=False):
             else:
                 errors.append(f"Expected one injected {operation} failure at {position}, saw {len(matches)}")
     if phase == "write":
+        if "CHUNK_PROBE PERSIST_CLEAN 2" not in output:
+            errors.append("Missing persisted respawn")
         if ("CHUNK_PROBE RESPAWN_CLEAN 3" not in output or events.count("CLONE") != 3
                 or events.count("DROPS") != 4 or events.count("DROP_XP") != 1
                 or events.count("RESPAWN") != 2 or events.count("RESPAWN_DENY") != 1):

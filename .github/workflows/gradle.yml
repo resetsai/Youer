@@ -72,6 +72,20 @@ jobs:
         chmod +x ./gradlew
         ./gradlew setup
 
+    - name: Match source lines for the next patch set
+      run: |
+        python3 - <<'PY'
+        import pathlib, zipfile, zlib
+        ranges = {"server/commands/TeleportCommand":[150,300],"server/level/ServerPlayer":[1418,1445],"world/level/levelgen/NoiseChunk":[650,730],"world/level/levelgen/NoiseBasedChunkGenerator":[300,410],"world/level/levelgen/synth/ImprovedNoise":[1,112],"world/level/biome/Climate":[260,510]}
+        for path in pathlib.Path('.').rglob('base-sources.jar'):
+            with zipfile.ZipFile(path) as archive:
+                for name, (start, end) in ranges.items():
+                    key = f'net/minecraft/{name}.java'
+                    if key not in archive.NameToInfo: continue
+                    rows = archive.read(key).splitlines()[start-1:end]
+                    print('LINES', name.split('/')[-1], start, ''.join(f'{zlib.crc32(line):08x}' for line in rows))
+        PY
+
     - name: Build with Gradle Wrapper
       run: ./gradlew youerJar
 

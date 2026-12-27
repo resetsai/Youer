@@ -1941,8 +1941,8 @@
                      this.player.wonGame = false;
 -                    this.player = this.server.getPlayerList().respawn(this.player, true, Entity.RemovalReason.CHANGED_DIMENSION);
 +                    this.player.respawn$reason = org.bukkit.event.player.PlayerRespawnEvent.RespawnReason.END_PORTAL; // Youer
-+                    this.player = this.server.getPlayerList().respawn(this.player, true, Entity.RemovalReason.CHANGED_DIMENSION); // CraftBukkit
-+                    if (this.processedDisconnect || this.player.isRemoved()) return;
++                    ServerPlayer returned = this.server.getPlayerList().respawn(this.player, true, Entity.RemovalReason.CHANGED_DIMENSION);
++                    if (this.processedDisconnect || this.player != returned || returned.isRemoved()) return;
                      CriteriaTriggers.CHANGED_DIMENSION.trigger(this.player, Level.END, Level.OVERWORLD);
                  } else {
                      if (this.player.getHealth() > 0.0F) {
@@ -1950,8 +1950,9 @@
                      }
 -
 +                    this.player.respawn$reason = org.bukkit.event.player.PlayerRespawnEvent.RespawnReason.DEATH; // Youer
-                     this.player = this.server.getPlayerList().respawn(this.player, false, Entity.RemovalReason.KILLED);
-+                    if (this.processedDisconnect || this.player.isRemoved()) return;
+-                    this.player = this.server.getPlayerList().respawn(this.player, false, Entity.RemovalReason.KILLED);
++                    ServerPlayer returned = this.server.getPlayerList().respawn(this.player, false, Entity.RemovalReason.KILLED);
++                    if (this.processedDisconnect || this.player != returned || returned.isRemoved()) return;
                      if (this.server.isHardcore()) {
 -                        this.player.setGameMode(GameType.SPECTATOR);
 -                        this.player.level().getGameRules().getRule(GameRules.RULE_SPECTATORSGENERATECHUNKS).set(false, this.server);

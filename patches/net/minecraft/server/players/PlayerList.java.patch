@@ -680,7 +680,7 @@
          UUID uuid = p_295670_.getId();
          Set<ServerPlayer> set = Sets.newIdentityHashSet();
  
-@@ -434,49 +_,98 @@
+@@ -434,49 +_,99 @@
          }
  
          return !set.isEmpty();
@@ -690,7 +690,7 @@
      }
  
      public ServerPlayer respawn(ServerPlayer p_11237_, boolean p_11238_, Entity.RemovalReason p_348558_) {
-+        if (p_11237_.youer$respawning != null || p_11237_.youer$transfer != null
++        if (p_11237_.youer$deferRespawn() || p_11237_.youer$respawning != null || p_11237_.youer$transfer != null
 +                || p_11237_.connection.player != p_11237_ || p_11237_.connection.isDisconnected()) return p_11237_;
 +        try (var admission = new com.mohistmc.youer.chunk.PlayerTransfer.Respawn(p_11237_)) {
 +            return this.youer$respawn(p_11237_, p_11238_, p_348558_, admission);
@@ -781,6 +781,7 @@
          serverplayer.setHealth(serverplayer.getHealth());
 +        net.neoforged.neoforge.attachment.AttachmentSync.syncInitialPlayerAttachments(serverplayer);
 +        net.neoforged.neoforge.event.EventHooks.firePlayerRespawnEvent(serverplayer, p_11238_);
++        if (serverplayer.connection.player != serverplayer || serverplayer.connection.isDisconnected()) return serverplayer;
 +        // Paper start - Add PlayerPostRespawnEvent
 +        boolean isBedSpawn = false;
 +        // Paper end - Add PlayerPostRespawnEvent
