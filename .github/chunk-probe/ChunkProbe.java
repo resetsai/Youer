@@ -139,6 +139,56 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
 
     private void startProbe() {
         world = Bukkit.getWorlds().get(0);
+        if ("legacy".equals(phase) || Boolean.getBoolean("youer.probe.migrate")) checkMigration();
+        else runMain();
+    }
+
+    private void checkMigration() {
+        // Old and new processes share only the save. Exercise a separate pair of regions.
+        boolean legacy = "legacy".equals(phase);
+        require(world.loadChunk(95, 96, true) && world.loadChunk(96, 96, true), "Cannot open migration sample");
+        var chunk = world.getChunkAt(95, 96);
+        var values = chunk.getPersistentDataContainer();
+        var key = new NamespacedKey(this, "migration");
+        var entityKey = new NamespacedKey(this, "migration_entity");
+        var lamp = world.getBlockAt(1535, 100, 1542);
+        var neighbour = world.getBlockAt(1536, 100, 1542);
+        var marker = world.getBlockAt(1534, 99, 1542);
+        if (legacy) {
+            var entity = world.spawn(new Location(world, 1534.5, 107, 1542.5), ArmorStand.class);
+            entity.setGravity(false);
+            entity.setPersistent(true);
+            values.set(key, PersistentDataType.INTEGER, 41);
+            values.set(entityKey, PersistentDataType.STRING, entity.getUniqueId().toString());
+            lamp.setType(Material.SEA_LANTERN);
+        }
+        later(30, () -> {
+            require(lamp.getType() == Material.SEA_LANTERN && neighbour.getLightFromBlocks() == 14,
+                    "Migration lost boundary light " + neighbour.getLightFromBlocks());
+            String uuid = values.get(entityKey, PersistentDataType.STRING);
+            require(uuid != null && Arrays.stream(chunk.getEntities()).filter(e -> e instanceof ArmorStand
+                    && e.getUniqueId().toString().equals(uuid)).count() == 1, "Migration lost or duplicated entity");
+            require(Integer.valueOf(legacy || write ? 41 : 42).equals(values.get(key, PersistentDataType.INTEGER)),
+                    "Migration lost chunk persistent data");
+            getLogger().info("CHUNK_PROBE MIGRATION " + phase);
+            if (legacy) {
+                world.save();
+                complete();
+                return;
+            }
+            if (write) {
+                values.set(key, PersistentDataType.INTEGER, 42);
+                marker.setType(Material.GOLD_BLOCK);
+            } else {
+                require(marker.getType() == Material.GOLD_BLOCK, "Cannot modify migrated chunk");
+            }
+            world.unloadChunkRequest(95, 96);
+            world.unloadChunkRequest(96, 96);
+            runMain();
+        });
+    }
+
+    private void runMain() {
         if (Boolean.getBoolean("youer.probe.releases")) extraWorld();
         start = System.nanoTime();
         List<CompletableFuture<Chunk>> reads = new ArrayList<>();

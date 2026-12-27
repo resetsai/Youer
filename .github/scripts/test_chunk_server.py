@@ -1,4 +1,4 @@
-"""Run two boots of the packaged server in one isolated, throwaway save."""
+"""Boot disposable servers, optionally migrating an original Youer save to the new backend."""
 import argparse
 import os
 from pathlib import Path
@@ -19,7 +19,7 @@ def write(root, name, contents):
     target.write_text(contents, encoding="utf-8")
 
 
-def boot(root, phase, port, releases):
+def boot(root, phase, port, releases, migrate=False):
     client_error = None
     log = root / (phase + ".log")
     with log.open("wb") as stream:
@@ -28,6 +28,7 @@ def boot(root, phase, port, releases):
             "-Djava.awt.headless=true", "-Dterminal.jline=false", "-Dterminal.ansi=false",
             "-Dyouer.moonrise=true", "-Duser.language=en", "-Duser.country=US", "-Dyouer.verifyChunkTicks=true",
             "-Djdk.net.hosts.file=" + str(root / "hosts"),
+            "-Dyouer.probe.migrate=" + str(migrate).lower(),
             "-Dyouer.probe.releases=" + str(releases).lower(),
             "-Dyouer.probe.phase=" + phase, "-jar", "server.jar", "nogui",
         ], cwd=root, stdin=subprocess.PIPE, stdout=stream, stderr=subprocess.STDOUT,
@@ -65,6 +66,10 @@ def boot(root, phase, port, releases):
             print(line[:300])
     events = [line.split("CHUNK_PROBE MOD ")[1].strip() for line in markers if "CHUNK_PROBE MOD " in line]
     required = {"INIT", "LOAD", "LIGHT", "TICKET", "SAVE", "UNLOAD", "PREGEN", "EXPIRE", "EARLY", "IO"}
+    if phase == "legacy":
+        required.clear()
+    elif migrate:
+        required.add("MIGRATE")
     if releases:
         required.add("MODERNFIX")
     if phase == "read":
@@ -73,11 +78,12 @@ def boot(root, phase, port, releases):
     if (process.returncode != 0 or f"CHUNK_PROBE PASS {phase}" not in output
             or client_error is not None or (phase == "write" and "CHUNK_PROBE PLAYER" not in output)
             or required.difference(events) or any(event.startswith("FAIL") for event in events)
-            or "Moonrise chunk scheduler, region I/O and Starlight enabled" not in output
+            or (phase != "legacy" and "Moonrise chunk scheduler, region I/O and Starlight enabled" not in output)
+            or (migrate and f"CHUNK_PROBE MIGRATION {phase}" not in output)
             or any(error in output for error in (
                 "CHUNK_PROBE FAIL", "Exception stopping the server", "Failed to save chunk",
                 "Failed to save level", "Exception in server tick loop", "Failed to write chunk",
-                "Failed to read chunk", "Could not save data", "Mixin apply failed",
+                "Failed to read chunk", "Could not save data", "Mixin apply failed", "Incomplete region flush",
             ))):
         print(output[:1500], output[-12000:])
         for marker in ('"Server thread"', 'CHUNK_PROBE FAIL', 'Failed to start the minecraft server', 'Exception in server tick loop'):
@@ -95,6 +101,7 @@ def main():
     parser.add_argument("--accept-eula", required=True, action="store_true",
                         help="You must have agreed to https://aka.ms/MinecraftEULA")
     parser.add_argument("--releases", action="store_true", help="Include pinned Multiverse-Core and ModernFix distributions")
+    parser.add_argument("--legacy", type=Path, help="Original server jar or extracted artifact for a save migration test")
     parser.add_argument("server", type=Path)
     parser.add_argument("plugin", type=Path)
     args = parser.parse_args()
@@ -136,12 +143,28 @@ spawn-animals=false
         write(root, "youer-config/youer.yml",
               "youer:\n  lang: en_US\n  show_logo: false\n  check_update: false\n")
         write(root, "bukkit.yml", "settings:\n  allow-end: false\n")
-        boot(root, "write", port, args.releases)
+        if args.legacy:
+            original = args.legacy
+            if original.is_dir():
+                original, = original.rglob("*-server.jar")
+            old = root / "legacy"
+            old.mkdir()
+            for item in ("eula.txt", "hosts", "server.properties", "bukkit.yml", "config/neoforge-server.toml",
+                         "youer-config/youer.yml", "plugins/ChunkProbe.jar"):
+                (old / item).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(root / item, old / item)
+            shutil.copyfile(original, old / "server.jar")
+            boot(old, "legacy", port, False, True)
+            for region in ("region/r.2.3.mca", "region/r.3.3.mca", "entities/r.2.3.mca"):
+                if (old / "async-ci" / region).stat().st_size <= 8192:
+                    raise SystemExit(f"Empty migration file {region}")
+            shutil.copytree(old / "async-ci", root / "async-ci")
+        boot(root, "write", port, args.releases, bool(args.legacy))
         for region in ("r.1.2.mca", "r.2.2.mca"):
             file = root / "async-ci/region" / region
             if not file.exists() or file.stat().st_size <= 8192:
                 raise SystemExit(f"Missing generated region {region}")
-        boot(root, "read", port, args.releases)
+        boot(root, "read", port, args.releases, bool(args.legacy))
 
 
 if __name__ == "__main__":

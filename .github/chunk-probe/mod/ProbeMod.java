@@ -96,7 +96,17 @@ public final class ProbeMod {
         mark("UNLOAD");
     }
 
+    private boolean migrated;
     private void read(ChunkDataEvent.Load event) {
+        if (!migrated && Boolean.getBoolean("youer.probe.migrate") && event.getChunk() instanceof LevelChunk
+                && event.getChunk().getPos().x == 95 && event.getChunk().getPos().z == 96
+                && event.getLevel() instanceof ServerLevel level && level.dimension().equals(Level.OVERWORLD)) {
+            migrated = true;
+            var nbt = event.getData();
+            boolean lighting = WRITE ? !nbt.contains("starlight.light_version") && !event.getChunk().isLightCorrect()
+                    : nbt.getInt("starlight.light_version") == 9 && !nbt.getBoolean("isLightOn") && event.getChunk().isLightCorrect();
+            mark(lighting && nbt.contains("ChunkBukkitValues") ? "MIGRATE" : "FAIL migrated NBT");
+        }
         if (!WRITE && target(event)) {
             var nbt = event.getData();
             boolean ok = nbt.getInt("starlight.light_version") == 9

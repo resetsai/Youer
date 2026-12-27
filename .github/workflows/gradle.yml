@@ -58,18 +58,12 @@ jobs:
     - name: Check packaged server for reporting integrations
       run: python3 .github/scripts/check_server_reporting.py projects/youer/build/libs/*-server.jar
 
-    - name: Test async chunks and lighting on a disposable server
-      if: >-
-        inputs.test_server ||
-        (github.event_name == 'push' && contains(github.event.head_commit.message, 'Test-Server: ephemeral'))
-      timeout-minutes: 12
-      run: |
-        ./gradlew --no-configuration-cache -I .github/chunk-probe/probe.gradle :youer:chunkProbeJar
-        python3 .github/scripts/test_chunk_server.py --accept-eula --releases projects/youer/build/libs/*-server.jar projects/youer/build/probe/ChunkProbe.jar
-
     - name: Fetch the unmodified Youer baseline (bd845b6c)
       if: >-
+        inputs.test_server || (github.event_name == 'push' && contains(github.event.head_commit.message, 'Test-Server: ephemeral')) ||
         inputs.benchmark || (github.event_name == 'push' && contains(github.event.head_commit.message, 'Benchmark-Server: ephemeral'))
+      id: fetch_original
+      continue-on-error: true
       uses: actions/download-artifact@v5
       with:
         name: Youer-1.21.1-server
@@ -77,15 +71,62 @@ jobs:
         run-id: 52111685172
         path: ${{ runner.temp }}/original
 
+    - name: Check out pinned original baseline if the artifact has expired
+      if: steps.fetch_original.outcome == 'failure'
+      uses: actions/checkout@v6
+      with:
+        persist-credentials: false
+        ref: bd845b6c39f225f15e9c7e9c306122712e39193c
+        path: .ci-original
+
+    - name: Rebuild the original baseline from source
+      if: steps.fetch_original.outcome == 'failure'
+      working-directory: .ci-original
+      run: |
+        chmod +x ./gradlew
+        ./gradlew setup
+        ./gradlew youerJar
+        mkdir -p "$RUNNER_TEMP/original"
+        cp projects/youer/build/libs/*-server.jar "$RUNNER_TEMP/original/"
+
+    - name: Test async chunks and lighting on a disposable server
+      if: >-
+        inputs.test_server ||
+        (github.event_name == 'push' && contains(github.event.head_commit.message, 'Test-Server: ephemeral'))
+      timeout-minutes: 12
+      run: |
+        ./gradlew --no-configuration-cache -I .github/chunk-probe/probe.gradle :youer:chunkProbeJar
+        python3 .github/scripts/test_chunk_server.py --accept-eula --releases --legacy "$RUNNER_TEMP/original" projects/youer/build/libs/*-server.jar projects/youer/build/probe/ChunkProbe.jar
+
     - name: Fetch the corrected classic baseline (d1968c07)
       if: >-
         inputs.benchmark || (github.event_name == 'push' && contains(github.event.head_commit.message, 'Benchmark-Server: ephemeral'))
+      id: fetch_fixed
+      continue-on-error: true
       uses: actions/download-artifact@v5
       with:
         name: Youer-1.21.1-server
         github-token: ${{ github.token }}
         run-id: 52121841301
         path: ${{ runner.temp }}/fixed
+
+    - name: Check out pinned fixed baseline if the artifact has expired
+      if: steps.fetch_fixed.outcome == 'failure'
+      uses: actions/checkout@v6
+      with:
+        persist-credentials: false
+        ref: d1968c07493aba7a0d336fcdaa8d4fcc256b3eb3
+        path: .ci-fixed
+
+    - name: Rebuild the fixed baseline from source
+      if: steps.fetch_fixed.outcome == 'failure'
+      working-directory: .ci-fixed
+      run: |
+        chmod +x ./gradlew
+        ./gradlew setup
+        ./gradlew youerJar
+        mkdir -p "$RUNNER_TEMP/fixed"
+        cp projects/youer/build/libs/*-server.jar "$RUNNER_TEMP/fixed/"
 
     - name: Compare chunk workloads on the same runner
       if: >-
