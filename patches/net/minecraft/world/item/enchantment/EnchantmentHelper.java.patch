@@ -8,10 +8,12 @@
  import com.mojang.datafixers.util.Pair;
  import it.unimi.dsi.fastutil.objects.Object2IntMap.Entry;
  import java.util.ArrayList;
-@@ -47,7 +_,19 @@
+@@ -47,7 +_,21 @@
  import org.apache.commons.lang3.mutable.MutableObject;
  
  public class EnchantmentHelper {
++    private static final EquipmentSlot[] YOUER_EQUIPMENT_SLOTS = EquipmentSlot.values();
++
 +    /**
 +     * @deprecated Neo: Use {@link #getTagEnchantmentLevel(Holder, ItemStack)} for NBT enchantments, or {@link ItemStack#getEnchantmentLevel(Holder)} for gameplay.
 +     */
@@ -52,16 +54,9 @@
              if (itemenchantments != null && !itemenchantments.isEmpty()) {
                  EnchantedItemInUse enchantediteminuse = new EnchantedItemInUse(p_44852_, p_345566_, p_345792_);
  
-@@ -147,6 +_,8 @@
- 
-+    private static final EquipmentSlot[] YOUER_EQUIPMENT_SLOTS = EquipmentSlot.values();
-+
-     private static void runIterationOnEquipment(LivingEntity p_344171_, EnchantmentHelper.EnchantmentInSlotVisitor p_343067_) {
+@@ -149,1 +_,1 @@
 -        for (EquipmentSlot equipmentslot : EquipmentSlot.values()) {
 +        for (EquipmentSlot equipmentslot : YOUER_EQUIPMENT_SLOTS) {
-             runIterationOnItem(p_344171_.getItemBySlot(equipmentslot), equipmentslot, p_344171_, p_343067_);
-         }
-     }
 @@ -325,7 +_,13 @@
          return Math.max(0, mutablefloat.intValue());
      }
