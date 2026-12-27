@@ -182,6 +182,27 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
         }, failed);
         var peer = world.spawn(new Location(world, 134.5, 90, 136.5), ArmorStand.class);
         peer.setGravity(false);
+        peer.setRemainingAir(173);
+        require(peer.getRemainingAir() == 173, "Air update without listener failed");
+        var air = new org.bukkit.event.Listener() {
+            @EventHandler public void update(org.bukkit.event.entity.EntityAirChangeEvent event) {
+                if (event.getEntity() == peer) {
+                    if (event.getAmount() == 172) event.setCancelled(true);
+                    if (event.getAmount() == 171) event.setAmount(169);
+                }
+            }
+        };
+        Bukkit.getPluginManager().registerEvents(air, this);
+        try {
+            peer.setRemainingAir(172);
+            require(peer.getRemainingAir() == 173, "Air cancellation ignored");
+            peer.setRemainingAir(171);
+            require(peer.getRemainingAir() == 169, "Air edit ignored");
+        } finally {
+            org.bukkit.event.HandlerList.unregisterAll(air);
+        }
+        peer.setRemainingAir(171);
+        require(peer.getRemainingAir() == 171, "Removed listener received update");
         var other = peer.getScheduler();
         for (boolean reverse : new boolean[]{false, true}) {
             var a = reverse ? other : scheduler;

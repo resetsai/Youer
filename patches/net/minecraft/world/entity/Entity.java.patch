@@ -1350,18 +1350,16 @@
      }
  
      public int getAirSupply() {
-@@ -2336,7 +_,22 @@
+@@ -2336,7 +_,20 @@
      }
  
      public void setAirSupply(int p_20302_) {
 -        this.entityData.set(DATA_AIR_SUPPLY_ID, p_20302_);
 +        // CraftBukkit start
-+        if (!AsyncCatcher.catchAsync()) {
++        if (this.valid && !AsyncCatcher.catchAsync()
++                && org.bukkit.event.entity.EntityAirChangeEvent.getHandlerList().getRegisteredListeners().length != 0) {
 +            org.bukkit.event.entity.EntityAirChangeEvent event = new org.bukkit.event.entity.EntityAirChangeEvent(this.getBukkitEntity(), p_20302_);
-+            // Suppress during worldgen
-+            if (this.valid) {
-+                event.getEntity().getServer().getPluginManager().callEvent(event);
-+            }
++            event.getEntity().getServer().getPluginManager().callEvent(event);
 +            if (event.isCancelled() && this.getAirSupply() != p_20302_) {
 +                this.entityData.markDirty(Entity.DATA_AIR_SUPPLY_ID);
 +                return;
@@ -1739,6 +1737,13 @@
          return this.fluidHeight.getDouble(p_204037_);
      }
  
+@@ -3254,3 +_,5 @@
+     public void setDeltaMovement(double p_20335_, double p_20336_, double p_20337_) {
+-        this.setDeltaMovement(new Vec3(p_20335_, p_20336_, p_20337_));
++        // Keep negative zero and non-finite inputs bit-for-bit, and still invoke mod overrides.
++        this.setDeltaMovement((Double.doubleToRawLongBits(p_20335_) | Double.doubleToRawLongBits(p_20336_)
++                | Double.doubleToRawLongBits(p_20337_)) == 0L ? Vec3.ZERO : new Vec3(p_20335_, p_20336_, p_20337_));
+     }
 @@ -3307,7 +_,33 @@
          return this.getZ((2.0 * this.random.nextDouble() - 1.0) * p_20263_);
      }

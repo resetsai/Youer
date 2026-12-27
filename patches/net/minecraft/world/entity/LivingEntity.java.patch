@@ -398,7 +398,7 @@
              boolean flag = playerteam != null && scoreboard.addPlayerToTeam(this.getStringUUID(), playerteam);
              if (!flag) {
                  LOGGER.warn("Unable to add mob to team \"{}\" (that team probably doesn't exist)", s);
-@@ -762,17 +_,53 @@
+@@ -762,17 +_,54 @@
          if (p_21096_.contains("Brain", 10)) {
              this.brain = this.makeBrain(new Dynamic<>(NbtOps.INSTANCE, p_21096_.get("Brain")));
          }
@@ -433,6 +433,7 @@
 +    // CraftBukkit end
  
      protected void tickEffects() {
++        if (!this.activeEffects.isEmpty()) {
          Iterator<Holder<MobEffect>> iterator = this.activeEffects.keySet().iterator();
  
 +        isTickingEffects = true; // CraftBukkit
@@ -454,20 +455,24 @@
                          iterator.remove();
                          this.onEffectRemoved(mobeffectinstance);
                      }
-@@ -782,6 +_,17 @@
+@@ -782,6 +_,21 @@
              }
          } catch (ConcurrentModificationException concurrentmodificationexception) {
++        } finally {
++            isTickingEffects = false;
          }
-+        // CraftBukkit start
-+        isTickingEffects = false;
-+        for (ProcessableEffect e : effectsToProcess) {
-+            if (e.effect != null) {
-+                addEffect(e.effect, e.cause);
-+            } else {
-+                removeEffect(e.type, e.cause);
-+            }
 +        }
-+        effectsToProcess.clear();
++        // CraftBukkit start
++        if (!effectsToProcess.isEmpty()) {
++            for (ProcessableEffect e : effectsToProcess) {
++                if (e.effect != null) {
++                    addEffect(e.effect, e.cause);
++                } else {
++                    removeEffect(e.type, e.cause);
++                }
++            }
++            effectsToProcess.clear();
++        }
 +        // CraftBukkit end
  
          if (this.effectsDirty) {
@@ -706,6 +711,11 @@
      protected void onEffectAdded(MobEffectInstance p_147190_, @Nullable Entity p_147191_) {
          this.effectsDirty = true;
          if (!this.level().isClientSide) {
+@@ -1040,3 +_,4 @@
+         Set<AttributeInstance> set = this.getAttributes().getAttributesToUpdate();
++        if (set.isEmpty()) return;
+ 
+         for (AttributeInstance attributeinstance : set) {
 @@ -1060,18 +_,84 @@
          }
      }
