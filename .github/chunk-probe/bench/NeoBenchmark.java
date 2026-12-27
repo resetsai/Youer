@@ -9,6 +9,8 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ChunkResult;
 import net.minecraft.server.level.ServerChunkCache;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.TicketType;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.chunk.ChunkAccess;
 import net.minecraft.world.level.chunk.status.ChunkStatus;
@@ -20,6 +22,7 @@ import net.neoforged.neoforge.event.tick.ServerTickEvent;
 @Mod("chunk_benchmark")
 public final class NeoBenchmark extends ChunkWorkload {
     private final MethodHandle future;
+    private final MethodHandle update;
     private ServerLevel level;
     private ServerChunkCache source;
 
@@ -27,6 +30,8 @@ public final class NeoBenchmark extends ChunkWorkload {
         // The fixture's access transformer exposes the non-blocking stage without patching any behavior.
         future = MethodHandles.lookup().findVirtual(ServerChunkCache.class, "getChunkFutureMainThread",
                 MethodType.methodType(CompletableFuture.class, int.class, int.class, ChunkStatus.class, boolean.class));
+        update = MethodHandles.lookup().findVirtual(ServerChunkCache.class, "runDistanceManagerUpdates",
+                MethodType.methodType(boolean.class));
         NeoForge.EVENT_BUS.addListener(this::tickServer);
     }
 
@@ -34,6 +39,22 @@ public final class NeoBenchmark extends ChunkWorkload {
         level = event.getServer().overworld();
         source = level.getChunkSource();
         tick();
+    }
+
+    @Override protected void prepare(int x, int z) {
+        ChunkPos pos = new ChunkPos(x, z);
+        source.addRegionTicket(TicketType.FORCED, pos, 0, pos);
+    }
+    @Override protected void publish() {
+        try {
+            boolean changed = (boolean)update.invokeExact(source);
+        } catch (Throwable failure) {
+            throw new IllegalStateException(failure);
+        }
+    }
+    @Override protected void release(int x, int z) {
+        ChunkPos pos = new ChunkPos(x, z);
+        source.removeRegionTicket(TicketType.FORCED, pos, 0, pos);
     }
 
     @SuppressWarnings("unchecked")

@@ -24,6 +24,9 @@ public abstract class ChunkWorkload {
     private int failures;
 
     protected abstract void request(int x, int z, boolean urgent, Consumer<Boolean> completion);
+    protected void prepare(int x, int z) {}
+    protected void publish() {}
+    protected abstract void release(int x, int z);
     protected abstract boolean loaded(int x, int z);
     protected abstract boolean hot(int x, int z);
     protected abstract boolean marker(int x, int z, boolean write);
@@ -62,6 +65,8 @@ public abstract class ChunkWorkload {
         void submit() {
             beforeGC = gcMillis();
             start = System.nanoTime();
+            for (int i = 0; i < unique; ++i) prepare(x(round, i), z(i));
+            publish();
             for (int i = 0; i < unique; ++i) {
                 send(i, i, false);
                 if ((i & 7) == 0) send(i, unique + i / 8, true);
@@ -79,12 +84,19 @@ public abstract class ChunkWorkload {
         }
 
         void validate() {
-            int bad = errors.get();
+            int callbackErrors = errors.get();
+            int absent = 0;
+            int missing = 0;
             boolean write = phase.equals("write");
             for (int i = 0; i < unique; ++i) {
                 int x = x(round, i), z = z(i);
-                if (!loaded(x, z) || !marker(x, z, write)) ++bad;
+                if (!loaded(x, z)) ++absent;
+                else if (!marker(x, z, write)) ++missing;
             }
+            for (int i = 0; i < unique; ++i) release(x(round, i), z(i));
+            int bad = callbackErrors + absent + missing;
+            if (bad != 0) report("validation phase=%s round=%d callback=%d absent=%d marker=%d",
+                    phase, round, callbackErrors, absent, missing);
             failures += bad;
             if (round < 0) {
                 report("warmup errors=%d", bad);

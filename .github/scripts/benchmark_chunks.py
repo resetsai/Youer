@@ -21,7 +21,8 @@ from test_chunk_server import write
 MC = "1.21.1"
 NEO = "21.1.269"
 AGENT = "Youer-Integration/1.0 (https://github.com/resetsai/Youer)"
-PAPER = "https://fill.papermc.io/v3/projects/paper/versions/" + MC
+PAPER_SHA = "39bd8c00b9e18de91dcabd3cc3dcfa5328685a53b7187a2f63280c22e2d287b9"
+PAPER = f"https://fill-data.papermc.io/v1/objects/{PAPER_SHA}/paper-{MC}-133.jar"
 PURPUR = "https://api.purpurmc.org/v2/purpur/1.21.1/2329"
 NEO_URL = f"https://maven.neoforged.net/releases/net/neoforged/neoforge/{NEO}/neoforge-{NEO}-installer.jar"
 ENABLED = "Moonrise chunk scheduler, region I/O and Starlight enabled"
@@ -44,7 +45,7 @@ def fetch(url):
 
 def download(url, path, digest):
     data = fetch(url)
-    algorithm = {32: "md5", 40: "sha1", 64: "sha256", 128: "sha512"}[len(digest)]
+    algorithm = "sha256"
     if hashlib.new(algorithm, data).hexdigest() != digest.lower():
         raise ValueError(f"{algorithm} mismatch for {url}")
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -54,14 +55,9 @@ def download(url, path, digest):
 
 def paperclip(root, flavor):
     if flavor == "paper":
-        builds = json.loads(fetch(PAPER + "/builds"))
-        selected = next(build for build in builds if build["channel"] == "STABLE")
-        jar = selected["downloads"]["server:default"]
-        if urllib.parse.urlsplit(jar["url"]).hostname != "fill-data.papermc.io":
-            raise ValueError(jar["url"])
-        download(jar["url"], root / "server.jar", jar["checksums"]["sha256"])
+        download(PAPER, root / "server.jar", PAPER_SHA)
     else:
-        download(PURPUR + "/download", root / "server.jar", "dc0026462cac76c869335feb43388a76")
+        download(PURPUR + "/download", root / "server.jar", "30403cf54f981f16e1403f172645e82d3e4a59ad6c9f1d8e98df99edb1f8ae4c")
     with zipfile.ZipFile(root / "server.jar") as archive:
         digest, url, filename = archive.read("META-INF/download-context").decode().strip().split()
         if (urllib.parse.urlsplit(url).hostname not in ("piston-data.mojang.com", "launcher.mojang.com")
@@ -71,7 +67,7 @@ def paperclip(root, flavor):
 
 
 def install_neo(root):
-    digest = fetch(NEO_URL + ".sha256").decode().strip().split()[0]
+    digest = "055acc0e97ab089923f47359a3d1395e11a5e571fe152ace0af1f27745d3696c"
     download(NEO_URL, root / "installer.jar", digest)
     result = subprocess.run(["java", "-jar", "installer.jar", "--installServer"], cwd=root,
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=400)
@@ -171,6 +167,9 @@ def run(root, launch, flavor, phase, args):
             process.stdin.close()
     output = log.read_text(encoding="utf-8", errors="replace")
     rows = parse(output)
+    for line in output.splitlines():
+        if "CHUNK_BENCH " in line:
+            print(line.split("CHUNK_BENCH ", 1)[1][:440])
     if (process.returncode or not rows or rows[-1]["kind"] != "done"
             or (flavor == "youer" and ENABLED not in output)
             or any(error in output for error in ("Exception stopping the server", "Failed to save chunk",

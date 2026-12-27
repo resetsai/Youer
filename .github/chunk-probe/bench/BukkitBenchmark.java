@@ -12,9 +12,21 @@ public final class BukkitBenchmark extends JavaPlugin {
         World world = Bukkit.getWorlds().get(0);
         ChunkWorkload workload = new ChunkWorkload() {
             @Override protected void request(int x, int z, boolean urgent, Consumer<Boolean> completion) {
-                world.getChunkAtAsync(x, z, true, urgent).whenComplete((chunk, error) ->
-                        completion.accept(error == null && chunk != null && chunk.getX() == x && chunk.getZ() == z
-                                && Bukkit.isPrimaryThread()));
+                world.getChunkAtAsync(x, z, true, urgent).whenComplete((chunk, error) -> {
+                    boolean valid = error == null && chunk != null && chunk.getX() == x && chunk.getZ() == z
+                            && Bukkit.isPrimaryThread();
+                    try {
+                        // Bukkit does not promise to keep a chunk resident after its callback returns.
+                        if (valid && !urgent) world.addPluginChunkTicket(x, z, BukkitBenchmark.this);
+                    } catch (RuntimeException failure) {
+                        valid = false;
+                    }
+                    completion.accept(valid);
+                });
+            }
+            @Override protected void release(int x, int z) {
+                world.removePluginChunkTicket(x, z, BukkitBenchmark.this);
+                world.unloadChunkRequest(x, z);
             }
             @Override protected boolean loaded(int x, int z) { return world.isChunkLoaded(x, z); }
             @Override protected boolean hot(int x, int z) {

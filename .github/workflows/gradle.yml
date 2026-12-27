@@ -90,7 +90,7 @@ jobs:
         python3 -u .github/scripts/benchmark_chunks.py --accept-eula \
           --youer projects/youer/build/libs/*-server.jar --fixtures projects/youer/build/benchmark \
           --original "$RUNNER_TEMP/original" --fixed "$RUNNER_TEMP/fixed" \
-          --servers youer paper purpur neoforge fixed original --rounds 3 --side 8
+          --servers youer paper purpur neoforge fixed original --rounds 5 --side 10
 
     - name: Preserve benchmark samples
       if: always() && hashFiles('benchmark-results.json') != ''
