@@ -1551,7 +1551,7 @@ public final class CraftServer implements Server {
 
         ServerLevel handle = ((CraftWorld) world).getHandle();
 
-        if (this.console.getLevel(handle.dimension()) != handle || handle.youer$unloaded
+        if (this.console.getLevel(handle.dimension()) != handle || handle.youer$unloaded || handle.youer$checkingUnload
                 || handle.youer$transfers != 0 || net.minecraft.world.entity.Entity.PendingTransfer.involves(handle)
                 || handle.youer$saveStage != ServerLevel.SaveStage.IDLE) {
             return false;
@@ -1566,9 +1566,18 @@ public final class CraftServer implements Server {
         }
 
         WorldUnloadEvent e = new WorldUnloadEvent(handle.getWorld());
-        this.pluginManager.callEvent(e);
+        handle.youer$checkingUnload = true;
+        try {
+            this.pluginManager.callEvent(e);
+        } finally {
+            handle.youer$checkingUnload = false;
+        }
 
-        if (e.isCancelled()) {
+        // A plugin can transfer a player to this world from the unload callback.
+        if (e.isCancelled() || this.console.getLevel(handle.dimension()) != handle || handle.youer$unloaded
+                || !handle.players().isEmpty() || handle.youer$transfers != 0
+                || net.minecraft.world.entity.Entity.PendingTransfer.involves(handle)
+                || handle.youer$saveStage != ServerLevel.SaveStage.IDLE) {
             return false;
         }
 

@@ -41,7 +41,16 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
     private boolean joined, reached, firstSent, lastSent, firstDropped, ticking, sawSpawnCheck;
 
     private World warpWorld;
-    private int warpStep, worldChanges, warpTeleports;
+    private int warpStep, worldChanges, warpTeleports, warpLogins, warpJoins;
+    private org.bukkit.entity.Player unloadingPlayer;
+
+    @EventHandler public void duringUnload(org.bukkit.event.world.WorldUnloadEvent event) {
+        if (unloadingPlayer == null || event.getWorld() != warpWorld) return;
+        var player = unloadingPlayer;
+        unloadingPlayer = null;
+        require(!Bukkit.unloadWorld(warpWorld, false), "Recursive unload was admitted");
+        require(player.teleport(new Location(warpWorld, 7.5, 90, 7.5)), "Approved transfer failed");
+    }
 
     private void prepareWarp() {
         warpWorld = Bukkit.createWorld(new org.bukkit.WorldCreator("probe-warp").type(org.bukkit.WorldType.FLAT)
@@ -90,7 +99,9 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
             warpStep = 4;
             later(1, () -> {
                 checkOwner(player, world, warpWorld);
-                require(player.teleport(new Location(warpWorld, 7.5, 90, 7.5)), "Approved transfer failed");
+                unloadingPlayer = player;
+                require(!Bukkit.unloadWorld(warpWorld, false) && unloadingPlayer == null
+                        && Bukkit.getWorld(warpWorld.getUID()) == warpWorld, "World closed under a transfer");
                 checkOwner(player, warpWorld, world);
                 require(worldChanges == 1 && warpTeleports == 2 && !badThread, "Wrong change event count");
                 warpStep = 5;
@@ -109,6 +120,12 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
 
     @EventHandler public void spawn(org.spigotmc.event.player.PlayerSpawnLocationEvent event) {
         if (event.getPlayer().getName().equals("WarpCI")) {
+            ++warpLogins;
+            var id = event.getPlayer().getUniqueId();
+            require(Bukkit.getPlayer(id) == null && Bukkit.getPlayerExact("WarpCI") == null
+                    && world.getEntity(id) == null && warpWorld.getEntity(id) == null
+                    && world.getPlayers().stream().noneMatch(player -> player.getUniqueId().equals(id)),
+                    "Previous rejected player was still registered");
             event.setSpawnLocation(new Location(world, 136.5, -60, 136.5));
         }
         if (event.getPlayer().getName().equals("ChunkCI")) {
@@ -127,6 +144,7 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
 
     @EventHandler public void join(org.bukkit.event.player.PlayerJoinEvent event) {
         if (event.getPlayer().getName().equals("WarpCI")) {
+            require(warpLogins == 2 && ++warpJoins == 1, "Rejected player reached PlayerJoinEvent");
             var player = event.getPlayer();
             player.getInventory().setItem(3, new org.bukkit.inventory.ItemStack(Material.DIAMOND, 2));
             later(12, () -> {

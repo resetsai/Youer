@@ -60,7 +60,7 @@ public final class ProbeMod {
     private boolean shuttingDown;
     private volatile java.util.concurrent.CompletableFuture<?> firstClosingLight, secondClosingLight;
     private int closingCallbacks;
-    private int playerTransfers;
+    private int playerLogins, playerTransfers;
     private static final DeferredRegister<AttachmentType<?>> TYPES =
             DeferredRegister.create(NeoForgeRegistries.ATTACHMENT_TYPES, "youer_probe");
     private static final Supplier<AttachmentType<Integer>> TOKEN = TYPES.register("token",
@@ -187,6 +187,13 @@ public final class ProbeMod {
         });
         bus.addListener((net.neoforged.neoforge.event.entity.EntityJoinLevelEvent event) -> {
             var owner = event.getEntity();
+            if (owner instanceof net.minecraft.server.level.ServerPlayer player && player.getGameProfile().getName().equals("WarpCI")
+                    && event.getLevel().dimension().equals(Level.OVERWORLD)) {
+                if (++playerLogins == 1) {
+                    event.setCanceled(true);
+                    mark("LOGIN_DENY");
+                } else mark(playerLogins == 2 ? "LOGIN_ALLOW" : "FAIL duplicate login");
+            }
             if (owner instanceof net.minecraft.server.level.ServerPlayer player && player.getGameProfile().getName().equals("WarpCI")
                     && !event.getLevel().dimension().equals(Level.OVERWORLD)) {
                 if (player.serverLevel() != probedLevel || probedLevel.getEntity(player.getUUID()) != player) {

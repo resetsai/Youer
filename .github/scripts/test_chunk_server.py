@@ -13,7 +13,7 @@ import time
 import zipfile
 
 from check_regions import check_transfer, check_world_transfer, check_stale_edge
-from chunk_client import walk, warp
+from chunk_client import walk, warp, rejected_login
 from server_artifacts import install_releases
 
 
@@ -50,6 +50,7 @@ def boot(root, phase, port, releases, migrate=False):
                             while process.poll() is None and time.monotonic() < ready:
                                 match = re.search(rb"CHUNK_PROBE WARP_READY ([a-z0-9._:/-]+)", log.read_bytes())
                                 if match:
+                                    rejected_login(port)
                                     warp(port, match[1].decode("ascii"))
                                     break
                                 time.sleep(0.1)
@@ -89,7 +90,7 @@ def boot(root, phase, port, releases, migrate=False):
     if releases:
         required |= {"MODERNFIX", "LITHIUM", "DENY_TRAVEL", "DENY_JOIN", "DISCARD_JOIN"}
     if phase == "write":
-        required |= {"WATCH", "UNLIT", "REPAIR", "CANCEL", "NATIVE_LIGHT", "DRAIN_REPAIRS", "EDITED", "PLAYER_DENY", "PLAYER_ALLOW", "PLAYER_CHANGED"}
+        required |= {"WATCH", "UNLIT", "REPAIR", "CANCEL", "NATIVE_LIGHT", "DRAIN_REPAIRS", "EDITED", "LOGIN_DENY", "LOGIN_ALLOW", "PLAYER_DENY", "PLAYER_ALLOW", "PLAYER_CHANGED"}
         required.add("EDGE_SEEDED")
     if phase == "read":
         required |= {"READ", "DARK", "RELIT", "EDGE_RESTART"}
@@ -106,7 +107,7 @@ def boot(root, phase, port, releases, migrate=False):
                 errors.append(f"Expected one injected {operation} failure at {position}, saw {len(matches)}")
     if phase == "write":
         if "CHUNK_PROBE WARP_PASS" not in output or any(
-                events.count(label) != 1 for label in ("PLAYER_DENY", "PLAYER_ALLOW", "PLAYER_CHANGED")):
+                events.count(label) != 1 for label in ("LOGIN_DENY", "LOGIN_ALLOW", "PLAYER_DENY", "PLAYER_ALLOW", "PLAYER_CHANGED")):
             errors.append("Unexpected player transfer callbacks")
         relights = [line for line in output.splitlines() if "Relight callback failed at " in line]
         if len(relights) != 1 or "[23, 10]" not in relights[0] or "injected fixture relight callback failure" not in output:

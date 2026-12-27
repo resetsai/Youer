@@ -144,13 +144,14 @@
  
  public class ServerLevel extends Level implements WorldGenLevel {
      public static final BlockPos END_SPAWN_POINT = new BlockPos(100, 50, 0);
-@@ -184,6 +_,13 @@
+@@ -184,6 +_,14 @@
      public final PersistentEntitySectionManager<Entity> entityManager;
      private final GameEventDispatcher gameEventDispatcher;
      public boolean noSave;
 +    // Youer - persistent ephemeral-world flag; survives the shutdown force-save that clears noSave
 +    public boolean youerNoSave;
 +    public volatile boolean youer$unloaded;
++    public boolean youer$checkingUnload;
 +    public int youer$transfers;
 +    // Tick-thread ownership. Another dimension can still save during this world's callbacks.
 +    public enum SaveStage { IDLE, WORLD, CHUNKS, HOLDER }
@@ -944,7 +945,7 @@
          }
  
          this.getChunkSource().getDataStorage().save();
-@@ -870,23 +_,55 @@
+@@ -870,23 +_,60 @@
          return list.isEmpty() ? null : list.get(this.random.nextInt(list.size()));
      }
  
@@ -998,10 +999,15 @@
 +    }
 +    // CraftBukkit end
 +
++    public final boolean youer$hasPlayer(ServerPlayer player) {
++        return !player.isRemoved() && player.level() == this && this.getEntity(player.getId()) == player
++                && this.getEntity(player.getUUID()) == player;
++    }
++
      public void addNewPlayer(ServerPlayer p_8835_) {
          this.addPlayer(p_8835_);
      }
-@@ -896,6 +_,10 @@
+@@ -896,6 +_,12 @@
      }
  
      private void addPlayer(ServerPlayer p_8854_) {
@@ -1009,8 +1015,10 @@
 +        if (transfer != null) {
 +            if (!transfer.consume(this)) return;
 +        } else if (net.neoforged.neoforge.common.NeoForge.EVENT_BUS.post(new net.neoforged.neoforge.event.entity.EntityJoinLevelEvent(p_8854_, this)).isCanceled()) return;
++        if (this.youer$unloaded || p_8854_.isRemoved() || p_8854_.level() != this) return;
          Entity entity = this.getEntities().get(p_8854_.getUUID());
          if (entity != null) {
++            if (transfer != null || entity == p_8854_ || !(entity instanceof ServerPlayer)) return;
              LOGGER.warn("Force-added player with duplicate UUID {}", p_8854_.getUUID());
 @@ -903,15 +_,68 @@
              this.removePlayerImmediately((ServerPlayer)entity, Entity.RemovalReason.DISCARDED);
@@ -1019,7 +1027,7 @@
 -        this.entityManager.addNewEntity(p_8854_);
 +        if (!this.entityManager.addNewEntityWithoutEvent(p_8854_)) return;
 +        p_8854_.onAddedToLevel();
-+        if (transfer != null) transfer.attached(this);
++        if (transfer != null && this.youer$hasPlayer(p_8854_)) transfer.attached(this);
      }
  
      private boolean addEntity(Entity p_8873_) {

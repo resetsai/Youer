@@ -196,7 +196,7 @@
          servergamepacketlistenerimpl.send(new ClientboundUpdateRecipesPacket(this.server.getRecipeManager().getOrderedRecipes()));
          this.sendPlayerPermissionLevel(p_11263_);
          p_11263_.getStats().markAllDirty();
-@@ -214,25 +_,97 @@
+@@ -214,25 +_,98 @@
              mutablecomponent = Component.translatable("multiplayer.player.joined.renamed", p_11263_.getDisplayName(), s);
          }
  
@@ -222,7 +222,16 @@
 +
 +        // Paper start - Fire PlayerJoinEvent when Player is actually ready; correctly register player BEFORE PlayerJoinEvent, so the entity is valid and doesn't require tick delay hacks
 +        p_11263_.supressTrackerForLogin = true;
-         serverlevel1.addNewPlayer(p_11263_);
+-        serverlevel1.addNewPlayer(p_11263_);
++        boolean admitted = false;
++        try {
++            serverlevel1.addNewPlayer(p_11263_);
++            admitted = serverlevel1.youer$hasPlayer(p_11263_) && p_11262_.isConnected()
++                    && !servergamepacketlistenerimpl.processedDisconnect;
++        } finally {
++            if (!admitted) this.youer$rejectLogin(p_11263_, servergamepacketlistenerimpl);
++        }
++        if (!admitted) return;
 -        this.server.getCustomBossEvents().onPlayerConnect(p_11263_);
 +        this.server.getCustomBossEvents().onPlayerConnect(p_11263_); // see commented out section below worldserver.addPlayerJoin(entityplayer);
 +        this.mountSavedVehicle(p_11263_, serverlevel1, optional1);
@@ -277,15 +286,8 @@
 +
 +        // p_11263_.refreshEntityData(p_11263_); // CraftBukkit - BungeeCord#2321, send complete data to self on spawn
 +
++        serverlevel1 = p_11263_.serverLevel();
 +        this.sendLevelInfo(p_11263_, serverlevel1);
-+
-+        // CraftBukkit start - Only add if the player wasn't moved in the event
-+        if (p_11263_.level() == serverlevel1 && !serverlevel1.players().contains(p_11263_)) {
-+            serverlevel1.addNewPlayer(p_11263_);
-+            this.server.getCustomBossEvents().onPlayerConnect(p_11263_);
-+        }
-+        serverlevel1 = p_11263_.serverLevel(); // CraftBukkit - Update in case join event changed it
-+        // CraftBukkit end
 +
          this.sendActivePlayerEffects(p_11263_);
          if (optional1.isPresent() && optional1.get().contains("RootVehicle", 10)) {
@@ -520,7 +522,7 @@
          this.server.getCustomBossEvents().onPlayerDisconnect(p_11287_);
          UUID uuid = p_11287_.getUUID();
          ServerPlayer serverplayer = this.playersByUUID.get(uuid);
-@@ -376,13 +_,68 @@
+@@ -376,13 +_,90 @@
              this.advancements.remove(uuid);
          }
  
@@ -545,6 +547,28 @@
 +
 +        quitMessage = playerQuitEvent.quitMessage();
 +    }
++
++    private void youer$rejectLogin(ServerPlayer player, ServerGamePacketListenerImpl connection) {
++        player.supressTrackerForLogin = false;
++        this.players.removeIf(current -> current == player);
++        String name = player.getScoreboardName().toLowerCase(java.util.Locale.ROOT);
++        if (this.playersByName.get(name) == player) this.playersByName.remove(name);
++        UUID id = player.getUUID();
++        if (this.playersByUUID.get(id) == player) {
++            this.playersByUUID.remove(id);
++            this.stats.remove(id);
++            this.advancements.remove(id);
++        }
++        try {
++            ServerLevel owner = player.serverLevel();
++            if (owner.getEntity(id) == player) owner.removePlayerImmediately(player, Entity.RemovalReason.DISCARDED);
++            player.getAdvancements().stopListening();
++            player.retireScheduler();
++        } finally {
++            connection.youer$abortAdmission(false);
++        }
++    }
++
 +
 +    // Mohist start
 +    public final AtomicReference<ServerPlayer> youer$canPlayerLogin$entity = new AtomicReference<>(null);

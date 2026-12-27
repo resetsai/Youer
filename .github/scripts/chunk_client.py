@@ -221,6 +221,24 @@ def walk(port):
         raise TimeoutError(f"Movement timed out {pairs=} {steps=} {location=} {centers=} chunks={len(loaded)} unloaded={len(unloaded)}")
 
 
+def rejected_login(port):
+    """The mod refuses only the first admission for this identity."""
+    with session(port, "WarpCI", uuid.UUID("249e9798-a268-48d0-b008-abeb02a2b11c"), 3) as (_, send, receive):
+        until = time.monotonic() + 15
+        while time.monotonic() < until:
+            kind, payload = receive()
+            if kind in (0x27, 0x47) or b"CHUNK_PROBE_WARP_START" in payload:
+                raise AssertionError("Rejected player entered the world")
+            if kind == 0x1D:
+                if b"multiplayer.disconnect.invalid_player_data" not in payload:
+                    raise AssertionError(f"Unexpected rejection {payload[:220]!r}")
+                print("CHUNK_CLIENT LOGIN_DENIED no chunks", flush=True)
+                return
+            if kind == 0x26:
+                send(0x18, payload)
+        raise TimeoutError("Missing world admission rejection")
+
+
 def warp(port, target):
     """Observe the actual respawn packets, centre, chunk and movement after a mod veto."""
     with session(port, "WarpCI", uuid.UUID("249e9798-a268-48d0-b008-abeb02a2b11c"), 3) as (client, send, receive):
