@@ -69,7 +69,7 @@ def boot(root, phase, port, releases, migrate=False):
                 "lithium" in line.lower() and any(word in line for word in ("Loaded", "WARN", "ERROR", "disabled"))):
             print(line[:300])
     events = [line.split("CHUNK_PROBE MOD ")[1].strip() for line in markers if "CHUNK_PROBE MOD " in line]
-    required = {"INIT", "LOAD", "LIGHT", "TICKET", "SAVE", "UNLOAD", "PREGEN", "EXPIRE", "EARLY", "IO", "PALETTE", "SEEDS", "CLOSED", "RECOVERY", "LIST", "FORCE", "OWNERS", "SNAPSHOT", "PENDING_LIGHT", "DETACHED"}
+    required = {"INIT", "LOAD", "LIGHT", "TICKET", "SAVE", "UNLOAD", "PREGEN", "EXPIRE", "EARLY", "IO", "PALETTE", "SEEDS", "CLOSED", "RECOVERY", "LIST", "FORCE", "OWNERS", "SNAPSHOT", "PENDING_LIGHT", "DETACHED", "REENTRANT_SAVE"}
     if phase == "legacy":
         required.clear()
     elif migrate:
@@ -77,7 +77,7 @@ def boot(root, phase, port, releases, migrate=False):
     if releases:
         required |= {"MODERNFIX", "LITHIUM"}
     if phase == "write":
-        required |= {"WATCH", "UNLIT", "REPAIR", "CANCEL"}
+        required |= {"WATCH", "UNLIT", "REPAIR", "CANCEL", "EDITED"}
     if phase == "read":
         required |= {"READ", "DARK", "RELIT"}
     print(f"NeoForge {phase}: {events} missing={sorted(required.difference(events))}")

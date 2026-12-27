@@ -893,6 +893,16 @@ public final class NewChunkHolder {
     }
 
     void unloadStage2(final UnloadState state) {
+        final ServerLevel.SaveStage previous = this.world.youer$saveStage;
+        this.world.youer$saveStage = ServerLevel.SaveStage.HOLDER;
+        try {
+            this.finishUnload(state);
+        } finally {
+            this.world.youer$saveStage = previous;
+        }
+    }
+
+    private void finishUnload(final UnloadState state) {
         final ChunkAccess chunk = state.chunk();
         final ChunkEntitySlices entityChunk = state.entityChunk();
         final PoiChunk poiChunk = state.poiChunk();
@@ -912,7 +922,7 @@ public final class NewChunkHolder {
             }
 
             if (!shouldLevelChunkNotSave) {
-                this.saveChunk(chunk, true);
+                this.saveChunk(chunk, true, true);
             } else {
                 this.completeAsyncUnloadDataSave(MoonriseRegionFileIO.RegionFileType.CHUNK_DATA, null);
             }
@@ -1694,7 +1704,17 @@ public final class NewChunkHolder {
 
     public SaveStat save(final boolean shutdown) {
         TickThread.ensureTickThread(this.world, this.chunkX, this.chunkZ, "Cannot save data off-main");
+        final ServerLevel.SaveStage previous = this.world.youer$saveStage;
+        if (previous == ServerLevel.SaveStage.HOLDER) return null;
+        this.world.youer$saveStage = ServerLevel.SaveStage.HOLDER;
+        try {
+            return this.saveInternal(shutdown);
+        } finally {
+            this.world.youer$saveStage = previous;
+        }
+    }
 
+    private SaveStat saveInternal(final boolean shutdown) {
         ChunkAccess chunk = this.getCurrentChunk();
         PoiChunk poi = this.getPoiChunk();
         ChunkEntitySlices entities = this.getEntityChunk();
@@ -1708,7 +1728,7 @@ public final class NewChunkHolder {
 
         final boolean saveBlocks = !this.world.youerNoSave && !ChunkSystemFeatures.forceNoSave(chunk);
         final SaveResult blocks = saveBlocks && chunk != null && (shutdown || chunk instanceof LevelChunk)
-                ? this.saveChunk(chunk, false) : SaveResult.SKIPPED;
+                ? this.saveChunk(chunk, false, shutdown) : SaveResult.SKIPPED;
         final SaveResult points = saveBlocks && poi != null && poi.isDirty()
                 ? this.savePOI(poi, false) : SaveResult.SKIPPED;
         final SaveResult mobs = !this.world.youerNoSave && entities != null
@@ -1720,7 +1740,7 @@ public final class NewChunkHolder {
                 blocks == SaveResult.FAILED || points == SaveResult.FAILED || mobs == SaveResult.FAILED);
     }
 
-    private SaveResult saveChunk(final ChunkAccess chunk, final boolean unloading) {
+    private SaveResult saveChunk(final ChunkAccess chunk, final boolean unloading, final boolean lastSave) {
         if (!chunk.isUnsaved()) {
             if (unloading) {
                 this.completeAsyncUnloadDataSave(MoonriseRegionFileIO.RegionFileType.CHUNK_DATA, null);
@@ -1731,8 +1751,18 @@ public final class NewChunkHolder {
             // NeoForge save callbacks and mutable chunk state belong on the tick thread.
             // Compression and disk writes run on the region workers.
             // Mod callbacks may write new state while observing the serialized snapshot.
+            // A callback can change the live chunk. During normal saves retain that dirty
+            // state. Before detaching take one more snapshot, without duplicating POI/entity I/O.
             chunk.setUnsaved(false);
-            final CompoundTag save = PlatformHooks.get().chunkSyncSave(this.world, chunk, ChunkSerializer.write(this.world, chunk));
+            CompoundTag save = PlatformHooks.get().chunkSyncSave(this.world, chunk, ChunkSerializer.write(this.world, chunk));
+            if (lastSave && chunk.isUnsaved()) {
+                chunk.setUnsaved(false);
+                save = PlatformHooks.get().chunkSyncSave(this.world, chunk, ChunkSerializer.write(this.world, chunk));
+                if (chunk.isUnsaved()) {
+                    LOGGER.error("Chunk {} in '{}' was modified again in its final save callback",
+                            chunk.getPos(), WorldUtil.getWorldName(this.world));
+                }
+            }
 
             if (unloading) {
                 this.completeAsyncUnloadDataSave(MoonriseRegionFileIO.RegionFileType.CHUNK_DATA, save);

@@ -144,12 +144,15 @@
  
  public class ServerLevel extends Level implements WorldGenLevel {
      public static final BlockPos END_SPAWN_POINT = new BlockPos(100, 50, 0);
-@@ -184,6 +_,8 @@
+@@ -184,6 +_,11 @@
      public final PersistentEntitySectionManager<Entity> entityManager;
      private final GameEventDispatcher gameEventDispatcher;
      public boolean noSave;
 +    // Youer - persistent ephemeral-world flag; survives the shutdown force-save that clears noSave
 +    public boolean youerNoSave;
++    // Tick-thread ownership. Another dimension can still save during this world's callbacks.
++    public enum SaveStage { IDLE, WORLD, CHUNKS, HOLDER }
++    public SaveStage youer$saveStage = SaveStage.IDLE;
      private final SleepStatus sleepStatus;
      private int emptyTime;
      private final PortalForcer portalForcer;
@@ -825,7 +828,7 @@
          this.getProfiler().pop();
  
          for (Entity entity : p_8648_.getPassengers()) {
-@@ -772,26 +_,60 @@
+@@ -772,26 +_,63 @@
          } else if (p_8664_ instanceof Player || this.entityTickList.contains(p_8664_)) {
              p_8664_.setOldPosAndRot();
              p_8664_.tickCount++;
@@ -882,13 +885,16 @@
      }
  
      public void save(@Nullable ProgressListener p_8644_, boolean p_8645_, boolean p_8646_) {
++        if (this.youer$saveStage != SaveStage.IDLE) return;
++        this.youer$saveStage = SaveStage.WORLD;
++        try {
          ServerChunkCache serverchunkcache = this.getChunkSource();
          if (!p_8646_) {
 +            Bukkit.getPluginManager().callEvent(new WorldSaveEvent(getWorld())); // CraftBukkit
              if (p_8644_ != null) {
                  p_8644_.progressStartNoAbort(Component.translatable("menu.savingLevel"));
              }
-@@ -807,12 +_,31 @@
+@@ -807,12 +_,34 @@
              } else {
                  this.entityManager.autoSave();
              }
@@ -908,6 +914,9 @@
 +                net.neoforged.neoforge.common.IOUtilities.waitUntilIOWorkerComplete();
 +            }
          }
++        } finally {
++            this.youer$saveStage = SaveStage.IDLE;
++        }
      }
  
      private void saveLevelData() {

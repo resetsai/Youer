@@ -570,7 +570,22 @@
      }
  
      public GameType getDefaultGameType() {
-@@ -541,7 +_,7 @@
+@@ -539,9 +_,22 @@
++    private boolean youer$savingLevels;
++
++    private boolean youer$insideLevelSave() {
++        if (this.youer$savingLevels) return true;
++        for (ServerLevel level : this.getAllLevels()) {
++            if (level.youer$saveStage != ServerLevel.SaveStage.IDLE) return true;
++        }
++        return false;
++    }
++
+     public boolean saveAllChunks(boolean p_129886_, boolean p_129887_, boolean p_129888_) {
++        if (this.youer$insideLevelSave()) return false;
++        this.youer$savingLevels = true;
++        try {
+         boolean flag = false;
  
          for (ServerLevel serverlevel : this.getAllLevels()) {
              if (!p_129886_) {
@@ -579,7 +594,7 @@
              }
  
              serverlevel.save(null, p_129887_, serverlevel.noSave && !p_129888_);
-@@ -550,15 +_,15 @@
+@@ -550,21 +_,25 @@
  
          ServerLevel serverlevel2 = this.overworld();
          ServerLevelData serverleveldata = this.worldData.overworldData();
@@ -598,6 +613,16 @@
          }
  
          return flag;
++        } finally {
++            this.youer$savingLevels = false;
++        }
+     }
+ 
+     public boolean saveEverything(boolean p_195515_, boolean p_195516_, boolean p_195517_) {
++        if (this.isSaving || this.youer$insideLevelSave()) return false;
+         boolean flag;
+         try {
+             this.isSaving = true;
 @@ -582,24 +_,73 @@
          this.stopServer();
      }

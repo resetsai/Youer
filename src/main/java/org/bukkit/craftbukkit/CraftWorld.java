@@ -1236,9 +1236,11 @@ public class CraftWorld extends CraftRegionAccessor implements World {
         boolean oldSave = this.world.noSave;
 
         this.world.noSave = false;
-        this.world.save(null, false, false);
-
-        this.world.noSave = oldSave;
+        try {
+            this.world.save(null, false, false);
+        } finally {
+            this.world.noSave = oldSave;
+        }
     }
 
     @Override

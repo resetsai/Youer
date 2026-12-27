@@ -44,6 +44,8 @@ public final class ProbeMod {
     private static final BlockPos ISOLATED = new BlockPos(632, 148, 488);
     private static final ChunkPos ISOLATED_CHUNK = new ChunkPos(ISOLATED);
     private int detachStage;
+    private int saveStage;
+    private CompoundTag retainedTag;
     private boolean shuttingDown;
     private static final DeferredRegister<AttachmentType<?>> TYPES =
             DeferredRegister.create(NeoForgeRegistries.ATTACHMENT_TYPES, "youer_probe");
@@ -164,7 +166,7 @@ public final class ProbeMod {
         }
         if (!WRITE && target(event)) {
             var nbt = event.getData();
-            boolean ok = nbt.getInt("starlight.light_version") == 9
+            boolean ok = nbt.getInt("youer_probe:save_tag") == 123 && nbt.getInt("starlight.light_version") == 9
                     && !nbt.getBoolean("isLightOn") && event.getChunk().isLightCorrect()
                     && nbt.getCompound("neoforge:attachments").getInt("youer_probe:token") == 73
                     && nbt.contains("neoforge:aux_lights") && nbt.contains("ChunkBukkitValues");
@@ -173,6 +175,32 @@ public final class ProbeMod {
     }
 
     private void save(ChunkDataEvent.Save event) {
+        if (saveStage != 0 && event.getLevel() == probedLevel && event.getChunk() instanceof LevelChunk chunk
+                && chunk.getPos().equals(ISOLATED_CHUNK)) {
+            var nbt = event.getData();
+            int diskValue = nbt.getCompound("neoforge:attachments").getInt("youer_probe:token");
+            if (saveStage == 1) {
+                if (diskValue != 71) mark("FAIL first save");
+                saveStage = -1;
+                chunk.setData(TOKEN, 72);
+                var manager = ((ca.spottedleaf.moonrise.patches.chunk_system.level.ChunkSystemServerLevel)(Object)probedLevel)
+                        .moonrise$getChunkTaskScheduler().chunkHolderManager;
+                if (manager.getChunkHolder(ISOLATED_CHUNK.x, ISOLATED_CHUNK.z).save(false) != null
+                        || probedLevel.getServer().saveEverything(true, true, true)
+                        || probedLevel.getServer().saveAllChunks(true, true, true)) mark("FAIL recursive save");
+                manager.saveAllChunks(true, false, false);
+                probedLevel.getWorld().save();
+                saveStage = 2;
+            } else if (saveStage == -1) {
+                throw new AssertionError("Re-entered save listener");
+            } else if (saveStage == 2 && detachStage == 2) {
+                if (diskValue != 72) mark("FAIL dirty callback edit lost");
+                saveStage = 3;
+                chunk.setData(TOKEN, 73);
+            } else if (saveStage == 3 && diskValue == 73) {
+                saveStage = 4;
+            }
+        }
         if (!target(event)) return;
         if (snapshotMode != 0) {
             keptEvent = event;
@@ -183,6 +211,10 @@ public final class ProbeMod {
             return;
         }
         var nbt = event.getData();
+        if (WRITE) {
+            nbt.putInt("youer_probe:save_tag", 123);
+            retainedTag = nbt;
+        }
         if (nbt.getCompound("neoforge:attachments").getInt("youer_probe:token") == 73
                 && nbt.contains("ChunkBukkitValues")
                 && (!WRITE || nbt.contains("neoforge:aux_lights"))) mark("SAVE");
@@ -639,14 +671,29 @@ public final class ProbeMod {
         first.orTimeout(10, timeout).join();
         engine.waitForPendingTasks(x, z).orTimeout(10, timeout).join();
         if (level.getBrightness(LightLayer.BLOCK, ISOLATED.east()) != 3) throw new AssertionError("Missing updated light");
+        var manager = ((ca.spottedleaf.moonrise.patches.chunk_system.level.ChunkSystemServerLevel)(Object)level)
+                .moonrise$getChunkTaskScheduler().chunkHolderManager;
+        center.setData(TOKEN, 71);
+        saveStage = 1;
+        var result = manager.getChunkHolder(x, z).save(false);
+        if (result == null || !result.savedChunk() || result.failed() || !center.isUnsaved() || saveStage != 2
+                || level.youer$saveStage != ServerLevel.SaveStage.IDLE) throw new AssertionError("Lost dirty state during recursive save");
         detachStage = 1;
         mark("PENDING_LIGHT");
     }
 
     private void tick(LevelTickEvent.Post event) {
+        if (retainedTag != null) {
+            retainedTag.putInt("youer_probe:save_tag", 0);
+            retainedTag = null;
+            mark("EDITED");
+        }
         if (detachStage == 2 && event.getLevel() == probedLevel) {
             detachStage = 3;
             var chunk = probedLevel.getChunk(ISOLATED_CHUNK.x, ISOLATED_CHUNK.z);
+            mark(saveStage == 4 && Integer.valueOf(73).equals(chunk.getExistingDataOrNull(TOKEN))
+                    ? "REENTRANT_SAVE" : "FAIL missing final save " + saveStage);
+            saveStage = 0;
             mark(chunk.getBlockState(ISOLATED).is(LAMP.get()) && chunk.getAuxLightManager(ISOLATED_CHUNK).getLightAt(ISOLATED) == 0
                     && probedLevel.getBrightness(LightLayer.BLOCK, ISOLATED.east()) == 0
                     ? "DETACHED" : "FAIL light after ordinary unload");
