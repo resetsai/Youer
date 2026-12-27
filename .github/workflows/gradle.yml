@@ -39,6 +39,9 @@ jobs:
     - name: Build with Gradle Wrapper
       run: ./gradlew youerJar
 
+    - name: Check packaged server for reporting integrations
+      run: python3 .github/scripts/check_server_reporting.py projects/youer/build/libs/*-server.jar
+
     - name: Upload a Build Artifact
       uses: actions/upload-artifact@v6
       with:
