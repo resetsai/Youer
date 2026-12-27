@@ -14,6 +14,10 @@ on:
         description: "Run the temporary server test (requires accepting https://aka.ms/MinecraftEULA)"
         type: boolean
         default: false
+      players:
+        description: "Compare local player workloads (requires accepting https://aka.ms/MinecraftEULA)"
+        type: boolean
+        default: false
       terrain:
         description: "Compare disposable terrain samples (requires accepting https://aka.ms/MinecraftEULA)"
         type: boolean
@@ -68,6 +72,7 @@ jobs:
 
     - name: Fetch the unmodified Youer baseline (bd845b6c)
       if: >-
+        inputs.players || (github.event_name == 'push' && contains(github.event.head_commit.message, 'Player-Server: ephemeral')) ||
         inputs.terrain || (github.event_name == 'push' && contains(github.event.head_commit.message, 'Terrain-Server: ephemeral')) ||
         inputs.test_server || (github.event_name == 'push' && contains(github.event.head_commit.message, 'Test-Server: ephemeral')) ||
         inputs.benchmark || (github.event_name == 'push' && contains(github.event.head_commit.message, 'Benchmark-Server: ephemeral'))
@@ -147,6 +152,23 @@ jobs:
           --youer projects/youer/build/libs/*-server.jar --fixtures projects/youer/build/benchmark \
           --original "$RUNNER_TEMP/original" --fixed "$RUNNER_TEMP/fixed" \
           --servers youer paper purpur neoforge fixed original --original-neo-only --rounds 7 --side 10
+
+    - name: Check entity tracking and tick cost with six loopback players
+      if: >-
+        inputs.players || (github.event_name == 'push' && contains(github.event.head_commit.message, 'Player-Server: ephemeral'))
+      timeout-minutes: 60
+      run: |
+        ./gradlew --no-configuration-cache -I .github/chunk-probe/probe.gradle :youer:chunkBenchmarkJar
+        python3 -u .github/scripts/check_players.py --accept-eula \
+          --youer projects/youer/build/libs/*-server.jar --fixtures projects/youer/build/benchmark \
+          --original "$RUNNER_TEMP/original"
+
+    - name: Preserve player samples
+      if: always() && hashFiles('players-results.json') != ''
+      uses: actions/upload-artifact@v6
+      with:
+        name: chunk-players
+        path: players-results.json
 
     - name: Check terrain from surface generation through restart
       if: >-

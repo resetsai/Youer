@@ -1,4 +1,5 @@
 """Minimal Minecraft 1.21.1 loopback client for the disposable test world only."""
+from contextlib import contextmanager
 from io import BytesIO
 import select
 import socket
@@ -33,7 +34,8 @@ def read_int(stream):
     raise ValueError("Invalid packet integer")
 
 
-def walk(port):
+@contextmanager
+def session(port, name, identity, view_distance):
     with socket.create_connection(("127.0.0.1", port), timeout=10) as client, client.makefile("rb", buffering=0) as stream:
         client.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
 
@@ -55,18 +57,20 @@ def walk(port):
             return read_int(data), data.read()
 
         send(0, varint(767) + string("localhost") + struct.pack(">HB", port, 2))
-        send(0, string("ChunkCI") + uuid.UUID("1407b29f-08bf-4fed-9e36-343ac6f73cb0").bytes)
+        send(0, string(name) + identity.bytes)
         deadline = time.monotonic() + 60
         while True:
             kind, payload = receive()
             if kind == 2:
                 send(3)
                 break
+            if kind == 3:
+                raise RuntimeError("The test server must disable network compression")
             if kind == 4:
                 send(2, varint(read_int(BytesIO(payload))) + b"\x00")
             else:
                 raise RuntimeError(f"Unexpected login reply {kind} {payload[:220]!r}")
-        send(0, string("en_us") + bytes([3, 0, 1, 127, 1, 0, 0]))
+        send(0, string("en_us") + bytes([view_distance, 0, 1, 127, 1, 0, 0]))
         while time.monotonic() < deadline:
             kind, payload = receive()
             if kind == 2:
@@ -81,6 +85,12 @@ def walk(port):
         else:
             raise TimeoutError("Configuration timed out")
 
+        yield client, send, receive
+
+
+def walk(port):
+    with session(port, "ChunkCI", uuid.UUID("1407b29f-08bf-4fed-9e36-343ac6f73cb0"), 3) as (client, send, receive):
+        deadline = time.monotonic() + 60
         loaded = set()
         centers = set()
         unloaded = set()

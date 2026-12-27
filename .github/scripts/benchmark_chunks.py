@@ -151,7 +151,7 @@ def profile(path):
     return result
 
 
-def run(root, launch, flavor, phase, args, settings=(), terrain=False):
+def run(root, launch, flavor, phase, args, settings=(), terrain=False, clients=None):
     # All downloads finished. The server sees localhost only through Java's resolver.
     cmd = ["java", "-Xms4G", "-Xmx4G", "-XX:ActiveProcessorCount=4", "-XX:+UseG1GC",
            "-Djava.awt.headless=true", "-Dterminal.jline=false", "-Dterminal.ansi=false",
@@ -162,8 +162,20 @@ def run(root, launch, flavor, phase, args, settings=(), terrain=False):
     with log.open("wb") as stream:
         process = subprocess.Popen(cmd, cwd=root, stdin=subprocess.PIPE, stdout=stream, stderr=subprocess.STDOUT,
                                    start_new_session=True)
+        client_failure = None
         try:
-            process.wait(timeout=540)
+            if clients is not None:
+                try:
+                    clients.supervise(process, log)
+                except Exception as error:
+                    client_failure = error
+                    if process.poll() is None:
+                        try:
+                            process.stdin.write(b"stop\n")
+                            process.stdin.flush()
+                        except BrokenPipeError:
+                            pass
+            process.wait(timeout=540 if clients is None else 70)
         except subprocess.TimeoutExpired:
             os.killpg(process.pid, signal.SIGQUIT)
             try:
@@ -180,19 +192,25 @@ def run(root, launch, flavor, phase, args, settings=(), terrain=False):
             print(line.split("CHUNK_BENCH ", 1)[1][:440])
         if "worker threads," in line and "I/O threads" in line:
             print(line[:200])
-        if "TERRAIN " in line:
+        if "TERRAIN " in line or "PLAYER_BENCH " in line:
             print(line[:300])
     completed = f"TERRAIN PASS {phase}" in output if terrain else rows and rows[-1]["kind"] == "done"
+    if clients is not None:
+        completed = "PLAYER_BENCH PASS" in output and client_failure is None
     if (process.returncode or not completed
             or (flavor == "youer" and ENABLED not in output)
             or any(error in output for error in ("Exception stopping the server", "Failed to save chunk", "Incomplete region flush",
-                                                "Failed to write chunk", "Exception in server tick loop",
+                                                "Failed to write chunk", "Incomplete chunk save", "Exception in server tick loop",
                                                 "Failed to read chunk", "CHUNK_BENCH FAIL"))):
         print(output[-3800:])
         for line in output.splitlines():
             if "Caused by:" in line or "ERROR]" in line or "CHUNK_BENCH" in line:
                 print(line[:480])
+        if client_failure is not None:
+            raise client_failure
         raise RuntimeError(f"{phase} startup or workload failed, exit={process.returncode}")
+    if clients is not None:
+        return output
     if terrain:
         return (root / (phase + ".tsv")).read_text().splitlines()
     for kind in ("batch", "hot", "collision"):

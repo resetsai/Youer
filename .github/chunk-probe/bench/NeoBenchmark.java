@@ -22,6 +22,34 @@ import net.neoforged.neoforge.event.tick.ServerTickEvent;
 @Mod("chunk_benchmark")
 public final class NeoBenchmark extends ChunkWorkload {
     private final TerrainCheck terrain = Boolean.getBoolean("bench.terrain") ? new TerrainCheck() : null;
+    private final PlayerWorkload players = !Boolean.getBoolean("bench.players") ? null : new PlayerWorkload() {
+        private final net.minecraft.server.level.ServerPlayer[] clients = new net.minecraft.server.level.ServerPlayer[CLIENTS];
+
+        @Override protected void pin(int x, int z) {
+            level.setChunkForced(x, z, true);
+            level.getChunk(x, z);
+        }
+        @Override protected java.util.UUID stand(double x, double z) {
+            var stand = new net.minecraft.world.entity.decoration.ArmorStand(level, x, -60, z);
+            stand.setNoGravity(true);
+            stand.setInvulnerable(true);
+            if (!level.addFreshEntity(stand)) throw new AssertionError("Entity spawn rejected");
+            return stand.getUUID();
+        }
+        @Override protected boolean online(int index) {
+            return (clients[index] = level.getServer().getPlayerList().getPlayerByName(name(index))) != null;
+        }
+        @Override protected void teleport(int index, double x, double z) {
+            clients[index].teleportTo(level, x, -60, z, 0, 0);
+        }
+        @Override protected double position(int index, double z) {
+            var player = clients[index];
+            if (player.isRemoved() || player.level() != level) return Double.NaN;
+            return player.getZ() == z && player.getY() == -60 ? player.getX() : Double.NaN;
+        }
+        @Override protected long[] tickTimes() { return level.getServer().getTickTimesNanos(); }
+        @Override protected void stop() { level.getServer().halt(false); }
+    };
     private final MethodHandle future;
     private final MethodHandle update;
     private ServerLevel level;
@@ -39,7 +67,8 @@ public final class NeoBenchmark extends ChunkWorkload {
     private void tickServer(ServerTickEvent.Post event) {
         level = event.getServer().overworld();
         source = level.getChunkSource();
-        if (terrain != null) terrain.tick(level, future, this::publish);
+        if (players != null) players.tick();
+        else if (terrain != null) terrain.tick(level, future, this::publish);
         else tick();
     }
 

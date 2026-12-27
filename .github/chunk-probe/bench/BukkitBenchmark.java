@@ -10,6 +10,41 @@ import org.bukkit.plugin.java.JavaPlugin;
 public final class BukkitBenchmark extends JavaPlugin {
     @Override public void onEnable() {
         World world = Bukkit.getWorlds().get(0);
+        if (Boolean.getBoolean("bench.players")) {
+            PlayerWorkload workload = new PlayerWorkload() {
+                private final org.bukkit.entity.Player[] players = new org.bukkit.entity.Player[CLIENTS];
+                private final org.bukkit.Location check = new org.bukkit.Location(world, 0, 0, 0);
+
+                @Override protected void pin(int x, int z) {
+                    world.setChunkForceLoaded(x, z, true);
+                    world.getChunkAt(x, z);
+                }
+                @Override protected java.util.UUID stand(double x, double z) {
+                    var stand = world.spawn(new org.bukkit.Location(world, x, -60, z), org.bukkit.entity.ArmorStand.class);
+                    stand.setGravity(false);
+                    stand.setInvulnerable(true);
+                    return stand.getUniqueId();
+                }
+                @Override protected boolean online(int index) {
+                    return (players[index] = Bukkit.getPlayerExact(name(index))) != null;
+                }
+                @Override protected void teleport(int index, double x, double z) {
+                    if (!players[index].teleport(new org.bukkit.Location(world, x, -60, z))) {
+                        throw new AssertionError("Teleport failed " + index);
+                    }
+                }
+                @Override protected double position(int index, double z) {
+                    var player = players[index];
+                    if (!player.isOnline() || player.getWorld() != world) return Double.NaN;
+                    player.getLocation(check);
+                    return check.getZ() == z && check.getY() == -60 ? check.getX() : Double.NaN;
+                }
+                @Override protected long[] tickTimes() { return Bukkit.getServer().getTickTimes(); }
+                @Override protected void stop() { Bukkit.shutdown(); }
+            };
+            Bukkit.getScheduler().runTaskTimer(this, workload::tick, 1, 1);
+            return;
+        }
         ChunkWorkload workload = new ChunkWorkload() {
             @Override protected void request(int x, int z, boolean urgent, Consumer<Boolean> completion) {
                 world.getChunkAtAsync(x, z, true, urgent).whenComplete((chunk, error) -> {

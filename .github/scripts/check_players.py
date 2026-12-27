@@ -1,0 +1,265 @@
+"""Real loopback clients with a per-entity correctness barrier before measuring server tick cost."""
+import argparse
+from concurrent.futures import ThreadPoolExecutor
+from io import BytesIO
+import json
+import os
+from pathlib import Path
+import platform
+import select
+import socket
+import statistics
+import struct
+import tempfile
+import threading
+import time
+import uuid
+
+from benchmark_chunks import install, run
+from chunk_client import read_int, session
+from test_chunk_server import write
+
+CLIENTS = 6
+PER_CLIENT = 256
+SERVERS = {"bukkit": ("original", "youer", "paper", "purpur"), "neo": ("original", "neoforge", "youer")}
+
+
+class Clients:
+    def __init__(self, root, dense):
+        self.root, self.dense = root, dense
+        self.ready = [threading.Event() for _ in range(CLIENTS)]
+        self.move = threading.Event()
+        self.stop = threading.Event()
+        self.results = []
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            self.port = sock.getsockname()[1]
+        write(root, "bukkit.yml", "settings:\n  allow-end: false\n  connection-throttle: -1\n")
+        write(root, "server.properties", """server-ip=127.0.0.1
+server-port=%d
+network-compression-threshold=-1
+online-mode=false
+enforce-secure-profile=false
+enable-query=false
+enable-rcon=false
+enable-status=false
+view-distance=4
+simulation-distance=4
+allow-nether=false
+generate-structures=false
+level-type=minecraft:flat
+generator-settings={"biome":"minecraft:plains","layers":[{"block":"minecraft:bedrock","height":1},{"block":"minecraft:dirt","height":2},{"block":"minecraft:grass_block","height":1}]}
+level-seed=417109
+level-name=workload
+spawn-monsters=false
+spawn-animals=false
+spawn-npcs=false
+allow-flight=true
+sync-chunk-writes=true
+max-tick-time=90000
+""" % self.port)
+
+    def serve(self, index):
+        center = 1032.5 + (0 if self.dense else 256 * index)
+        lane = 1032.5 + (2 * index - 5 if self.dense else 0)
+        expected = {key: coord for key, (group, coord) in self.stands.items() if self.dense or index == group}
+        active, paired, loaded, centers = {}, set(), set(), set()
+        location, next_move, steps, direction = None, 0, 0, 1
+        arrived, early, batches, corrections = False, 0, 0, 0
+        name = f"PerfClient{index}"
+        with session(self.port, name, uuid.uuid5(uuid.NAMESPACE_DNS, name), 4) as (client, send, receive):
+            try:
+                while not self.stop.is_set():
+                    now = time.monotonic()
+                    if self.move.is_set() and now >= next_move:
+                        x, y, z = location
+                        if abs(x - center) == 11:
+                            direction = -direction
+                        x += direction
+                        if (int(x) >> 4, int(z) >> 4) not in loaded:
+                            raise AssertionError(f"{name} moved into an unsent chunk at {x},{z}")
+                        send(0x1A, struct.pack(">ddd?", x, y, z, True))
+                        location = x, y, z
+                        steps += 1
+                        next_move = max(next_move + 0.1, now + 0.08)
+                    if not select.select([client], [], [], 0.015)[0]:
+                        continue
+                    kind, data = receive()
+                    if kind == 0x40:
+                        values = struct.unpack_from(">ddd", data)
+                        flags = data[32]
+                        last = location or (0, 0, 0)
+                        location = tuple(v + (last[i] if flags & (1 << i) else 0) for i, v in enumerate(values))
+                        if arrived:
+                            corrections += 1
+                            raise AssertionError(f"{name} unexpected correction at {location}")
+                        send(0, data[33:])
+                        send(0x1A, struct.pack(">ddd?", *location, True))
+                        arrived = location == (center, -60.0, lane)
+                    elif kind == 0x01:
+                        packet = BytesIO(data)
+                        entity = read_int(packet)
+                        key = packet.read(16)
+                        read_int(packet)
+                        x, y, z = struct.unpack(">ddd", packet.read(24))
+                        if key in self.stands:
+                            if key not in expected or entity in active or key in paired:
+                                raise AssertionError(f"{name} duplicate or foreign stand {entity}")
+                            if (x, z) != expected[key] or y != -60:
+                                raise AssertionError(f"{name} stand at unexpected location {(x, y, z)}")
+                            if (int(x) >> 4, int(z) >> 4) not in loaded:
+                                early += 1
+                            active[entity] = key
+                            paired.add(key)
+                    elif kind == 0x42:
+                        packet = BytesIO(data)
+                        for _ in range(read_int(packet)):
+                            entity = read_int(packet)
+                            if entity in active and b"PLAYER_BENCH PASS" not in self.log.read_bytes():
+                                raise AssertionError(f"{name} lost tracked stand {entity}")
+                    elif kind == 0x0C:
+                        batches += 1
+                        send(8, struct.pack(">f", 8.0))
+                    elif kind == 0x26:
+                        send(0x18, data)
+                    elif kind == 0x35:
+                        send(0x27, data)
+                    elif kind == 0x27:
+                        loaded.add(struct.unpack_from(">ii", data))
+                    elif kind == 0x21:
+                        z, x = struct.unpack(">ii", data)
+                        loaded.discard((x, z))
+                    elif kind == 0x54:
+                        packet = BytesIO(data)
+                        centers.add((read_int(packet), read_int(packet)))
+                    elif kind == 0x1D:
+                        raise EOFError(f"{name} play disconnect {data[:140]!r}")
+                    if arrived and len(active) == len(expected) and not self.ready[index].is_set():
+                        self.ready[index].set()
+            except (OSError, EOFError):
+                if b"PLAYER_BENCH PASS" not in self.log.read_bytes():
+                    raise
+        if not arrived or len(active) != len(expected) or steps < 200 or len(centers) < 3 or not loaded:
+            raise AssertionError(f"{name} incomplete: {arrived=} {len(active)=} {location=} {steps=} {len(centers)=} {len(loaded)=}")
+        return dict(client=index, stands=len(active), early=early, moves=steps, batches=batches,
+                    centers=len(centers), corrections=corrections)
+
+    def supervise(self, process, log):
+        self.log = log
+        deadline = time.monotonic() + 210
+        while b"PLAYER_BENCH READY" not in log.read_bytes():
+            if process.poll() is not None or time.monotonic() > deadline:
+                raise RuntimeError("Server did not start the real-client workload")
+            time.sleep(0.25)
+        self.stands = {}
+        for line in (self.root / "stands.txt").read_text().splitlines():
+            group, identity, x, z = line.split()
+            self.stands[uuid.UUID(identity).bytes] = (int(group), (float(x), float(z)))
+        if len(self.stands) != CLIENTS * PER_CLIENT:
+            raise ValueError(f"Bad stand count {len(self.stands)}")
+        deadline = time.monotonic() + 160
+        with ThreadPoolExecutor(max_workers=CLIENTS) as pool:
+            clients = []
+            try:
+                for index in range(CLIENTS):
+                    clients.append(pool.submit(self.serve, index))
+                    time.sleep(0.25)
+                armed = False
+                while time.monotonic() < deadline:
+                    data = log.read_bytes()
+                    if b"PLAYER_BENCH PASS" in data:
+                        break
+                    if process.poll() is not None or b"PLAYER_BENCH FAIL" in data:
+                        raise RuntimeError("Server exited during the real-client workload")
+                    for request in clients:
+                        if request.done():
+                            request.result()
+                            raise RuntimeError("Client stopped early")
+                    if not armed and all(event.is_set() for event in self.ready):
+                        (self.root / "clients.ready").touch()
+                        armed = True
+                    if b"PLAYER_BENCH MOVE" in data:
+                        self.move.set()
+                    time.sleep(0.05)
+                else:
+                    raise TimeoutError("Client scenario stalled")
+            finally:
+                self.stop.set()
+            self.results = [request.result() for request in clients]
+
+
+def summarize(output, clients):
+    samples = []
+    for line in output.splitlines():
+        if "PLAYER_BENCH sample " not in line:
+            continue
+        row = {}
+        for item in line.split("PLAYER_BENCH sample ", 1)[1].split():
+            key, value = item.split("=", 1)
+            row[key] = value if key == "phase" else float(value)
+        samples.append(row)
+    summary = {}
+    if len(clients) != CLIENTS or len(samples) != 8:
+        raise AssertionError(f"Bad sample count: {len(clients)} clients, {len(samples)} windows")
+    for phase in ("stationary", "moving"):
+        rows = [r for r in samples if r["phase"] == phase]
+        if [r["window"] for r in rows] != [1, 2, 3, 4] or any(r["ticks"] != 100 for r in rows):
+            raise AssertionError("Missing or repeated windows")
+        summary[phase] = {key: round(statistics.median(r[key] for r in rows), 4)
+                          for key in ("p50_ms", "p95_ms", "p99_ms", "gap95_ms", "cpu_ms_tick", "main_ms_tick", "main_bytes_tick")}
+        summary[phase]["max_ms"] = max(r["max_ms"] for r in rows)
+        summary[phase]["max_p95_ms"] = max(r["p95_ms"] for r in rows)
+    return dict(samples=samples, clients=clients, summary=summary)
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--accept-eula", required=True, action="store_true",
+                        help="You must have agreed to https://aka.ms/MinecraftEULA")
+    for option in ("original", "youer", "fixtures"):
+        parser.add_argument("--" + option, type=Path, required=True)
+    parser.add_argument("--servers", choices=("youer", "original", "paper", "purpur", "neoforge"), nargs="+")
+    parser.add_argument("--layout", choices=("dense", "spread"), nargs="+", default=("spread", "dense"))
+    args = parser.parse_args()
+    args.profile, args.rounds, args.side = False, 0, 0
+    environment = dict(cpu=os.cpu_count(), platform=platform.platform(), commit=os.getenv("GITHUB_SHA"),
+                       players=CLIENTS, entities=CLIENTS * PER_CLIENT, distance=4, seed=417109)
+    if Path("/proc/cpuinfo").exists():
+        environment["model"] = next(line for line in Path("/proc/cpuinfo").read_text().splitlines() if line.startswith("model name"))
+    print("PLAYERS ENV", environment, flush=True)
+    results, failures = {}, []
+    for layout in args.layout:
+        for driver, variants in SERVERS.items():
+            for flavor in variants:
+                if args.servers and flavor not in args.servers:
+                    continue
+                label = f"{layout}/{driver}/{flavor}"
+                print("PLAYERS START", label, flush=True)
+                entry = results[label] = {}
+                try:
+                    with tempfile.TemporaryDirectory(prefix="youer-players-") as directory:
+                        root = Path(directory) / "server"
+                        launch, entry["jar_sha256"] = install(root, flavor, driver, args)
+                        clients = Clients(root, layout == "dense")
+                        settings = ("-Dbench.players=true", "-Dbench.dense=" + str(clients.dense).lower())
+                        output = run(root, launch, flavor, "players", args, settings, clients=clients)
+                        entry.update(summarize(output, clients.results))
+                        early = sum(row["early"] for row in clients.results)
+                        print("PLAYERS CHECK", label, "moves", [row["moves"] for row in clients.results],
+                              "paired", sum(row["stands"] for row in clients.results), "before_chunk", early, flush=True)
+                        if early and flavor == "youer":
+                            raise AssertionError("Entity spawn before its chunk")
+                        for phase, values in entry["summary"].items():
+                            print("PLAYERS RESULT", label, phase, values, flush=True)
+                except Exception as error:
+                    entry["error"] = repr(error)
+                    print("PLAYERS ERROR", label, repr(error), flush=True)
+                    failures.append(label)
+                finally:
+                    Path("players-results.json").write_text(json.dumps(dict(environment=environment, results=results), indent=2) + "\n")
+    if failures:
+        raise SystemExit(f"Incomplete or invalid runs: {failures}")
+
+
+if __name__ == "__main__":
+    main()
