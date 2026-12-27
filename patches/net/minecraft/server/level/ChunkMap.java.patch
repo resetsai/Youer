@@ -8,11 +8,15 @@
  import com.mojang.logging.LogUtils;
  import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
  import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
-@@ -36,7 +_,8 @@
+@@ -36,7 +_,12 @@
  import java.util.concurrent.CancellationException;
  import java.util.concurrent.CompletableFuture;
  import java.util.concurrent.CompletionException;
 +import java.util.concurrent.ConcurrentLinkedQueue;
++import ca.spottedleaf.moonrise.common.misc.NearbyPlayers;
++import ca.spottedleaf.moonrise.patches.chunk_system.entity.ChunkSystemEntity;
++import ca.spottedleaf.moonrise.patches.chunk_system.level.ChunkSystemServerLevel;
++import ca.spottedleaf.moonrise.patches.chunk_system.level.entity.server.ServerEntityLookup;
  import java.util.concurrent.Executor;
  import java.util.concurrent.atomic.AtomicInteger;
  import java.util.function.BooleanSupplier;
@@ -184,21 +188,54 @@
      }
  
      private boolean skipPlayer(ServerPlayer p_140330_) {
-@@ -986,10 +_,23 @@
+@@ -986,10 +_,56 @@
          p_140374_.setLastSectionPos(sectionpos);
      }
  
++    // Adapted from Moonrise 2eae1b1 entity_tracker. Copy references once per tick so
++    // callbacks that remove or append entities cannot skip or duplicate other entries.
++    private Entity[] youer$trackerBuffer = new Entity[0];
++
++    private void youer$tickTrackers(ServerEntityLookup lookup) {
++        var active = lookup.trackerEntities;
++        int count = active.size();
++        if (count == 0) return;
++        Entity[] snapshot = this.youer$trackerBuffer;
++        if (snapshot == null || snapshot.length < count) snapshot = new Entity[count + (count >>> 1)];
++        System.arraycopy(active.getRawDataUnchecked(), 0, snapshot, 0, count);
++        this.youer$trackerBuffer = null;
++        try {
++            for (int i = 0; i < count; ++i) {
++                Entity entity = snapshot[i];
++                var tracker = entity.moonrise$getTrackedEntity();
++                if (tracker == null || entity.isRemoved() || entity.level() != this.level) continue;
++                var state = (ChunkSystemEntity)(Object)entity;
++                var data = state.moonrise$getChunkData();
++                tracker.youer$updateNearby(data == null ? null : data.nearbyPlayers);
++                if (entity.moonrise$getTrackedEntity() != tracker || entity.isRemoved()) continue;
++                var status = state.moonrise$getChunkStatus();
++                if (!tracker.seenBy.isEmpty() || (status != null && status.isOrAfter(FullChunkStatus.ENTITY_TICKING))) {
++                    tracker.serverEntity.sendChanges();
++                }
++            }
++        } finally {
++            java.util.Arrays.fill(snapshot, 0, count, null);
++            this.youer$trackerBuffer = snapshot;
++        }
++    }
++
 +    private Int2ObjectMap<ChunkMap.TrackedEntity> snapshotEntityMap() {
 +        return new Int2ObjectOpenHashMap<>(this.entityMap);
 +    }
 +
 +    private boolean isCurrentlyTracked(ChunkMap.TrackedEntity trackedEntity) {
 +        return !trackedEntity.entity.isRemoved()
-+            && this.entityMap.get(trackedEntity.entity.getId()) == trackedEntity;
++            && trackedEntity.entity.moonrise$getTrackedEntity() == trackedEntity;
 +    }
 +
      public void move(ServerPlayer p_140185_) {
 -        for (ChunkMap.TrackedEntity chunkmap$trackedentity : this.entityMap.values()) {
++        if (!((Object)this.level instanceof ChunkSystemServerLevel))
 +        for (ChunkMap.TrackedEntity chunkmap$trackedentity : this.snapshotEntityMap().values()) {
 +            if (!this.isCurrentlyTracked(chunkmap$trackedentity)) {
 +                continue;
@@ -239,7 +276,7 @@
              EntityType<?> entitytype = p_140200_.getType();
              int i = entitytype.clientTrackingRange() * 16;
              if (i != 0) {
-@@ -1079,16 +_,22 @@
+@@ -1079,16 +_,21 @@
                  } else {
                      ChunkMap.TrackedEntity chunkmap$trackedentity = new ChunkMap.TrackedEntity(p_140200_, i, j, entitytype.trackDeltas());
                      this.entityMap.put(p_140200_.getId(), chunkmap$trackedentity);
@@ -250,8 +287,7 @@
                          this.updatePlayerStatus(serverplayer, true);
  
 -                        for (ChunkMap.TrackedEntity chunkmap$trackedentity1 : this.entityMap.values()) {
-+                        Int2ObjectMap<ChunkMap.TrackedEntity> entityMaps = new Int2ObjectOpenHashMap<>(this.entityMap);
-+                        for (ChunkMap.TrackedEntity chunkmap$trackedentity1 : entityMaps.values()) {
++                        for (ChunkMap.TrackedEntity chunkmap$trackedentity1 : this.entityMap.values().toArray(new ChunkMap.TrackedEntity[0])) {
 +                            if (!this.isCurrentlyTracked(chunkmap$trackedentity1)) {
 +                                continue;
 +                            }
@@ -264,14 +300,13 @@
                  }
              }
          }
-@@ -1098,13 +_,17 @@
+@@ -1098,13 +_,19 @@
          if (p_140332_ instanceof ServerPlayer serverplayer) {
              this.updatePlayerStatus(serverplayer, false);
  
 -            for (ChunkMap.TrackedEntity chunkmap$trackedentity : this.entityMap.values()) {
 -                chunkmap$trackedentity.removePlayer(serverplayer);
-+            Int2ObjectMap<ChunkMap.TrackedEntity> entityMaps = new Int2ObjectOpenHashMap<>(this.entityMap);
-+            for (ChunkMap.TrackedEntity chunkmap$trackedentity : entityMaps.values()) {
++            for (ChunkMap.TrackedEntity chunkmap$trackedentity : this.entityMap.values().toArray(new ChunkMap.TrackedEntity[0])) {
 +                if (this.isCurrentlyTracked(chunkmap$trackedentity)) {
 +                    chunkmap$trackedentity.removePlayer(serverplayer);
 +                }
@@ -283,11 +318,19 @@
 +        ChunkMap.TrackedEntity chunkmap$trackedentity1 = this.entityMap.get(p_140332_.getId());
 +        if (chunkmap$trackedentity1 != null && chunkmap$trackedentity1.entity == p_140332_) {
 +            this.entityMap.remove(p_140332_.getId());
++            if (p_140332_.moonrise$getTrackedEntity() == chunkmap$trackedentity1) {
++                p_140332_.moonrise$setTrackedEntity(null);
++            }
              chunkmap$trackedentity1.broadcastRemoved();
          }
      }
-@@ -1116,13 +_,19 @@
+@@ -1116,13 +_,24 @@
  
++        if ((Object)this.level instanceof ChunkSystemServerLevel moon) {
++            this.youer$tickTrackers((ServerEntityLookup)moon.moonrise$getEntityLookup());
++            return;
++        }
++
          List<ServerPlayer> list = Lists.newArrayList();
          List<ServerPlayer> list1 = this.level.players();
 -
@@ -308,7 +351,7 @@
                  Entity entity = chunkmap$trackedentity.entity;
                  if (entity instanceof ServerPlayer) {
                      list.add((ServerPlayer)entity);
-@@ -1131,14 +_,20 @@
+@@ -1131,14 +_,19 @@
                  chunkmap$trackedentity.lastSectionPos = sectionpos1;
              }
  
@@ -323,8 +366,7 @@
          if (!list.isEmpty()) {
 -            for (ChunkMap.TrackedEntity chunkmap$trackedentity1 : this.entityMap.values()) {
 -                chunkmap$trackedentity1.updatePlayers(list);
-+            Int2ObjectMap<ChunkMap.TrackedEntity> entityMaps =  new Int2ObjectOpenHashMap<>(this.entityMap);
-+            for (ChunkMap.TrackedEntity chunkmap$trackedentity1 : entityMaps.values()) {
++            for (ChunkMap.TrackedEntity chunkmap$trackedentity1 : this.entityMap.values().toArray(new ChunkMap.TrackedEntity[0])) {
 +                if (this.isCurrentlyTracked(chunkmap$trackedentity1)) {
 +                    chunkmap$trackedentity1.updatePlayers(list);
 +                }
@@ -354,12 +396,80 @@
          protected DistanceManager(Executor p_140459_, Executor p_140460_) {
              super(p_140459_, p_140460_);
          }
-@@ -1227,10 +_,10 @@
+@@ -1227,10 +_,78 @@
          final Entity entity;
          private final int range;
          SectionPos lastSectionPos;
 -        public final Set<ServerPlayerConnection> seenBy = Sets.newIdentityHashSet();
-+        public final Set<ServerPlayerConnection> seenBy = new it.unimi.dsi.fastutil.objects.ReferenceOpenHashSet<>(); // Paper - Perf: optimise map impl
++        public final Set<ServerPlayerConnection> seenBy = new it.unimi.dsi.fastutil.objects.ReferenceOpenHashSet<>(2);
++        private NearbyPlayers.TrackedChunk youer$previousChunk;
++        private long youer$previousVersion = -1;
++        private Set<ServerPlayerConnection> youer$vetoed;
++
++        // Moonrise's per-chunk candidate list replaces per-move scans of the world's entity map.
++        private void youer$updateNearby(NearbyPlayers.TrackedChunk chunk) {
++            var players = chunk == null ? null : chunk.getPlayers(NearbyPlayers.NearbyMapType.VIEW_DISTANCE);
++            if (players == null) {
++                this.youer$previousChunk = null;
++                this.youer$previousVersion = -1;
++                if (this.youer$vetoed != null) this.youer$vetoed.clear();
++                if (!this.seenBy.isEmpty()) {
++                    for (var connection : this.seenBy.toArray(new ServerPlayerConnection[0])) {
++                        this.removePlayer(connection.getPlayer());
++                    }
++                }
++                return;
++            }
++
++            long version = chunk.getUpdateCount();
++            boolean changed = this.youer$previousChunk != chunk || this.youer$previousVersion != version;
++            this.youer$previousChunk = chunk;
++            this.youer$previousVersion = version;
++            ServerPlayer[] candidates = players.getRawDataUnchecked();
++            for (int i = 0, count = players.size(); i < count; ++i) {
++                this.updatePlayer(candidates[i]);
++                // A plugin can teleport or disconnect a player while handling a tracking event.
++                if (chunk.getUpdateCount() != version || !ChunkMap.this.isCurrentlyTracked(this)) {
++                    this.youer$previousVersion = -1;
++                    return;
++                }
++            }
++            if (!changed) return;
++            if (this.youer$vetoed != null && !this.youer$vetoed.isEmpty()) {
++                this.youer$vetoed.removeIf(c -> !players.contains(c.getPlayer()));
++            }
++            if (!this.seenBy.isEmpty()) {
++                // In the usual case nothing has left. Only snapshot if we must run callbacks.
++                for (ServerPlayerConnection connection : this.seenBy) {
++                    if (!players.contains(connection.getPlayer())) {
++                        for (var old : this.seenBy.toArray(new ServerPlayerConnection[0])) {
++                            if (!players.contains(old.getPlayer())) this.removePlayer(old.getPlayer());
++                        }
++                        break;
++                    }
++                }
++            }
++        }
++
++        private boolean youer$allowPairing(ServerPlayer player, ServerPlayerConnection connection) {
++            if (this.youer$vetoed != null && this.youer$vetoed.contains(connection)) return false;
++            if (io.papermc.paper.event.player.PlayerTrackEntityEvent.getHandlerList().getRegisteredListeners().length == 0) return true;
++            if (this.youer$vetoed == null) this.youer$vetoed = new it.unimi.dsi.fastutil.objects.ReferenceOpenHashSet<>(2);
++            // Keep pending and cancelled pairs out of seenBy. Retry only after they leave tracking range.
++            this.youer$vetoed.add(connection);
++            boolean cancelled = false;
++            try {
++                cancelled = !new io.papermc.paper.event.player.PlayerTrackEntityEvent(player.getBukkitEntity(),
++                        this.entity.getBukkitEntity()).callEvent();
++                if (cancelled || player.connection != connection || player.isRemoved() || player.level() != ChunkMap.this.level
++                        || !ChunkMap.this.isCurrentlyTracked(this) || this.entity.level() != ChunkMap.this.level) return false;
++                var pos = this.entity.chunkPosition();
++                return ChunkMap.this.isChunkTracked(player, pos.x, pos.z) && this.entity.broadcastToPlayer(player)
++                        && player.getBukkitEntity().canSee(this.entity.getBukkitEntity());
++            } finally {
++                if (!cancelled) this.youer$vetoed.remove(connection);
++            }
++        }
  
          public TrackedEntity(Entity p_140478_, int p_140479_, int p_140480_, boolean p_140481_) {
 -            this.serverEntity = new ServerEntity(ChunkMap.this.level, p_140478_, p_140480_, p_140481_, this::broadcast);
@@ -367,7 +477,7 @@
              this.entity = p_140478_;
              this.range = p_140479_;
              this.lastSectionPos = SectionPos.of(p_140478_);
-@@ -1278,12 +_,31 @@
+@@ -1278,12 +_,35 @@
                  double d0 = (double)Math.min(this.getEffectiveRange(), i * 16);
                  double d1 = vec3.x * vec3.x + vec3.z * vec3.z;
                  double d2 = d0 * d0;
@@ -392,17 +502,24 @@
 +                // CraftBukkit end
 +
                  if (flag) {
-                     if (this.seenBy.add(p_140498_.connection)) {
+-                    if (this.seenBy.add(p_140498_.connection)) {
 -                        this.serverEntity.addPairing(p_140498_);
-+                        // Paper start - entity tracking events
-+                        if (io.papermc.paper.event.player.PlayerTrackEntityEvent.getHandlerList().getRegisteredListeners().length == 0 || new io.papermc.paper.event.player.PlayerTrackEntityEvent(p_140498_.getBukkitEntity(), this.entity.getBukkitEntity()).callEvent()) {
++                    var connection = p_140498_.connection;
++                    if (!this.seenBy.contains(connection) && this.youer$allowPairing(p_140498_, connection)
++                            && this.seenBy.add(connection)) {
++                        try {
 +                            this.serverEntity.addPairing(p_140498_);
++                            if (this.seenBy.contains(connection)) this.serverEntity.onPlayerAdd();
++                        } catch (RuntimeException | Error failure) {
++                            this.seenBy.remove(connection);
++                            throw failure;
 +                        }
-+                        // Paper end - entity tracking events
-+                        this.serverEntity.onPlayerAdd(); // Paper - fix desync when a player is added to the tracker
                      }
-                 } else if (this.seenBy.remove(p_140498_.connection)) {
-                     this.serverEntity.removePairing(p_140498_);
+-                } else if (this.seenBy.remove(p_140498_.connection)) {
+-                    this.serverEntity.removePairing(p_140498_);
++                } else {
++                    if (this.youer$vetoed != null) this.youer$vetoed.remove(p_140498_.connection);
++                    if (this.seenBy.remove(p_140498_.connection)) this.serverEntity.removePairing(p_140498_);
 @@ -1295,15 +_,28 @@
              return ChunkMap.this.level.getServer().getScaledTrackingDistance(p_140484_);
          }

@@ -34,7 +34,8 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
     private World world;
 
     private int loads, unloads, entityLoads, entityUnloads, teleports;
-    private ArmorStand stand;
+    private ArmorStand stand, visible, hidden;
+    private int tracked, denied;
     private boolean moved;
     private boolean badThread;
     private boolean joined, reached, firstSent, lastSent, firstDropped, ticking, sawSpawnCheck;
@@ -45,12 +46,27 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
         }
     }
 
+    @EventHandler public void track(io.papermc.paper.event.player.PlayerTrackEntityEvent event) {
+        if (!event.getPlayer().getName().equals("ChunkCI")) return;
+        if (event.getEntity().equals(visible)) ++tracked;
+        if (event.getEntity().equals(hidden)) {
+            ++denied;
+            event.setCancelled(true);
+        }
+    }
+
     @EventHandler public void join(org.bukkit.event.player.PlayerJoinEvent event) {
         if (!event.getPlayer().getName().equals("ChunkCI")) return;
         joined = true;
         Chunk origin = world.getChunkAt(31, 5);
         long before = origin.getInhabitedTime();
-        later(25, () -> ticking = origin.getInhabitedTime() > before);
+        later(25, () -> {
+            ticking = origin.getInhabitedTime() > before;
+            require(tracked == 1 && denied == 1, "Tracking events visible=" + tracked + " denied=" + denied);
+            require(visible.getTrackedBy().contains(event.getPlayer()) && hidden.getTrackedBy().isEmpty(),
+                    "Cancelled tracking leaked into the observer set");
+            getLogger().info("CHUNK_PROBE TRACKING");
+        });
     }
 
     @EventHandler public void denySpawning(com.destroystokyo.paper.event.entity.PlayerNaturallySpawnCreaturesEvent event) {
@@ -81,6 +97,10 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
             require(joined && reached && firstSent && lastSent && firstDropped,
                     "Player lifecycle join=" + joined + " reached=" + reached + " packets=" + firstSent + "/" + lastSent + "/" + firstDropped);
             require(sawSpawnCheck && ticking, "Cancelled spawning incorrectly stopped inhabited-time updates");
+            require(visible.getTrackedBy().isEmpty() && hidden.getTrackedBy().isEmpty(), "Observer leaked on quit");
+            visible.remove();
+            hidden.remove();
+            world.removePluginChunkTicket(31, 5, this);
             getLogger().info("CHUNK_PROBE PLAYER");
             complete();
         });
@@ -330,8 +350,14 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
             require(!world.isChunkLoaded(63, 64) && world.isChunkGenerated(63, 64), "Stale cache or missing generated chunk");
             require(!world.isChunkGenerated(8192, 8192), "Missing terrain reported as generated");
             require(loads == 1 && unloads == 1 && entityLoads == 1 && entityUnloads == 1, "Unbalanced chunk events");
-            if (write) getLogger().info("CHUNK_PROBE LOGIN_READY");
-            else complete();
+            if (write) {
+                require(world.addPluginChunkTicket(31, 5, this), "Cannot pin login chunk");
+                visible = world.spawn(new Location(world, 508.5, -60, 82.5), ArmorStand.class);
+                hidden = world.spawn(new Location(world, 509.5, -60, 82.5), ArmorStand.class);
+                visible.setGravity(false);
+                hidden.setGravity(false);
+                getLogger().info("CHUNK_PROBE LOGIN_READY");
+            } else complete();
         });
     }
 

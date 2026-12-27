@@ -60,6 +60,10 @@ public final class ProbeMod {
         bus.addListener(this::save);
         bus.addListener(this::ticket);
         bus.addListener(this::tick);
+        bus.addListener((net.neoforged.neoforge.event.level.ChunkWatchEvent.Watch event) -> watch(event));
+        bus.addListener((net.neoforged.neoforge.event.level.ChunkWatchEvent.Sent event) -> watch(event));
+        bus.addListener((net.neoforged.neoforge.event.level.ChunkWatchEvent.UnWatch event) -> watch(event));
+        bus.addListener(this::stopping);
         mark("INIT");
     }
 
@@ -131,6 +135,29 @@ public final class ProbeMod {
             ticketSeen = true;
             mark("TICKET");
         }
+    }
+
+    private final java.util.Map<Long, Boolean> watchers = new java.util.HashMap<>();
+    private int sentCount, droppedCount;
+    private void watch(net.neoforged.neoforge.event.level.ChunkWatchEvent event) {
+        if (!event.getPlayer().getGameProfile().getName().equals("ChunkCI")) return;
+        long key = event.getPos().toLong();
+        if (!event.getLevel().getServer().isSameThread()) mark("FAIL watch thread");
+        if (event instanceof net.neoforged.neoforge.event.level.ChunkWatchEvent.Watch) {
+            if (watchers.put(key, false) != null) mark("FAIL duplicate watch " + key);
+        } else if (event instanceof net.neoforged.neoforge.event.level.ChunkWatchEvent.Sent) {
+            if (!Boolean.FALSE.equals(watchers.put(key, true))) mark("FAIL sent before watch " + key);
+            ++sentCount;
+        } else if (event instanceof net.neoforged.neoforge.event.level.ChunkWatchEvent.UnWatch) {
+            if (!Boolean.TRUE.equals(watchers.remove(key))) mark("FAIL drop before send " + key);
+            ++droppedCount;
+        }
+    }
+
+    private void stopping(net.neoforged.neoforge.event.server.ServerStoppingEvent event) {
+        if (!WRITE) return;
+        mark(sentCount > 0 && sentCount == droppedCount && watchers.isEmpty()
+                ? "WATCH" : "FAIL watch balance sent=" + sentCount + " dropped=" + droppedCount);
     }
 
     private void storage(ServerLevel level) {

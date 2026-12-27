@@ -87,6 +87,7 @@ def walk(port):
         location = None
         next_move = 0
         steps = 0
+        pairs = 0
         while time.monotonic() < deadline:
             now = time.monotonic()
             if location is not None and now >= next_move:
@@ -94,7 +95,7 @@ def walk(port):
                 if x >= 625.5 and (39, 5) in centers and (39, 5) in loaded and (31, 5) in unloaded:
                     print(f"CHUNK_CLIENT PASS moves={steps} loaded={len(loaded)} centers={len(centers)} unloaded={len(unloaded)}", flush=True)
                     return
-                if x < 625.5 and (31, 5) in (loaded | unloaded) and (int(x + 1) >> 4, 5) in loaded:
+                if pairs == 1 and x < 625.5 and (31, 5) in (loaded | unloaded) and (int(x + 1) >> 4, 5) in loaded:
                     x += 1
                     steps += 1
                     send(0x1A, struct.pack(">ddd?", x, y, z, True))
@@ -110,7 +111,20 @@ def walk(port):
                     raise AssertionError(f"Unexpected player correction {location}")
                 send(0, payload[33:])
                 send(0x1A, struct.pack(">ddd?", *location, True))
-                next_move = time.monotonic() + 0.5
+                next_move = time.monotonic() + 1.7
+            elif kind == 0x01:
+                spawn = BytesIO(payload)
+                read_int(spawn)
+                spawn.read(16)
+                read_int(spawn)
+                x, y, z = struct.unpack(">ddd", spawn.read(24))
+                if (x, z) == (509.5, 82.5):
+                    raise AssertionError("Received a cancelled entity spawn")
+                if (x, z) == (508.5, 82.5):
+                    if (31, 5) not in loaded or pairs or steps:
+                        raise AssertionError("Duplicate or misordered spawn before the player moved")
+                    pairs += 1
+                    print("CHUNK_CLIENT paired stationary entity after its chunk", flush=True)
             elif kind == 0x0C:
                 send(8, struct.pack(">f", 8.0))
             elif kind == 0x26:
@@ -129,4 +143,4 @@ def walk(port):
                 centers.add((read_int(position), read_int(position)))
             elif kind == 0x1D:
                 raise RuntimeError(f"Play disconnect {payload[:220]!r}")
-        raise TimeoutError(f"Movement timed out {steps=} {location=} {centers=} chunks={len(loaded)} unloaded={len(unloaded)}")
+        raise TimeoutError(f"Movement timed out {pairs=} {steps=} {location=} {centers=} chunks={len(loaded)} unloaded={len(unloaded)}")
