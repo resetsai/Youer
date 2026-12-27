@@ -1,4 +1,4 @@
-// From Tuinity/Moonrise @ 2eae1b1f (GPL-3.0). See LICENCE/Moonrise.md.
+// Adapted for Youer on 2026-12-27 from Tuinity/Moonrise @ 2eae1b1f (GPL-3.0). See LICENCE/Moonrise.md.
 package ca.spottedleaf.moonrise.patches.starlight.light;
 
 import ca.spottedleaf.concurrentutil.collection.MultiThreadedQueue;
@@ -610,6 +610,18 @@ public final class StarLightInterface {
             }
 
             protected final void runTasks() {
+                try {
+                    this.runLighting();
+                } finally {
+                    // Includes the work ticket. A throwing modded light hook must not pin this region.
+                    Runnable completion;
+                    while ((completion = this.onComplete.pollOrBlockAdds()) != null) {
+                        completion.run();
+                    }
+                }
+            }
+
+            private void runLighting() {
                 boolean litChunk = false;
                 if (this.lightTasks != null) {
                     for (final BooleanSupplier run : this.lightTasks) {
@@ -648,11 +660,6 @@ public final class StarLightInterface {
                         this.lightEngine.releaseSkyLightEngine(skyEngine);
                         this.lightEngine.releaseBlockLightEngine(blockEngine);
                     }
-                }
-
-                Runnable run;
-                while ((run = this.onComplete.pollOrBlockAdds()) != null) {
-                    run.run();
                 }
             }
         }

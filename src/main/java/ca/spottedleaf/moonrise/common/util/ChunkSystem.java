@@ -109,7 +109,6 @@ public final class ChunkSystem {
         ((ChunkSystemServerLevel)((ServerLevel)chunk.getLevel())).moonrise$getLoadedChunks().remove(
                 ((ChunkSystemLevelChunk)chunk).moonrise$getChunkAndHolder()
         );
-        com.mohistmc.youer.chunk.MoonriseBridge.onEntities(chunk, false);
         chunk.unloadCallback();
     }
 

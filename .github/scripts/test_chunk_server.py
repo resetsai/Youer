@@ -41,7 +41,7 @@ def boot(root, phase):
     markers = [line for line in output.splitlines() if "CHUNK_PROBE" in line]
     print(*markers, sep="\n", flush=True)
     events = [line.split("CHUNK_PROBE MOD ")[1].strip() for line in markers if "CHUNK_PROBE MOD " in line]
-    required = {"INIT", "LOAD", "LIGHT", "TICKET", "SAVE", "UNLOAD", "PREGEN", "EXPIRE"}
+    required = {"INIT", "LOAD", "LIGHT", "TICKET", "SAVE", "UNLOAD", "PREGEN", "EXPIRE", "EARLY"}
     if phase == "read":
         required |= {"READ", "DARK"}
     print(f"NeoForge {phase}: {events} missing={sorted(required.difference(events))}")

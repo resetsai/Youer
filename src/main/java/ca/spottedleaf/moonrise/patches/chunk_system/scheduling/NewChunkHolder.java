@@ -1310,6 +1310,8 @@ public final class NewChunkHolder {
 
                     if (current.isOrAfter(FullChunkStatus.FULL) && !pending.isOrAfter(FullChunkStatus.FULL)) {
                         this.onFullChunkLoadChange(false, changedFullStatus);
+                        // Listeners must still see valid entities in their world.
+                        com.mohistmc.youer.chunk.MoonriseBridge.onEntities(chunk, false);
                         this.changeEntityChunkStatus(FullChunkStatus.INACCESSIBLE);
                         ChunkSystem.onChunkNotBorder(chunk, this.vanillaChunkHolder);
                         ChunkSystem.onChunkPostNotBorder(chunk, this.vanillaChunkHolder);

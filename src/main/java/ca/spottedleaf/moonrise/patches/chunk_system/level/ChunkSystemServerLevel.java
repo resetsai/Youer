@@ -1,4 +1,4 @@
-// From Tuinity/Moonrise @ 2eae1b1f (GPL-3.0). See LICENCE/Moonrise.md.
+// Adapted for Youer on 2026-12-27 from Tuinity/Moonrise @ 2eae1b1f (GPL-3.0). See LICENCE/Moonrise.md.
 package ca.spottedleaf.moonrise.patches.chunk_system.level;
 
 import ca.spottedleaf.concurrentutil.util.Priority;
@@ -16,6 +16,9 @@ import java.util.List;
 import java.util.function.Consumer;
 
 public interface ChunkSystemServerLevel extends ChunkSystemLevel {
+
+    /** Initialize before the first NeoForge attachment and spawner callbacks. */
+    void youer$initChunks();
 
     public ChunkTaskScheduler moonrise$getChunkTaskScheduler();
 

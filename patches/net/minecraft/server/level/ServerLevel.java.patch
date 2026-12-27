@@ -342,11 +342,14 @@
          } else {
              this.dragonFight = null;
          }
-@@ -298,6 +_,51 @@
+@@ -298,6 +_,54 @@
          this.randomSequences = Objects.requireNonNullElseGet(
              p_288977_, () -> this.getDataStorage().computeIfAbsent(RandomSequences.factory(i), "random_sequences")
          );
 +
++        if ((Object)this instanceof ca.spottedleaf.moonrise.patches.chunk_system.level.ChunkSystemServerLevel moon) {
++            moon.youer$initChunks();
++        }
 +        net.neoforged.neoforge.attachment.LevelAttachmentsSavedData.init(this);
 +        // Neo: Move the initialization of customSpawners to the end of costructor
 +        // Providing a fully initialized ServerLevel instance for the ServerLevelEvent.CustomSpawners

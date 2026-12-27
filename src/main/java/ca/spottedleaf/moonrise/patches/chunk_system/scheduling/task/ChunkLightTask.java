@@ -1,4 +1,4 @@
-// From Tuinity/Moonrise @ 2eae1b1f (GPL-3.0). See LICENCE/Moonrise.md.
+// Adapted for Youer on 2026-12-27 from Tuinity/Moonrise @ 2eae1b1f (GPL-3.0). See LICENCE/Moonrise.md.
 package ca.spottedleaf.moonrise.patches.chunk_system.scheduling.task;
 
 import ca.spottedleaf.concurrentutil.util.Priority;
@@ -62,7 +62,7 @@ public final class ChunkLightTask extends ChunkProgressionTask {
 
     @Override
     public void lowerPriority(final Priority priority) {
-        this.priorityHolder.raisePriority(priority);
+        this.priorityHolder.lowerPriority(priority);
     }
 
     @Override

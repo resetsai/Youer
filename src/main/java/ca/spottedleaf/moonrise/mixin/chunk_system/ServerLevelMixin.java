@@ -32,12 +32,9 @@ import net.minecraft.server.level.ChunkHolder;
 import net.minecraft.server.level.ChunkMap;
 import net.minecraft.server.level.ServerChunkCache;
 import net.minecraft.server.level.ServerLevel;
-import net.minecraft.server.level.progress.ChunkProgressListener;
 import net.minecraft.util.profiling.ProfilerFiller;
-import net.minecraft.world.RandomSequences;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.ChunkPos;
-import net.minecraft.world.level.CustomSpawner;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.WorldGenLevel;
 import net.minecraft.world.level.chunk.ChunkAccess;
@@ -45,12 +42,10 @@ import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.status.ChunkStatus;
 import net.minecraft.world.level.chunk.storage.RegionStorageInfo;
 import net.minecraft.world.level.dimension.DimensionType;
-import net.minecraft.world.level.dimension.LevelStem;
 import net.minecraft.world.level.entity.EntityAccess;
 import net.minecraft.world.level.entity.LevelEntityGetter;
 import net.minecraft.world.level.entity.PersistentEntitySectionManager;
 import net.minecraft.world.level.storage.LevelStorageSource;
-import net.minecraft.world.level.storage.ServerLevelData;
 import net.minecraft.world.level.storage.WritableLevelData;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
@@ -66,7 +61,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
-import java.util.concurrent.Executor;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
@@ -138,21 +132,11 @@ abstract class ServerLevelMixin extends Level implements ChunkSystemServerLevel,
     @Unique
     private final ReferenceList<ChunkHolder> unsyncedChunks = new ReferenceList<>(EMPTY_CHUNK_HOLDERS);
 
-    /**
-     * @reason Initialise fields / destroy entity manager state
-     * @author Spottedleaf
-     */
-    @Inject(
-        method = "<init>",
-        at = @At(
-            value = "RETURN"
-        )
-    )
-    private void init(MinecraftServer minecraftServer, Executor executor,
-                      LevelStorageSource.LevelStorageAccess levelStorageAccess, ServerLevelData serverLevelData,
-                      ResourceKey<Level> resourceKey, LevelStem levelStem, ChunkProgressListener chunkProgressListener,
-                      boolean bl, long l, List<CustomSpawner> list, boolean bl2, RandomSequences randomSequences,
-                      CallbackInfo ci) {
+    @Override
+    public final void youer$initChunks() {
+        final ServerLevel level = (ServerLevel)(Object)this;
+        final LevelStorageSource.LevelStorageAccess levelStorageAccess = level.convertable;
+        final ResourceKey<Level> resourceKey = level.dimension();
         this.entityManager = null;
 
         this.moonrise$setEntityLookup(new ServerEntityLookup((ServerLevel)(Object)this, ((ServerLevel)(Object)this).new EntityCallbacks()));
@@ -161,7 +145,7 @@ abstract class ServerLevelMixin extends Level implements ChunkSystemServerLevel,
                 new EntityDataController.EntityRegionFileStorage(
                         new RegionStorageInfo(levelStorageAccess.getLevelId(), resourceKey, "entities"),
                         levelStorageAccess.getDimensionPath(resourceKey).resolve("entities"),
-                        minecraftServer.forceSynchronousWrites()
+                        this.server.forceSynchronousWrites()
                 ),
                 this.chunkTaskScheduler
         );

@@ -1,4 +1,4 @@
-// From Tuinity/Moonrise @ 2eae1b1f (GPL-3.0). See LICENCE/Moonrise.md.
+// Adapted for Youer on 2026-12-27 from Tuinity/Moonrise @ 2eae1b1f (GPL-3.0). See LICENCE/Moonrise.md.
 package ca.spottedleaf.moonrise.patches.starlight.light;
 
 import ca.spottedleaf.moonrise.common.PlatformHooks;
@@ -15,8 +15,6 @@ import net.minecraft.world.level.chunk.PalettedContainer;
 import net.minecraft.world.level.chunk.status.ChunkStatus;
 import net.minecraft.world.phys.shapes.Shapes;
 import net.minecraft.world.phys.shapes.VoxelShape;
-import java.util.ArrayList;
-import java.util.List;
 import java.util.Set;
 
 public final class BlockStarLightEngine extends StarLightEngine {
@@ -198,9 +196,10 @@ public final class BlockStarLightEngine extends StarLightEngine {
         this.performLightDecrease(lightAccess);
     }
 
-    protected List<BlockPos> getSources(final LightChunkGetter lightAccess, final ChunkAccess chunk) {
-        final List<BlockPos> sources = new ArrayList<>();
-
+    @Override
+    public void lightChunk(final LightChunkGetter lightAccess, final ChunkAccess chunk, final boolean needsEdgeChecks) {
+        // Discover and seed in one pass. Each modded light hook sees the world position once.
+        final int emittedMask = this.emittedLightMask;
         final int offX = chunk.getPos().x << 4;
         final int offZ = chunk.getPos().z << 4;
 
@@ -224,48 +223,22 @@ public final class BlockStarLightEngine extends StarLightEngine {
             final BlockPos.MutableBlockPos mutablePos = this.mutablePos1;
             for (int index = 0; index < (16 * 16 * 16); ++index) {
                 final BlockState state = states.get(index);
-                mutablePos.set(offX | (index & 15), offY | (index >>> 8), offZ | ((index >>> 4) & 15));
+                final int x = offX | (index & 15);
+                final int y = offY | (index >>> 8);
+                final int z = offZ | ((index >>> 4) & 15);
+                mutablePos.set(x, y, z);
+                final int emitted = platformHooks.getLightEmission(state, world, mutablePos) & emittedMask;
+                if (emitted == 0 || emitted <= this.getLightLevel(x, y, z)) continue;
 
-                if ((platformHooks.getLightEmission(state, world, mutablePos)) == 0) {
-                    continue;
-                }
-
-                // index = x | (z << 4) | (y << 8)
-                sources.add(mutablePos.immutable());
+                this.appendToIncreaseQueue(
+                        ((x + (z << 6) + (y << 12) + this.coordinateOffset) & ((1L << 28) - 1))
+                                | (emitted & 0xFL) << 28
+                                | ((long)ALL_DIRECTIONS_BITSET << 32)
+                                | (((StarlightAbstractBlockState)state).starlight$isConditionallyFullOpaque()
+                                        ? FLAG_HAS_SIDED_TRANSPARENT_BLOCKS : 0)
+                );
+                this.setLightLevel(x, y, z, emitted);
             }
-        }
-
-        return sources;
-    }
-
-    @Override
-    public void lightChunk(final LightChunkGetter lightAccess, final ChunkAccess chunk, final boolean needsEdgeChecks) {
-        // setup sources
-        final BlockGetter world = lightAccess.getLevel();
-        final PlatformHooks platformHooks = PlatformHooks.get();
-
-        final int emittedMask = this.emittedLightMask;
-        final List<BlockPos> positions = this.getSources(lightAccess, chunk);
-        for (int i = 0, len = positions.size(); i < len; ++i) {
-            final BlockPos pos = positions.get(i);
-            final BlockState blockState = this.getBlockState(pos.getX(), pos.getY(), pos.getZ());
-            final int emittedLight = platformHooks.getLightEmission(blockState, world, pos) & emittedMask;
-
-            if (emittedLight <= this.getLightLevel(pos.getX(), pos.getY(), pos.getZ())) {
-                // some other source is brighter
-                continue;
-            }
-
-            this.appendToIncreaseQueue(
-                    ((pos.getX() + (pos.getZ() << 6) + (pos.getY() << (6 + 6)) + this.coordinateOffset) & ((1L << (6 + 6 + 16)) - 1))
-                            | (emittedLight & 0xFL) << (6 + 6 + 16)
-                            | (((long)ALL_DIRECTIONS_BITSET) << (6 + 6 + 16 + 4))
-                            | (((StarlightAbstractBlockState)blockState).starlight$isConditionallyFullOpaque() ? FLAG_HAS_SIDED_TRANSPARENT_BLOCKS : 0)
-            );
-
-
-            // propagation wont set this for us
-            this.setLightLevel(pos.getX(), pos.getY(), pos.getZ(), emittedLight);
         }
 
         if (needsEdgeChecks) {

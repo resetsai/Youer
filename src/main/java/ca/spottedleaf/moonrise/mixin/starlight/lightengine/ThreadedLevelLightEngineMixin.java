@@ -1,4 +1,4 @@
-// From Tuinity/Moonrise @ 2eae1b1f (GPL-3.0). See LICENCE/Moonrise.md.
+// Adapted for Youer on 2026-12-27 from Tuinity/Moonrise @ 2eae1b1f (GPL-3.0). See LICENCE/Moonrise.md.
 package ca.spottedleaf.moonrise.mixin.starlight.lightengine;
 
 import ca.spottedleaf.moonrise.patches.chunk_system.level.ChunkSystemServerLevel;
@@ -103,73 +103,77 @@ abstract class ThreadedLevelLightEngineMixin extends LevelLightEngine implements
         final Map<ChunkPos, Long> ticketIds = new HashMap<>();
         final ServerLevel world = (ServerLevel)this.starlight$getLightEngine().getWorld();
 
-        for (final Iterator<ChunkPos> iterator = chunks.iterator(); iterator.hasNext();) {
-            final ChunkPos pos = iterator.next();
-
-            final Long id = ChunkTaskScheduler.getNextChunkRelightId();
-            world.getChunkSource().addRegionTicket(ChunkTaskScheduler.CHUNK_RELIGHT, pos, StarLightInterface.REGION_LIGHT_TICKET_LEVEL, id);
-            ticketIds.put(pos, id);
-
-            final ChunkAccess chunk = (ChunkAccess)world.getChunkSource().getChunkForLighting(pos.x, pos.z);
-            if (chunk == null || !chunk.isLightCorrect() || !chunk.getPersistedStatus().isOrAfter(ChunkStatus.LIGHT)) {
-                // cannot relight this chunk
-                iterator.remove();
-                ticketIds.remove(pos);
-                world.getChunkSource().removeRegionTicket(ChunkTaskScheduler.CHUNK_RELIGHT, pos, StarLightInterface.REGION_LIGHT_TICKET_LEVEL, id);
-                continue;
+        final Runnable release = () -> {
+            for (final Map.Entry<ChunkPos, Long> entry : ticketIds.entrySet()) {
+                world.getChunkSource().removeRegionTicket(ChunkTaskScheduler.CHUNK_RELIGHT,
+                        entry.getKey(), StarLightInterface.REGION_LIGHT_TICKET_LEVEL, entry.getValue());
             }
-        }
+        };
+        try {
+            for (final Iterator<ChunkPos> iterator = chunks.iterator(); iterator.hasNext();) {
+                final ChunkPos pos = iterator.next();
 
-        ((ChunkSystemServerLevel)world).moonrise$getChunkTaskScheduler().radiusAwareScheduler.queueInfiniteRadiusTask(() -> {
-            ThreadedLevelLightEngineMixin.this.starlight$getLightEngine().relightChunks(
-                    chunks,
-                    (final ChunkPos pos) -> {
-                        if (chunkLightCallback != null) {
-                            chunkLightCallback.accept(pos);
-                        }
+                final Long id = ChunkTaskScheduler.getNextChunkRelightId();
+                world.getChunkSource().addRegionTicket(ChunkTaskScheduler.CHUNK_RELIGHT, pos, StarLightInterface.REGION_LIGHT_TICKET_LEVEL, id);
+                ticketIds.put(pos, id);
 
-                        ((ChunkSystemServerLevel)world).moonrise$getChunkTaskScheduler().scheduleChunkTask(pos.x, pos.z, () -> {
-                            final NewChunkHolder chunkHolder = ((ChunkSystemServerLevel)world).moonrise$getChunkTaskScheduler().chunkHolderManager.getChunkHolder(
-                                    pos.x, pos.z
-                            );
+                final ChunkAccess chunk = (ChunkAccess)world.getChunkSource().getChunkForLighting(pos.x, pos.z);
+                if (chunk == null || !chunk.isLightCorrect() || !chunk.getPersistedStatus().isOrAfter(ChunkStatus.LIGHT)) {
+                    // cannot relight this chunk
+                    iterator.remove();
+                    ticketIds.remove(pos);
+                    world.getChunkSource().removeRegionTicket(ChunkTaskScheduler.CHUNK_RELIGHT, pos, StarLightInterface.REGION_LIGHT_TICKET_LEVEL, id);
+                    continue;
+                }
+            }
 
-                            if (chunkHolder == null) {
-                                return;
-                            }
-
-                            final List<ServerPlayer> players = ((ChunkSystemChunkHolder)chunkHolder.vanillaChunkHolder).moonrise$getPlayers(false);
-
-                            if (players.isEmpty()) {
-                                return;
-                            }
-
-                            final Packet<?> relightPacket = new ClientboundLightUpdatePacket(
-                                    pos, (ThreadedLevelLightEngine)(Object)ThreadedLevelLightEngineMixin.this,
-                                    null, null
-                            );
-
-                            for (final ServerPlayer player : players) {
-                                final ServerGamePacketListenerImpl conn = player.connection;
-                                if (conn != null) {
-                                    conn.send(relightPacket);
+            ((ChunkSystemServerLevel)world).moonrise$getChunkTaskScheduler().radiusAwareScheduler.queueInfiniteRadiusTask(() -> {
+                try {
+                    ThreadedLevelLightEngineMixin.this.starlight$getLightEngine().relightChunks(
+                            chunks,
+                            (final ChunkPos pos) -> {
+                                if (chunkLightCallback != null) {
+                                    chunkLightCallback.accept(pos);
                                 }
-                            }
-                        });
-                    },
-                    (final int relight) -> {
-                        if (onComplete != null) {
-                            onComplete.accept(relight);
-                        }
 
-                        for (final Map.Entry<ChunkPos, Long> entry : ticketIds.entrySet()) {
-                            world.getChunkSource().removeRegionTicket(
-                                    ChunkTaskScheduler.CHUNK_RELIGHT, entry.getKey(),
-                                    StarLightInterface.REGION_LIGHT_TICKET_LEVEL, entry.getValue()
-                            );
-                        }
-                    }
-            );
-        });
+                                ((ChunkSystemServerLevel)world).moonrise$getChunkTaskScheduler().scheduleChunkTask(pos.x, pos.z, () -> {
+                                    final NewChunkHolder chunkHolder = ((ChunkSystemServerLevel)world).moonrise$getChunkTaskScheduler().chunkHolderManager.getChunkHolder(
+                                            pos.x, pos.z
+                                    );
+
+                                    if (chunkHolder == null) {
+                                        return;
+                                    }
+
+                                    final List<ServerPlayer> players = ((ChunkSystemChunkHolder)chunkHolder.vanillaChunkHolder).moonrise$getPlayers(false);
+
+                                    if (players.isEmpty()) {
+                                        return;
+                                    }
+
+                                    final Packet<?> relightPacket = new ClientboundLightUpdatePacket(
+                                            pos, (ThreadedLevelLightEngine)(Object)ThreadedLevelLightEngineMixin.this,
+                                            null, null
+                                    );
+
+                                    for (final ServerPlayer player : players) {
+                                        final ServerGamePacketListenerImpl conn = player.connection;
+                                        if (conn != null) {
+                                            conn.send(relightPacket);
+                                        }
+                                    }
+                                });
+                            },
+                            onComplete
+                    );
+                } finally {
+                    release.run();
+                }
+            });
+        } catch (final RuntimeException | Error failure) {
+            release.run();
+            throw failure;
+        }
 
         return chunks.size();
     }

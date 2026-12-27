@@ -1580,7 +1580,8 @@ public final class CraftServer implements Server {
             if (handle.entityManager != null) handle.entityManager.close(save); // SPIGOT-6722: close entityManager
             handle.convertable.close();
         } catch (Exception ex) {
-            this.getLogger().log(Level.SEVERE, null, ex);
+            this.getLogger().log(Level.SEVERE, "Unable to unload world " + world.getName(), ex);
+            return false;
         }
 
         String worldname = world.getName().startsWith("DIM") ? world.getName() : world.getName().toLowerCase(java.util.Locale.ENGLISH);

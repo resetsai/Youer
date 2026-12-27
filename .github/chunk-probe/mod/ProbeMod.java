@@ -53,6 +53,7 @@ public final class ProbeMod {
         TYPES.register(modBus);
         BLOCKS.register(modBus);
         var bus = NeoForge.EVENT_BUS;
+        bus.addListener(this::spawners);
         bus.addListener(this::loaded);
         bus.addListener(this::unloaded);
         bus.addListener(this::read);
@@ -73,6 +74,13 @@ public final class ProbeMod {
                 && level.dimension().equals(Level.OVERWORLD);
     }
 
+    private void spawners(net.neoforged.neoforge.event.level.ModifyCustomSpawnersEvent event) {
+        if (event.getLevel().dimension().equals(Level.OVERWORLD)) {
+            event.getLevel().getChunkSource().getLoadedChunksCount();
+            mark("EARLY");
+        }
+    }
+
     private void loaded(ChunkEvent.Load event) {
         if (!target(event)) return;
         if (!((ServerLevel)event.getLevel()).getServer().isSameThread()) mark("FAIL load thread");
@@ -91,7 +99,9 @@ public final class ProbeMod {
     private void read(ChunkDataEvent.Load event) {
         if (!WRITE && target(event)) {
             var nbt = event.getData();
-            boolean ok = nbt.getCompound("neoforge:attachments").getInt("youer_probe:token") == 73
+            boolean ok = nbt.getInt("starlight.light_version") == 9
+                    && !nbt.getBoolean("isLightOn") && event.getChunk().isLightCorrect()
+                    && nbt.getCompound("neoforge:attachments").getInt("youer_probe:token") == 73
                     && nbt.contains("neoforge:aux_lights") && nbt.contains("ChunkBukkitValues");
             mark(ok ? "READ" : "FAIL persisted NBT");
         }
