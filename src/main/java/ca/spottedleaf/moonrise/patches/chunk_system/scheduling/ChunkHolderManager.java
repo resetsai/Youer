@@ -206,12 +206,12 @@ public final class ChunkHolderManager {
         }
 
         // Stop-server saveAll and CraftWorld unload both pass through here.
-        source.youerRequests.finishLightingShutdown();
-        if (save) {
-            this.saveAllChunks(true, true, true);
+        try {
+            source.youerRequests.finishLightingShutdown();
+            if (save) this.saveAllChunks(true, true, true);
+        } finally {
+            MoonriseRegionFileIO.closeAndFlush(this.world);
         }
-
-        MoonriseRegionFileIO.closeAndFlush(this.world);
 
         if (halt) {
             LOGGER.info("Waiting 60s for chunk I/O to halt for world '" + WorldUtil.getWorldName(this.world) + "'");
@@ -299,7 +299,13 @@ public final class ChunkHolderManager {
             for (int i = 0, len = holders.size(); i < len; ++i) {
                 final NewChunkHolder holder = holders.get(i);
                 if (holder.getCurrentChunk() instanceof LevelChunk levelChunk) {
-                    PlatformHooks.get().chunkUnloadFromWorld(levelChunk);
+                    try {
+                        PlatformHooks.get().chunkUnloadFromWorld(levelChunk);
+                    } catch (final RuntimeException failure) {
+                        incomplete = true;
+                        LOGGER.error("Chunk unload listener failed at {} in '{}', continuing shutdown save",
+                                levelChunk.getPos(), WorldUtil.getWorldName(this.world), failure);
+                    }
                 }
             }
             ((ca.spottedleaf.moonrise.patches.starlight.light.StarLightLightingProvider)(Object)
@@ -310,6 +316,7 @@ public final class ChunkHolderManager {
             try {
                 final NewChunkHolder.SaveStat saveStat = holder.save(shutdown);
                 if (saveStat != null) {
+                    incomplete |= saveStat.failed();
                     if (saveStat.savedChunk()) {
                         ++savedChunk;
                         ++saved;

@@ -91,6 +91,17 @@ def boot(root, phase, port, releases, migrate=False):
                 errors.remove(matches[0])
             else:
                 errors.append(f"Expected one injected {operation} failure at {position}, saw {len(matches)}")
+    listener_failures = [line for line in output.splitlines() if "Chunk unload listener failed at " in line]
+    incomplete = [line for line in output.splitlines() if "Incomplete chunk save" in line]
+    if phase == "write":
+        if (len(listener_failures) != 1 or "[23, 10]" not in listener_failures[0] or len(incomplete) != 1
+                or "injected fixture unload failure" not in output or "UNLIT" not in events):
+            errors.append("Missing or unexpected shutdown failure in injected fixture")
+        else:
+            print("CHUNK_PROBE caught the expected unload failure in [23, 10]")
+    else:
+        errors.extend(listener_failures)
+        errors.extend(incomplete)
     if errors:
         print(*errors, sep="\n", flush=True)
     if (process.returncode != 0 or errors or f"CHUNK_PROBE PASS {phase}" not in output
@@ -104,7 +115,7 @@ def boot(root, phase, port, releases, migrate=False):
             or any(error in output for error in (
                 "CHUNK_PROBE FAIL", "Exception stopping the server", "Failed to save chunk",
                 "Failed to save level", "Exception in server tick loop",
-                "Could not save data", "Mixin apply failed", "Incomplete region flush", "Incomplete chunk save",
+                "Could not save data", "Mixin apply failed", "Incomplete region flush", "Failed to save entity data", "Failed to save poi data",
             ))):
         print(output[:1500], output[-12000:])
         for marker in ('"Server thread"', 'CHUNK_PROBE FAIL', 'Failed to start the minecraft server', 'Exception in server tick loop'):

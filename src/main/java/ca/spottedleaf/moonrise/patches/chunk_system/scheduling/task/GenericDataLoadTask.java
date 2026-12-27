@@ -387,7 +387,6 @@ public abstract class GenericDataLoadTask<OnMain,FinalCompletion> {
         private final MoonriseRegionFileIO.RegionFileType type;
         private Cancellable dataLoadTask;
         private Cancellable dataUnloadCancellable;
-        private PrioritisedExecutor.PrioritisedTask dataUnloadTask;
 
         private final BiConsumer<CompoundTag, Throwable> onComplete;
         private final AtomicBoolean scheduled = new AtomicBoolean();
@@ -445,14 +444,7 @@ public abstract class GenericDataLoadTask<OnMain,FinalCompletion> {
                     return;
                 }
 
-                if ((curr & PRIORITY_UNLOAD_SCHEDULED) != 0) {
-                    if (this.dataUnloadTask != null) {
-                        this.dataUnloadTask.lowerPriority(priority);
-                    }
-                    // no return - we need to propagate priority
-                }
-
-                if (!priority.isHigherPriority(curr & ~PRIORITY_FLAGS)) {
+                if (!priority.isLowerPriority(curr & ~PRIORITY_FLAGS)) {
                     return;
                 }
 
@@ -486,13 +478,6 @@ public abstract class GenericDataLoadTask<OnMain,FinalCompletion> {
                     return;
                 }
 
-                if ((curr & PRIORITY_UNLOAD_SCHEDULED) != 0) {
-                    if (this.dataUnloadTask != null) {
-                        this.dataUnloadTask.setPriority(priority);
-                    }
-                    // no return - we need to propagate priority
-                }
-
                 if (curr == (curr = this.compareAndExchangePriorityVolatile(curr, priority.priority | (curr & PRIORITY_FLAGS)))) {
                     return;
                 }
@@ -523,14 +508,7 @@ public abstract class GenericDataLoadTask<OnMain,FinalCompletion> {
                     return;
                 }
 
-                if ((curr & PRIORITY_UNLOAD_SCHEDULED) != 0) {
-                    if (this.dataUnloadTask != null) {
-                        this.dataUnloadTask.raisePriority(priority);
-                    }
-                    // no return - we need to propagate priority
-                }
-
-                if (!priority.isLowerPriority(curr & ~PRIORITY_FLAGS)) {
+                if (!priority.isHigherPriority(curr & ~PRIORITY_FLAGS)) {
                     return;
                 }
 
@@ -609,8 +587,7 @@ public abstract class GenericDataLoadTask<OnMain,FinalCompletion> {
                 };
                 Cancellable unloadCancellable = null;
                 CompoundTag syncComplete = null;
-                final NewChunkHolder.UnloadTask unloadTask = holder.getUnloadTask(this.type); // can be null if no task exists
-                final CallbackCompletable<CompoundTag> unloadCompletable = unloadTask == null ? null : unloadTask.completable();
+                final CallbackCompletable<CompoundTag> unloadCompletable = holder.getUnloadTask(this.type);
                 if (unloadCompletable != null) {
                     unloadCancellable = unloadCompletable.addAsynchronousWaiter(unloadConsumer);
                     if (unloadCancellable == null) {
@@ -626,7 +603,6 @@ public abstract class GenericDataLoadTask<OnMain,FinalCompletion> {
                 if (unloadCancellable != null) {
                     scheduledUnload = true;
                     this.dataUnloadCancellable = unloadCancellable;
-                    this.dataUnloadTask = unloadTask.task();
                 }
             }
 
@@ -666,11 +642,7 @@ public abstract class GenericDataLoadTask<OnMain,FinalCompletion> {
                     return;
                 }
 
-                if (scheduledUnload) {
-                    if (this.dataUnloadTask != null) {
-                        this.dataUnloadTask.setPriority(Priority.getPriority(priority & ~PRIORITY_FLAGS));
-                    }
-                } else {
+                if (!scheduledUnload) {
                     MoonriseRegionFileIO.setPriority(this.world, this.chunkX, this.chunkZ, this.type, Priority.getPriority(priority & ~PRIORITY_FLAGS));
                 }
 

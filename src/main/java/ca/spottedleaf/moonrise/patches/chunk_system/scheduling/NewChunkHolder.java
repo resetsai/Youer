@@ -3,18 +3,15 @@ package ca.spottedleaf.moonrise.patches.chunk_system.scheduling;
 
 import ca.spottedleaf.concurrentutil.completable.CallbackCompletable;
 import ca.spottedleaf.concurrentutil.executor.Cancellable;
-import ca.spottedleaf.concurrentutil.executor.PrioritisedExecutor;
 import ca.spottedleaf.concurrentutil.lock.ReentrantAreaLock;
 import ca.spottedleaf.concurrentutil.util.ConcurrentUtil;
 import ca.spottedleaf.concurrentutil.util.Priority;
 import ca.spottedleaf.moonrise.common.PlatformHooks;
-import ca.spottedleaf.moonrise.common.misc.LazyRunnable;
 import ca.spottedleaf.moonrise.common.util.CoordinateUtils;
 import ca.spottedleaf.moonrise.common.util.TickThread;
 import ca.spottedleaf.moonrise.common.util.WorldUtil;
 import ca.spottedleaf.moonrise.common.util.ChunkSystem;
 import ca.spottedleaf.moonrise.patches.chunk_system.ChunkSystemFeatures;
-import ca.spottedleaf.moonrise.patches.chunk_system.async_save.AsyncChunkSaveData;
 import ca.spottedleaf.moonrise.patches.chunk_system.level.chunk.ChunkData;
 import ca.spottedleaf.moonrise.patches.chunk_system.io.MoonriseRegionFileIO;
 import ca.spottedleaf.moonrise.patches.chunk_system.level.ChunkSystemLevel;
@@ -799,14 +796,11 @@ public final class NewChunkHolder {
 
     // note: these are completed with null to indicate that no write occurred
     // they are also completed with null to indicate a null write occurred
-    private UnloadTask chunkDataUnload;
-    private UnloadTask entityDataUnload;
-    private UnloadTask poiDataUnload;
+    private CallbackCompletable<CompoundTag> chunkDataUnload;
+    private CallbackCompletable<CompoundTag> entityDataUnload;
+    private CallbackCompletable<CompoundTag> poiDataUnload;
 
-    public static final record UnloadTask(CallbackCompletable<CompoundTag> completable, PrioritisedExecutor.PrioritisedTask task,
-                                          LazyRunnable toRun) {}
-
-    public UnloadTask getUnloadTask(final MoonriseRegionFileIO.RegionFileType type) {
+    public CallbackCompletable<CompoundTag> getUnloadTask(final MoonriseRegionFileIO.RegionFileType type) {
         switch (type) {
             case CHUNK_DATA:
                 return this.chunkDataUnload;
@@ -868,14 +862,13 @@ public final class NewChunkHolder {
         this.priorityLocked = false;
 
         if (chunk != null) {
-            final LazyRunnable toRun = new LazyRunnable();
-            this.chunkDataUnload = new UnloadTask(new CallbackCompletable<>(), this.scheduler.loadExecutor.createTask(toRun), toRun);
+            this.chunkDataUnload = new CallbackCompletable<>();
         }
         if (poiChunk != null) {
-            this.poiDataUnload = new UnloadTask(new CallbackCompletable<>(), null, null);
+            this.poiDataUnload = new CallbackCompletable<>();
         }
         if (entityChunk != null) {
-            this.entityDataUnload = new UnloadTask(new CallbackCompletable<>(), null, null);
+            this.entityDataUnload = new CallbackCompletable<>();
         }
 
         this.entityUnloadCommitted = false;
@@ -888,7 +881,7 @@ public final class NewChunkHolder {
             MoonriseRegionFileIO.scheduleSave(this.world, this.chunkX, this.chunkZ, data, type);
         }
 
-        this.getUnloadTask(type).completable().complete(data);
+        this.getUnloadTask(type).complete(data);
         final ReentrantAreaLock.Node schedulingLock = this.scheduler.schedulingLockArea.lock(this.chunkX, this.chunkZ);
         try {
             // can only write to these fields while holding the schedule lock
@@ -910,7 +903,12 @@ public final class NewChunkHolder {
         if (chunk != null) {
             if (chunk instanceof LevelChunk levelChunk) {
                 levelChunk.setLoaded(false);
-                PlatformHooks.get().chunkUnloadFromWorld(levelChunk);
+                try {
+                    PlatformHooks.get().chunkUnloadFromWorld(levelChunk);
+                } catch (final RuntimeException failure) {
+                    LOGGER.error("Chunk unload listener failed at {} in '{}', continuing save",
+                            levelChunk.getPos(), WorldUtil.getWorldName(this.world), failure);
+                }
             }
 
             if (!shouldLevelChunkNotSave) {
@@ -947,7 +945,7 @@ public final class NewChunkHolder {
             }
             // we need to delay the callback until after determining transience, otherwise a potential loader could
             // set entityChunk before we do
-            this.entityDataUnload.completable().complete(lastEntityUnload);
+            this.entityDataUnload.complete(lastEntityUnload);
         }
 
         // unload poi data
@@ -955,7 +953,7 @@ public final class NewChunkHolder {
             if (poiChunk.isDirty() && !shouldLevelChunkNotSave) {
                 this.savePOI(poiChunk, true);
             } else {
-                this.poiDataUnload.completable().complete(null);
+                this.poiDataUnload.complete(null);
             }
 
             if (poiChunk.isLoaded()) {
@@ -1690,9 +1688,9 @@ public final class NewChunkHolder {
 
     public long lastAutoSave;
 
-    public static final record SaveStat(boolean savedChunk, boolean savedEntityChunk, boolean savedPoiChunk) {}
+    public record SaveStat(boolean savedChunk, boolean savedEntityChunk, boolean savedPoiChunk, boolean failed) {}
 
-    private static final MoonriseRegionFileIO.RegionFileType[] REGION_FILE_TYPES = MoonriseRegionFileIO.RegionFileType.values();
+    private enum SaveResult { SKIPPED, SUBMITTED, FAILED }
 
     public SaveStat save(final boolean shutdown) {
         TickThread.ensureTickThread(this.world, this.chunkX, this.chunkZ, "Cannot save data off-main");
@@ -1700,148 +1698,44 @@ public final class NewChunkHolder {
         ChunkAccess chunk = this.getCurrentChunk();
         PoiChunk poi = this.getPoiChunk();
         ChunkEntitySlices entities = this.getEntityChunk();
-        boolean executedUnloadTask = false;
-        final boolean[] executedUnloadTasks = new boolean[REGION_FILE_TYPES.length];
-
-        if (shutdown) {
-            // make sure that the async unloads complete
-            if (this.unloadState != null) {
-                // must have errored during unload
-                chunk = this.unloadState.chunk();
-                poi = this.unloadState.poiChunk();
-                entities = this.entityUnloadCommitted ? null : this.unloadState.entityChunk();
-            }
-            for (final MoonriseRegionFileIO.RegionFileType regionFileType : REGION_FILE_TYPES) {
-                final UnloadTask unloadTask = this.getUnloadTask(regionFileType);
-                if (unloadTask == null) {
-                    continue;
-                }
-
-                final PrioritisedExecutor.PrioritisedTask task = unloadTask.task();
-                if (task != null && task.isQueued()) {
-                    final boolean executed = task.execute();
-                    executedUnloadTask |= executed;
-                    executedUnloadTasks[regionFileType.ordinal()] = executed;
-                }
-            }
+        if (shutdown && this.unloadState != null) {
+            // An earlier attempt to unload failed. Never replace committed entity data
+            // with a partially detached slice.
+            chunk = this.unloadState.chunk();
+            poi = this.unloadState.poiChunk();
+            entities = this.entityUnloadCommitted ? null : this.unloadState.entityChunk();
         }
 
-        final boolean forceNoSaveChunk = this.world.youerNoSave || ChunkSystemFeatures.forceNoSave(chunk);
+        final boolean saveBlocks = !this.world.youerNoSave && !ChunkSystemFeatures.forceNoSave(chunk);
+        final SaveResult blocks = saveBlocks && chunk != null && (shutdown || chunk instanceof LevelChunk)
+                ? this.saveChunk(chunk, false) : SaveResult.SKIPPED;
+        final SaveResult points = saveBlocks && poi != null && poi.isDirty()
+                ? this.savePOI(poi, false) : SaveResult.SKIPPED;
+        final SaveResult mobs = !this.world.youerNoSave && entities != null
+                ? this.saveEntities(entities, shutdown) : SaveResult.SKIPPED;
+        if (shutdown) this.lastEntityUnload = null;
 
-        // can only synchronously save worldgen chunks during shutdown
-        boolean canSaveChunk = !forceNoSaveChunk && (chunk != null && ((shutdown || chunk instanceof LevelChunk) && chunk.isUnsaved()));
-        boolean canSavePOI = !forceNoSaveChunk && (poi != null && poi.isDirty());
-        boolean canSaveEntities = !this.world.youerNoSave && entities != null;
-
-        if (canSaveChunk) {
-            canSaveChunk = this.saveChunk(chunk, false);
-        }
-        if (canSavePOI) {
-            canSavePOI = this.savePOI(poi, false);
-        }
-        if (canSaveEntities) {
-            // on shutdown, we need to force transient entity chunks to save
-            canSaveEntities = this.saveEntities(entities, shutdown);
-            if (shutdown) {
-                this.lastEntityUnload = null;
-            }
-        }
-
-        return executedUnloadTask | canSaveChunk | canSaveEntities | canSavePOI ?
-                new SaveStat(
-                        canSaveChunk | executedUnloadTasks[MoonriseRegionFileIO.RegionFileType.CHUNK_DATA.ordinal()],
-                        canSaveEntities | executedUnloadTasks[MoonriseRegionFileIO.RegionFileType.ENTITY_DATA.ordinal()],
-                        canSavePOI | executedUnloadTasks[MoonriseRegionFileIO.RegionFileType.POI_DATA.ordinal()]
-                )
-                : null;
+        if (blocks == SaveResult.SKIPPED && points == SaveResult.SKIPPED && mobs == SaveResult.SKIPPED) return null;
+        return new SaveStat(blocks == SaveResult.SUBMITTED, mobs == SaveResult.SUBMITTED, points == SaveResult.SUBMITTED,
+                blocks == SaveResult.FAILED || points == SaveResult.FAILED || mobs == SaveResult.FAILED);
     }
 
-    static final class AsyncChunkSerializeTask implements Runnable {
-
-        private final ServerLevel world;
-        private final ChunkAccess chunk;
-        private final AsyncChunkSaveData asyncSaveData;
-        private final NewChunkHolder toComplete;
-
-        public AsyncChunkSerializeTask(final ServerLevel world, final ChunkAccess chunk, final AsyncChunkSaveData asyncSaveData,
-                                       final NewChunkHolder toComplete) {
-            this.world = world;
-            this.chunk = chunk;
-            this.asyncSaveData = asyncSaveData;
-            this.toComplete = toComplete;
-        }
-
-        @Override
-        public void run() {
-            final CompoundTag toSerialize;
-            try {
-                toSerialize = ChunkSystemFeatures.saveChunkAsync(this.world, this.chunk, this.asyncSaveData);
-            } catch (final Throwable throwable) {
-                LOGGER.error("Failed to asynchronously save chunk " + this.chunk.getPos() + " for world '" + WorldUtil.getWorldName(this.world) + "', falling back to synchronous save", throwable);
-                final ChunkPos pos = this.chunk.getPos();
-                ((ChunkSystemServerLevel)this.world).moonrise$getChunkTaskScheduler().scheduleChunkTask(pos.x, pos.z, () -> {
-                    final CompoundTag synchronousSave;
-                    try {
-                        synchronousSave = ChunkSystemFeatures.saveChunkAsync(AsyncChunkSerializeTask.this.world, AsyncChunkSerializeTask.this.chunk, AsyncChunkSerializeTask.this.asyncSaveData);
-                    } catch (final Throwable throwable2) {
-                        LOGGER.error("Failed to synchronously save chunk " + AsyncChunkSerializeTask.this.chunk.getPos() + " for world '" + WorldUtil.getWorldName(AsyncChunkSerializeTask.this.world) + "', chunk data will be lost", throwable2);
-                        AsyncChunkSerializeTask.this.toComplete.completeAsyncUnloadDataSave(MoonriseRegionFileIO.RegionFileType.CHUNK_DATA, null);
-                        return;
-                    }
-
-                    AsyncChunkSerializeTask.this.toComplete.completeAsyncUnloadDataSave(MoonriseRegionFileIO.RegionFileType.CHUNK_DATA, synchronousSave);
-                    LOGGER.info("Successfully serialized chunk " + AsyncChunkSerializeTask.this.chunk.getPos() + " for world '" + WorldUtil.getWorldName(AsyncChunkSerializeTask.this.world) + "' synchronously");
-
-                }, Priority.HIGHEST);
-                return;
-            }
-            this.toComplete.completeAsyncUnloadDataSave(MoonriseRegionFileIO.RegionFileType.CHUNK_DATA, toSerialize);
-        }
-
-        @Override
-        public String toString() {
-            return "AsyncChunkSerializeTask{" +
-                "chunk={pos=" + this.chunk.getPos() + ",world=\"" + WorldUtil.getWorldName(this.world) + "\"}" +
-                "}";
-        }
-    }
-
-    private boolean saveChunk(final ChunkAccess chunk, final boolean unloading) {
+    private SaveResult saveChunk(final ChunkAccess chunk, final boolean unloading) {
         if (!chunk.isUnsaved()) {
             if (unloading) {
                 this.completeAsyncUnloadDataSave(MoonriseRegionFileIO.RegionFileType.CHUNK_DATA, null);
             }
-            return false;
+            return SaveResult.SKIPPED;
         }
-        boolean failedAsyncPrepare = false;
         try {
-            if (unloading && ChunkSystemFeatures.supportsAsyncChunkSave()) {
-                try {
-                    final AsyncChunkSaveData asyncSaveData = ChunkSystemFeatures.getAsyncSaveData(this.world, chunk);
-
-                    this.chunkDataUnload.toRun().setRunnable(new AsyncChunkSerializeTask(this.world, chunk, asyncSaveData, this));
-
-                    chunk.setUnsaved(false);
-
-                    this.chunkDataUnload.task().queue();
-
-                    return true;
-                } catch (final Throwable thr) {
-                    LOGGER.error("Failed to prepare async chunk data (" + this.chunkX + "," + this.chunkZ + ") in world '" + WorldUtil.getWorldName(this.world) + "', falling back to synchronous save", thr);
-                    failedAsyncPrepare = true;
-                    // fall through to synchronous save
-                }
-            }
-
+            // NeoForge save callbacks and mutable chunk state belong on the tick thread.
+            // Compression and disk writes run on the region workers.
             // Mod callbacks may write new state while observing the serialized snapshot.
             chunk.setUnsaved(false);
             final CompoundTag save = PlatformHooks.get().chunkSyncSave(this.world, chunk, ChunkSerializer.write(this.world, chunk));
 
             if (unloading) {
                 this.completeAsyncUnloadDataSave(MoonriseRegionFileIO.RegionFileType.CHUNK_DATA, save);
-                if (failedAsyncPrepare) {
-                    LOGGER.info("Successfully serialized chunk data (" + this.chunkX + "," + this.chunkZ + ") in world '" + WorldUtil.getWorldName(this.world) + "' synchronously");
-                }
             } else {
                 MoonriseRegionFileIO.scheduleSave(this.world, this.chunkX, this.chunkZ, save, MoonriseRegionFileIO.RegionFileType.CHUNK_DATA);
             }
@@ -1849,23 +1743,23 @@ public final class NewChunkHolder {
             chunk.setUnsaved(true);
             LOGGER.error("Failed to save chunk data (" + this.chunkX + "," + this.chunkZ + ") in world '" + WorldUtil.getWorldName(this.world) + "'", thr);
             if (unloading) throw new IllegalStateException("Cannot unload an unsaved chunk", thr);
-            return false;
+            return SaveResult.FAILED;
         }
 
-        return true;
+        return SaveResult.SUBMITTED;
     }
 
     private boolean lastEntitySaveNull;
     private CompoundTag lastEntityUnload;
-    private boolean saveEntities(final ChunkEntitySlices entities, final boolean unloading) {
-        if (this.entityReadFailed) return false;
+    private SaveResult saveEntities(final ChunkEntitySlices entities, final boolean unloading) {
+        if (this.entityReadFailed) return SaveResult.SKIPPED;
         try {
             CompoundTag mergeFrom = null;
             if (entities.isTransient()) {
                 if (!unloading) {
                     // if we're a transient chunk, we cannot save until unloading because otherwise a double save will
                     // result in double adding the entities
-                    return false;
+                    return SaveResult.SKIPPED;
                 }
                 try {
                     mergeFrom = MoonriseRegionFileIO.loadData(this.world, this.chunkX, this.chunkZ, MoonriseRegionFileIO.RegionFileType.ENTITY_DATA, Priority.BLOCKING);
@@ -1878,13 +1772,13 @@ public final class NewChunkHolder {
             if (mergeFrom != null) {
                 if (save == null) {
                     // don't override the data on disk with nothing
-                    return false;
+                    return SaveResult.SKIPPED;
                 } else {
                     ChunkEntitySlices.copyEntities(mergeFrom, save);
                 }
             }
             if (save == null && this.lastEntitySaveNull) {
-                return false;
+                return SaveResult.SKIPPED;
             }
 
             MoonriseRegionFileIO.scheduleSave(this.world, this.chunkX, this.chunkZ, save, MoonriseRegionFileIO.RegionFileType.ENTITY_DATA);
@@ -1895,41 +1789,41 @@ public final class NewChunkHolder {
         } catch (final Throwable thr) {
             LOGGER.error("Failed to save entity data (" + this.chunkX + "," + this.chunkZ + ") in world '" + WorldUtil.getWorldName(this.world) + "'", thr);
             if (unloading) throw new IllegalStateException("Cannot unload unsaved entities", thr);
-            return false;
+            return SaveResult.FAILED;
         }
 
-        return true;
+        return SaveResult.SUBMITTED;
     }
 
     private boolean lastPoiSaveNull;
-    private boolean savePOI(final PoiChunk poi, final boolean unloading) {
+    private SaveResult savePOI(final PoiChunk poi, final boolean unloading) {
         if (this.poiReadFailed) {
-            if (unloading) this.poiDataUnload.completable().complete(null);
-            return false;
+            if (unloading) this.poiDataUnload.complete(null);
+            return SaveResult.SKIPPED;
         }
         try {
             final CompoundTag save = poi.save();
             poi.setDirty(false);
             if (save == null && this.lastPoiSaveNull) {
                 if (unloading) {
-                    this.poiDataUnload.completable().complete(null);
+                    this.poiDataUnload.complete(null);
                 }
-                return false;
+                return SaveResult.SKIPPED;
             }
 
             MoonriseRegionFileIO.scheduleSave(this.world, this.chunkX, this.chunkZ, save, MoonriseRegionFileIO.RegionFileType.POI_DATA);
             this.lastPoiSaveNull = save == null;
             if (unloading) {
-                this.poiDataUnload.completable().complete(save);
+                this.poiDataUnload.complete(save);
             }
         } catch (final Throwable thr) {
             LOGGER.error("Failed to save poi data (" + this.chunkX + "," + this.chunkZ + ") in world '" + WorldUtil.getWorldName(this.world) + "'", thr);
             poi.setDirty(true);
             if (unloading) throw new IllegalStateException("Cannot unload unsaved points of interest", thr);
-            return false;
+            return SaveResult.FAILED;
         }
 
-        return true;
+        return SaveResult.SUBMITTED;
     }
 
     @Override
@@ -2054,22 +1948,9 @@ public final class NewChunkHolder {
         ret.addProperty("has_entity_load_task", Boolean.valueOf(this.entityDataLoadTask != null));
         ret.addProperty("has_poi_load_task", Boolean.valueOf(this.poiDataLoadTask != null));
 
-        final UnloadTask entityDataUnload = this.entityDataUnload;
-        final UnloadTask poiDataUnload = this.poiDataUnload;
-        final UnloadTask chunkDataUnload = this.chunkDataUnload;
-
-        ret.add("entity_unload_completable", serializeCompletable(entityDataUnload == null ? null : entityDataUnload.completable()));
-        ret.add("poi_unload_completable", serializeCompletable(poiDataUnload == null ? null : poiDataUnload.completable()));
-        ret.add("chunk_unload_completable", serializeCompletable(chunkDataUnload == null ? null : chunkDataUnload.completable()));
-
-        final PrioritisedExecutor.PrioritisedTask unloadTask = chunkDataUnload == null ? null : chunkDataUnload.task();
-        if (unloadTask == null) {
-            ret.addProperty("unload_task_priority", "null");
-            ret.addProperty("unload_task_suborder", Long.valueOf(0L));
-        } else {
-            ret.addProperty("unload_task_priority", Objects.toString(unloadTask.getPriority()));
-            ret.addProperty("unload_task_suborder", Long.valueOf(unloadTask.getSubOrder()));
-        }
+        ret.add("entity_unload_completable", serializeCompletable(this.entityDataUnload));
+        ret.add("poi_unload_completable", serializeCompletable(this.poiDataUnload));
+        ret.add("chunk_unload_completable", serializeCompletable(this.chunkDataUnload));
 
         ret.addProperty("killed", Boolean.valueOf(this.unloaded));
 

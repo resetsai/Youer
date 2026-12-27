@@ -134,6 +134,8 @@ public final class ProbeMod {
             if (probedLevel.getBrightness(LightLayer.BLOCK, LATE.east()) != 10) mark("FAIL missing shutdown light");
             chunk.getAuxLightManager(LATE_CHUNK).removeLightAt(LATE);
             mark("UNLIT");
+            // The following read boot verifies that saving and the I/O drain still complete.
+            throw new IllegalStateException("injected fixture unload failure");
         }
         if (!target(event)) return;
         if (!((ServerLevel)event.getLevel()).getServer().isSameThread()) mark("FAIL unload thread");

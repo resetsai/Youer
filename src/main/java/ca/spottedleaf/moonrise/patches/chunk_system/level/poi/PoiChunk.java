@@ -1,4 +1,4 @@
-// From Tuinity/Moonrise @ 2eae1b1f (GPL-3.0). See LICENCE/Moonrise.md.
+// Adapted for Youer on 2026-12-27 from Tuinity/Moonrise @ 2eae1b1f (GPL-3.0). See LICENCE/Moonrise.md.
 package ca.spottedleaf.moonrise.patches.chunk_system.level.poi;
 
 import ca.spottedleaf.moonrise.common.util.CoordinateUtils;
@@ -135,21 +135,9 @@ public final class PoiChunk {
             }
 
             final long key = CoordinateUtils.getChunkSectionKey(chunkX, sectionY, chunkZ);
-            // codecs are honestly such a fucking disaster. What the fuck is this trash?
-            final Codec<PoiSection> codec = PoiSection.codec(() -> {
-                poiManager.setDirty(key);
-            });
-
-            final DataResult<Tag> serializedResult = codec.encodeStart(registryOps, section);
-            final int finalSectionY = sectionY;
-            final Tag serialized = serializedResult.resultOrPartial((final String description) -> {
-                LOGGER.error("Failed to serialize poi chunk for world: " + WorldUtil.getWorldName(world) + ", chunk: (" + chunkX + "," + finalSectionY + "," + chunkZ + "); description: " + description);
-            }).orElse(null);
-            if (serialized == null) {
-                // failed, should be logged from the resultOrPartial
-                continue;
-            }
-
+            // A partial section list could turn a failed encoding into a deletion.
+            final Codec<PoiSection> codec = PoiSection.codec(() -> poiManager.setDirty(key));
+            final Tag serialized = codec.encodeStart(registryOps, section).getOrThrow();
             sections.put(Integer.toString(sectionY), serialized);
         }
 
