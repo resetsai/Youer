@@ -169,7 +169,7 @@ public abstract class ChunkWorkload {
         long start;
         long beforeGC;
         long serverThread, cpuStart, mainStart, cpuUsed, mainUsed, allocatedStart, allocated;
-        long firstTick = -1, callbacks;
+        long firstTick = -1, callbacks, releasedTick = -1, releaseEnd, releaseCpu, releaseMain;
         int loadedAtCallbacks;
         volatile long finish;
 
@@ -231,6 +231,18 @@ public abstract class ChunkWorkload {
             return true;
         }
 
+        // A fixed observation interval is comparable across implementations. It does
+        // not assert that a server's internal queues have become empty.
+        void afterRelease() {
+            if (round < 0) return;
+            long now = System.nanoTime();
+            long process = CPU.getProcessCpuTime();
+            long main = THREADS.getThreadCpuTime(serverThread);
+            report("settle phase=%s round=%d removed_ms=%.3f removed_cpu_ms=%.3f removed_main_ms=%.3f observed_ms=%.3f observed_cpu_ms=%.3f observed_main_ms=%.3f observed_full=%d ticks=%d",
+                    phase, round, ms(releaseEnd - start), ms(releaseCpu - cpuStart), ms(releaseMain - mainStart),
+                    ms(now - start), ms(process - cpuStart), ms(main - mainStart), perBatch[round + 1], tick - releasedTick);
+        }
+
         void validate() {
             long gc = gcMillis() - beforeGC;
             int callbackErrors = errors.get();
@@ -250,6 +262,10 @@ public abstract class ChunkWorkload {
             long releasedAt = System.nanoTime();
             int beforeRelease = perBatch[round + 1];
             for (int i = 0; i < unique; ++i) if (!release(x(round, i), z(i))) ++releaseErrors;
+            releasedTick = tick;
+            releaseEnd = System.nanoTime();
+            releaseCpu = CPU.getProcessCpuTime();
+            releaseMain = THREADS.getThreadCpuTime(serverThread);
             int bad = callbackErrors + absent + missing + releaseErrors;
             if (bad != 0) report("validation phase=%s round=%d callback=%d absent=%d marker=%d release=%d",
                     phase, round, callbackErrors, absent, missing, releaseErrors);
@@ -299,16 +315,18 @@ public abstract class ChunkWorkload {
                     tickSamples = 0;
                     batch = new Batch();
                     batch.submit();
-                } else if (batch.finish != 0 && batch.ready()) {
-                    batch.validate();
+                } else if (batch.releasedTick >= 0) {
+                    if (tick - batch.releasedTick < 12) return;
+                    batch.afterRelease();
                     batch = null;
                     ++round;
-                    remainingWait = 12;
                     if (round == ROUNDS) {
                         endProfile();
                         pinTargets(true);
                         remainingWait = 130;
                     }
+                } else if (batch.finish != 0 && batch.ready()) {
+                    batch.validate();
                 }
                 return;
             }

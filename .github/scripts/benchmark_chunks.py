@@ -110,7 +110,7 @@ def parse(output):
         if "CHUNK_BENCH " not in line:
             continue
         kind, *items = line.split("CHUNK_BENCH ", 1)[1].split()
-        if kind not in {"batch", "hot", "collision", "tick", "warmup", "coverage", "done"}:
+        if kind not in {"batch", "hot", "collision", "tick", "warmup", "coverage", "settle", "done"}:
             continue
         row = dict(kind=kind)
         for item in items:
@@ -240,7 +240,7 @@ def run(root, launch, flavor, phase, args, settings=(), terrain=False, clients=N
         return output
     if terrain:
         return (root / (phase + ".tsv")).read_text().splitlines()
-    for kind in ("batch", "hot", "collision", "coverage"):
+    for kind in ("batch", "hot", "collision", "coverage", "settle"):
         section = [r for r in rows if r["kind"] == kind]
         if len(section) != args.rounds:
             raise RuntimeError(f"{kind} returned {len(section)} samples")
@@ -266,6 +266,9 @@ def summarize(rows):
     batches = [r for r in rows if r["kind"] == "batch"]
     count = sum(r["unique"] for r in batches)
     elapsed = sum(r["elapsed_ms"] for r in batches)
+    settle = [r for r in rows if r["kind"] == "settle"]
+    if any(r["ticks"] != 12 for r in settle):
+        raise AssertionError("Unequal post-release observation window")
     cost_floor = sum(max(r["cpu_ms"] / 4, r["main_ms"]) for r in batches)
     return {"chunks_s": round(1000 * count / elapsed, 3), "median_chunks_s": median("batch", "rate"),
             "median_batch_p95_ms": median("batch", "p95_ms"), "median_gap95_ms": median("batch", "gap95_ms"),
@@ -275,6 +278,12 @@ def summarize(rows):
             "full_loads": int(rows[-1]["full_loads"]), "new_loads": int(rows[-1]["new_loads"]),
             "core": int(rows[-1]["core"]), "ring1": int(rows[-1]["ring1"]), "ring2": int(rows[-1]["ring2"]),
             "repeated": int(rows[-1]["repeated"]), "targets": int(rows[-1]["targets"]),
+            "through_release_s": round(1000 * count / sum(r["removed_ms"] for r in settle), 3),
+            "through_observation_s": round(1000 * count / sum(r["observed_ms"] for r in settle), 3),
+            "cpu_through_release_ms_chunk": round(sum(r["removed_cpu_ms"] for r in settle) / count, 3),
+            "cpu_observed_ms_chunk": round(sum(r["observed_cpu_ms"] for r in settle) / count, 3),
+            "main_observed_ms_chunk": round(sum(r["observed_main_ms"] for r in settle) / count, 3),
+            "loads_observed": int(sum(r["observed_full"] for r in settle)),
             "median_at_callbacks": median("coverage", "at_callbacks"),
             "loads_at_callbacks": int(sum(r["at_callbacks"] for r in rows if r["kind"] == "coverage")),
             "loads_before_release": int(sum(r["before_release"] for r in rows if r["kind"] == "coverage")),
