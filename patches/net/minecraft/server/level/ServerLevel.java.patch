@@ -620,18 +620,6 @@
              LevelChunkSection[] alevelchunksection = p_8715_.getSections();
  
              for (int j1 = 0; j1 < alevelchunksection.length; j1++) {
-@@ -513,3 +_,4 @@
-                 LevelChunkSection levelchunksection = alevelchunksection[j1];
-+                if (p_8715_.youer$isIdleSection(j1, levelchunksection)) continue;
-                 if (levelchunksection.isRandomlyTicking()) {
-                     int k1 = p_8715_.getSectionYFromSectionIndex(j1);
-@@ -531,4 +_,6 @@
-                         profilerfiller.pop();
-                     }
-+                } else {
-+                    p_8715_.youer$rememberIdle(j1, levelchunksection);
-                 }
-             }
 @@ -535,6 +_,7 @@
          }
  
