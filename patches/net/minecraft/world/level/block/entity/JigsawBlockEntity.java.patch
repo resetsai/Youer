@@ -14,3 +14,16 @@
          JigsawPlacement.generateJigsaw(p_59421_, holder, this.target, p_59422_, blockpos, p_59423_);
      }
  
+@@ -157,4 +_,10 @@
+ 
+-        public static Optional<JigsawBlockEntity.JointType> byName(String p_59458_) {
+-            return Arrays.stream(values()).filter(p_59461_ -> p_59461_.getSerializedName().equals(p_59458_)).findFirst();
++        private static final JointType[] youer$values = values();
++        private final Optional<JointType> youer$known = Optional.of(this);
++
++        public static Optional<JigsawBlockEntity.JointType> byName(String p_59458_) {
++            for (JointType type : youer$values) {
++                if (type.getSerializedName().equals(p_59458_)) return type.youer$known;
++            }
++            return Optional.empty();
+         }

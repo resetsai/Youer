@@ -33,6 +33,9 @@ import net.minecraft.world.level.levelgen.blending.Blender;
 import net.minecraft.world.level.chunk.status.ChunkStatus;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.level.ChunkEvent;
+import net.minecraft.util.CubicSpline;
+import net.minecraft.util.ToFloatFunction;
+import net.minecraft.world.level.block.entity.JigsawBlockEntity.JointType;
 
 /** Separate from the timed benchmark. Never touch a live save or tick the sampled terrain. */
 final class TerrainCheck {
@@ -55,8 +58,36 @@ final class TerrainCheck {
         if (write) {
             checkWrap();
             checkNoise();
+            checkTraversal();
         }
         NeoForge.EVENT_BUS.addListener(this::loaded);
+    }
+
+    private static void checkTraversal() {
+        for (var entry : JointType.values()) {
+            if (JointType.byName(entry.getSerializedName()).orElseThrow() != entry) throw new AssertionError(entry);
+        }
+        if (JointType.byName(null).isPresent() || JointType.byName("ROLLABLE").isPresent()
+                || JointType.byName("unknown").isPresent()) throw new AssertionError("Invalid joint fallback");
+        var inner = ToFloatFunction.createUnlimited(value -> -value);
+        var outer = ToFloatFunction.IDENTITY;
+        var shared = CubicSpline.<Float, ToFloatFunction<Float>>builder(inner)
+                .addPoint(-1F, 2F).addPoint(1F, -2F).build();
+        var root = CubicSpline.<Float, ToFloatFunction<Float>>builder(outer)
+                .addPoint(-1F, shared).addPoint(1F, shared).build();
+        List<ToFloatFunction<Float>> visits = new ArrayList<>();
+        var mapped = root.mapAll(coordinate -> {
+            visits.add(coordinate);
+            return coordinate;
+        });
+        if (!visits.equals(List.of(outer, inner, inner)) || mapped.minValue() != root.minValue()
+                || mapped.maxValue() != root.maxValue()) throw new AssertionError("Spline traversal order or bounds");
+        for (int i = -512; i <= 512; ++i) {
+            float x = i / 256F;
+            if (Float.floatToRawIntBits(root.apply(x)) != Float.floatToRawIntBits(mapped.apply(x))) {
+                throw new AssertionError("Spline changed at " + x);
+            }
+        }
     }
 
     // Compare every raw result across JVMs. Include negative sections, 255 -> 0
