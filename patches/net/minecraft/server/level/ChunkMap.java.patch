@@ -56,8 +56,8 @@
          }
  
 -        this.chunkGeneratorState = p_214843_.createState(registryaccess.lookupOrThrow(Registries.STRUCTURE_SET), this.randomState, i);
-+        p_214843_.createState$conf.set(p_214836_.spigotConfig);
-+        this.chunkGeneratorState = p_214843_.createState(registryaccess.lookupOrThrow(Registries.STRUCTURE_SET), this.randomState, i); // Spigot
++        this.chunkGeneratorState = p_214843_.createStatePaper(registryaccess.lookupOrThrow(Registries.STRUCTURE_SET),
++                this.randomState, i, p_214836_.spigotConfig);
          this.mainThreadExecutor = p_214841_;
          ProcessorMailbox<Runnable> processormailbox1 = ProcessorMailbox.create(p_214840_, "worldgen");
          ProcessorHandle<Runnable> processorhandle = ProcessorHandle.of("main", p_214841_::tell);

@@ -160,6 +160,27 @@ public final class ProbeMod {
                 ? "WATCH" : "FAIL watch balance sent=" + sentCount + " dropped=" + droppedCount);
     }
 
+    private void verifyStructureSeeds(ServerLevel level) {
+        var state = level.getChunkSource().getGeneratorState();
+        var reduction = net.minecraft.world.level.levelgen.structure.placement.StructurePlacement.FrequencyReductionMethod.LEGACY_TYPE_3;
+        var placement = new net.minecraft.world.level.chunk.ChunkGeneratorStructureState.KeyedRandomSpreadStructurePlacement(
+                net.minecraft.world.level.levelgen.structure.BuiltinStructureSets.MINESHAFTS, net.minecraft.core.Vec3i.ZERO,
+                reduction, 0.5F, 902, java.util.Optional.empty(), 1, 0,
+                net.minecraft.world.level.levelgen.structure.placement.RandomSpreadType.LINEAR);
+        long seed = state.getLevelSeed();
+        // Spacing one selects every chunk. Only the frequency test and its call-local salt can differ.
+        boolean valid = java.util.stream.IntStream.range(-2048, 2048).parallel().allMatch(i -> {
+            int z = 31 * i + 17;
+            int salt = (i & 1) == 0 ? 1919 : 4111;
+            return placement.isStructureChunk(state, i, z) == reduction.shouldGenerate(seed, 902, i, z, 0.5F, 1919)
+                    && placement.applyAdditionalChunkRestrictions(i, z, seed, salt)
+                    == reduction.shouldGenerate(seed, 902, i, z, 0.5F, salt)
+                    && placement.applyAdditionalChunkRestrictions(i, z, seed)
+                    == reduction.shouldGenerate(seed, 902, i, z, 0.5F, null);
+        });
+        mark(valid ? "SEEDS" : "FAIL shared structure salt");
+    }
+
     private void verifyPalette() {
         var ids = Block.BLOCK_STATE_REGISTRY;
         var air = net.minecraft.world.level.block.Blocks.AIR.defaultBlockState();
@@ -279,6 +300,7 @@ public final class ProbeMod {
             if (Boolean.getBoolean("youer.probe.releases")) {
                 mark(net.neoforged.fml.ModList.get().isLoaded("modernfix") ? "MODERNFIX" : "FAIL ModernFix missing");
             }
+            verifyStructureSeeds(level);
             verifyPalette();
             storage(level);
             var generation = new net.neoforged.neoforge.server.command.generation.GenerationTask(level, 128, 128, 3);

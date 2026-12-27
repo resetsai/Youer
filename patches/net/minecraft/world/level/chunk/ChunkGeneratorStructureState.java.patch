@@ -1,13 +1,5 @@
 --- a/net/minecraft/world/level/chunk/ChunkGeneratorStructureState.java
 +++ b/net/minecraft/world/level/chunk/ChunkGeneratorStructureState.java
-@@ -11,6 +_,7 @@
- import java.util.Set;
- import java.util.concurrent.CompletableFuture;
- import java.util.concurrent.TimeUnit;
-+import java.util.concurrent.atomic.AtomicReference;
- import java.util.stream.Collectors;
- import java.util.stream.Stream;
- import javax.annotation.Nullable;
 @@ -20,6 +_,7 @@
  import net.minecraft.core.HolderLookup;
  import net.minecraft.core.HolderSet;
@@ -46,7 +38,7 @@
      }
  
      public static ChunkGeneratorStructureState createForNormal(
-@@ -55,8 +_,68 @@
+@@ -55,8 +_,78 @@
          List<Holder<StructureSet>> list = p_256659_.listElements()
              .filter(p_256144_ -> hasBiomesForStructureSet(p_256144_.value(), p_256653_))
              .collect(Collectors.toUnmodifiableList());
@@ -55,7 +47,7 @@
 +        return new ChunkGeneratorStructureState(p_256197_, p_256653_, p_255806_, p_255806_, injectSpigot(list)); // Spigot
 +    }
 +
-+    // Paper start - Add missing structure set seed configs; horrible hack because spigot creates a ton of direct Holders which lose track of the identifying key
++    // Retain the registry key when Spigot rebuilds a random spread placement with a configured seed.
 +    public static final class KeyedRandomSpreadStructurePlacement extends RandomSpreadStructurePlacement {
 +        public final net.minecraft.resources.ResourceKey<StructureSet> key;
 +        public KeyedRandomSpreadStructurePlacement(net.minecraft.resources.ResourceKey<StructureSet> key, net.minecraft.core.Vec3i locateOffset, FrequencyReductionMethod frequencyReductionMethod, float frequency, int salt, java.util.Optional<StructurePlacement.ExclusionZone> exclusionZone, int spacing, int separation, net.minecraft.world.level.levelgen.structure.placement.RandomSpreadType spreadType) {
@@ -66,50 +58,60 @@
 +    // Paper end - Add missing structure set seed configs
 +
 +    // Spigot start
-+    public static AtomicReference<SpigotWorldConfig> injectSpigot$conf = new AtomicReference<>();
++    // Keep the virtual createState entry point for custom generators. Scope its config to
++    // this invocation, including nested world creation, without retaining world references.
++    private static final ThreadLocal<SpigotWorldConfig> WORLD_CONFIG = new ThreadLocal<>();
++
++    static ChunkGeneratorStructureState createForWorld(ChunkGenerator generator, HolderLookup<StructureSet> structures,
++                                                        RandomState state, long seed, SpigotWorldConfig config) {
++        var previous = WORLD_CONFIG.get();
++        WORLD_CONFIG.set(config);
++        try {
++            return generator.createState(structures, state, seed).conf(config);
++        } finally {
++            if (previous == null) WORLD_CONFIG.remove();
++            else WORLD_CONFIG.set(previous);
++        }
++    }
++
 +    private static List<Holder<StructureSet>> injectSpigot(List<Holder<StructureSet>> list) {
 +        // Paper - Add missing structure set seed configs; check namespace cause datapacks could add structure sets with the same path
-+        // I really wish we didn't have to do this here
-+        List<Holder<StructureSet>> result = new ArrayList<>();
++        SpigotWorldConfig conf = WORLD_CONFIG.get();
++        if (conf == null) return list;
++        List<Holder<StructureSet>> result = new ArrayList<>(list.size());
 +        for (Holder<StructureSet> structureSetHolder : list) {
 +            StructureSet structureset = structureSetHolder.value();
-+            final Holder<StructureSet> newHolder; // Paper - Add missing structure set seed configs
-+            if (structureset.placement() instanceof RandomSpreadStructurePlacement randomConfig && structureSetHolder.unwrapKey().orElseThrow().location().getNamespace().equals(ResourceLocation.DEFAULT_NAMESPACE)) { // Paper - Add missing structure set seed configs; check namespace cause datapacks could add structure sets with the same path
-+                String name = structureSetHolder.unwrapKey().orElseThrow().location().getPath();
-+                int seed = randomConfig.salt;
-+                SpigotWorldConfig conf = injectSpigot$conf.getAndSet(null);
-+                if (conf != null) {
-+                    seed = switch (name) {
-+                        case "desert_pyramids" -> conf.desertSeed;
-+                        case "end_cities" -> conf.endCitySeed;
-+                        case "nether_complexes" -> conf.netherSeed;
-+                        case "igloos" -> conf.iglooSeed;
-+                        case "jungle_temples" -> conf.jungleSeed;
-+                        case "woodland_mansions" -> conf.mansionSeed;
-+                        case "ocean_monuments" -> conf.monumentSeed;
-+                        case "nether_fossils" -> conf.fossilSeed;
-+                        case "ocean_ruins" -> conf.oceanSeed;
-+                        case "pillager_outposts" -> conf.outpostSeed;
-+                        case "ruined_portals" -> conf.portalSeed;
-+                        case "shipwrecks" -> conf.shipwreckSeed;
-+                        case "swamp_huts" -> conf.swampSeed;
-+                        case "villages" -> conf.villageSeed;
-+                        // Paper start - Add missing structure set seed configs
-+                        case "ancient_cities" -> conf.ancientCitySeed;
-+                        case "trail_ruins" -> conf.trailRuinsSeed;
-+                        case "trial_chambers" -> conf.trialChambersSeed;
-+                        // Paper end - Add missing structure set seed configs
-+                        default -> seed;
-+                    };
-+                }
-+                // Paper start - Add missing structure set seed configs
-+                structureset = new StructureSet(structureset.structures(), new KeyedRandomSpreadStructurePlacement(structureSetHolder.unwrapKey().orElseThrow(), randomConfig.locateOffset, randomConfig.frequencyReductionMethod, randomConfig.frequency, seed, randomConfig.exclusionZone, randomConfig.spacing(), randomConfig.separation(), randomConfig.spreadType()));
-+                newHolder = Holder.direct(structureset); // I really wish we didn't have to do this here
++            var key = structureSetHolder.unwrapKey().orElse(null);
++            if (key != null && key.location().getNamespace().equals(ResourceLocation.DEFAULT_NAMESPACE)
++                    && structureset.placement().getClass() == RandomSpreadStructurePlacement.class) {
++                var randomConfig = (RandomSpreadStructurePlacement)structureset.placement();
++                int seed = switch (key.location().getPath()) {
++                    case "desert_pyramids" -> conf.desertSeed;
++                    case "end_cities" -> conf.endCitySeed;
++                    case "nether_complexes" -> conf.netherSeed;
++                    case "igloos" -> conf.iglooSeed;
++                    case "jungle_temples" -> conf.jungleSeed;
++                    case "woodland_mansions" -> conf.mansionSeed;
++                    case "ocean_monuments" -> conf.monumentSeed;
++                    case "nether_fossils" -> conf.fossilSeed;
++                    case "ocean_ruins" -> conf.oceanSeed;
++                    case "pillager_outposts" -> conf.outpostSeed;
++                    case "ruined_portals" -> conf.portalSeed;
++                    case "shipwrecks" -> conf.shipwreckSeed;
++                    case "swamp_huts" -> conf.swampSeed;
++                    case "villages" -> conf.villageSeed;
++                    case "ancient_cities" -> conf.ancientCitySeed;
++                    case "trail_ruins" -> conf.trailRuinsSeed;
++                    case "trial_chambers" -> conf.trialChambersSeed;
++                    default -> randomConfig.salt;
++                };
++                var placement = new KeyedRandomSpreadStructurePlacement(key, randomConfig.locateOffset,
++                        randomConfig.frequencyReductionMethod, randomConfig.frequency, seed, randomConfig.exclusionZone,
++                        randomConfig.spacing(), randomConfig.separation(), randomConfig.spreadType());
++                result.add(Holder.direct(new StructureSet(structureset.structures(), placement)));
 +            } else {
-+                newHolder = structureSetHolder;
++                result.add(structureSetHolder);
 +            }
-+            Holder<StructureSet> apply = newHolder;
-+            result.add(apply);
 +        }
 +        return result;
 +    }
@@ -132,13 +134,3 @@
              double d0 = randomsource.nextDouble() * Math.PI * 2.0;
              int l = 0;
              int i1 = 0;
-@@ -195,7 +_,8 @@
- 
-         for (int i = p_256593_ - p_256619_; i <= p_256593_ + p_256619_; i++) {
-             for (int j = p_256115_ - p_256619_; j <= p_256115_ + p_256619_; j++) {
--                if (structureplacement.isStructureChunk(this, i, j)) {
-+                structureplacement.structureSetKey = structureplacement instanceof net.minecraft.world.level.chunk.ChunkGeneratorStructureState.KeyedRandomSpreadStructurePlacement keyed ? keyed.key : null;
-+                if (structureplacement.isStructureChunk(this, i, j)) { // Paper - Add missing structure set seed configs
-                     return true;
-                 }
-             }

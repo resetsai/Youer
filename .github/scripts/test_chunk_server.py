@@ -65,7 +65,7 @@ def boot(root, phase, port, releases, migrate=False):
         if "Multiverse-Core" in line or "Loaded configuration file for ModernFix" in line:
             print(line[:300])
     events = [line.split("CHUNK_PROBE MOD ")[1].strip() for line in markers if "CHUNK_PROBE MOD " in line]
-    required = {"INIT", "LOAD", "LIGHT", "TICKET", "SAVE", "UNLOAD", "PREGEN", "EXPIRE", "EARLY", "IO", "PALETTE"}
+    required = {"INIT", "LOAD", "LIGHT", "TICKET", "SAVE", "UNLOAD", "PREGEN", "EXPIRE", "EARLY", "IO", "PALETTE", "SEEDS"}
     if phase == "legacy":
         required.clear()
     elif migrate:
@@ -146,13 +146,14 @@ spawn-animals=false
         write(root, "youer-config/youer.yml",
               "youer:\n  lang: en_US\n  show_logo: false\n  check_update: false\n")
         write(root, "bukkit.yml", "settings:\n  allow-end: false\n")
+        write(root, "spigot.yml", "world-settings:\n  default:\n    seed-mineshaft: 1919\n    seed-buriedtreasure: 4111\n")
         if args.legacy:
             original = args.legacy
             if original.is_dir():
                 original, = original.rglob("*-server.jar")
             old = root / "legacy"
             old.mkdir()
-            for item in ("eula.txt", "hosts", "server.properties", "bukkit.yml", "config/neoforge-server.toml",
+            for item in ("eula.txt", "hosts", "server.properties", "bukkit.yml", "spigot.yml", "config/neoforge-server.toml",
                          "youer-config/youer.yml", "plugins/ChunkProbe.jar"):
                 (old / item).parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(root / item, old / item)
