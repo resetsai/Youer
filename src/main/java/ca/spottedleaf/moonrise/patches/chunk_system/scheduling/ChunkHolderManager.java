@@ -929,64 +929,64 @@ public final class ChunkHolderManager {
         final AtomicBoolean isCompleted = new AtomicBoolean();
         final Thread waiter = Thread.currentThread();
         final Long entityLoadId = ChunkTaskScheduler.getNextEntityLoadId();
-        NewChunkHolder.GenericDataLoadTaskCallback loadTask = null;
-        final ReentrantAreaLock.Node ticketLock = this.ticketLockArea.lock(chunkX, chunkZ);
+        final AtomicReference<Throwable> failure = new AtomicReference<>();
         try {
-            this.addTicketAtLevel(ChunkTaskScheduler.ENTITY_LOAD, chunkX, chunkZ, MAX_TICKET_LEVEL, entityLoadId);
-            final ReentrantAreaLock.Node schedulingLock = this.taskScheduler.schedulingLockArea.lock(chunkX, chunkZ);
+            NewChunkHolder.GenericDataLoadTaskCallback loadTask = null;
+            final ReentrantAreaLock.Node ticketLock = this.ticketLockArea.lock(chunkX, chunkZ);
             try {
-                current = this.getOrCreateChunkHolder(chunkX, chunkZ);
-                if ((ret = current.getEntityChunk()) != null && (transientChunk || !ret.isTransient())) {
-                    this.removeTicketAtLevel(ChunkTaskScheduler.ENTITY_LOAD, chunkX, chunkZ, MAX_TICKET_LEVEL, entityLoadId);
-                    return ret;
-                }
+                this.addTicketAtLevel(ChunkTaskScheduler.ENTITY_LOAD, chunkX, chunkZ, MAX_TICKET_LEVEL, entityLoadId);
+                final ReentrantAreaLock.Node schedulingLock = this.taskScheduler.schedulingLockArea.lock(chunkX, chunkZ);
+                try {
+                    current = this.getOrCreateChunkHolder(chunkX, chunkZ);
+                    if ((ret = current.getEntityChunk()) != null && (transientChunk || !ret.isTransient())) {
+                        return ret;
+                    }
 
-                if (!transientChunk) {
-                    if (current.isEntityChunkNBTLoaded()) {
-                        isCompleted.setPlain(true);
-                    } else {
-                        loadTask = current.getOrLoadEntityData((final GenericDataLoadTask.TaskResult<CompoundTag, Throwable> result) -> {
-                            isCompleted.set(true);
-                            LockSupport.unpark(waiter);
-                        });
-                        final ChunkLoadTask.EntityDataLoadTask entityLoad = current.getEntityDataLoadTask();
+                    if (!transientChunk) {
+                        if (current.isEntityChunkNBTLoaded()) {
+                            isCompleted.setPlain(true);
+                        } else {
+                            loadTask = current.getOrLoadEntityData((final GenericDataLoadTask.TaskResult<CompoundTag, Throwable> result) -> {
+                                if (result.right() != null) failure.setPlain(result.right());
+                                isCompleted.set(true);
+                                LockSupport.unpark(waiter);
+                            });
+                            final ChunkLoadTask.EntityDataLoadTask entityLoad = current.getEntityDataLoadTask();
 
-                        if (entityLoad != null) {
-                            entityLoad.raisePriority(Priority.BLOCKING);
+                            if (entityLoad != null) {
+                                entityLoad.raisePriority(Priority.BLOCKING);
+                            }
                         }
                     }
+                } finally {
+                    this.taskScheduler.schedulingLockArea.unlock(schedulingLock);
                 }
             } finally {
-                this.taskScheduler.schedulingLockArea.unlock(schedulingLock);
+                this.ticketLockArea.unlock(ticketLock);
             }
+
+            if (loadTask != null) {
+                loadTask.schedule();
+            }
+
+            if (!transientChunk) {
+                // Note: no need to busy wait on the chunk queue, entity load will complete off-main
+                boolean interrupted = false;
+                while (!isCompleted.get()) {
+                    interrupted |= Thread.interrupted();
+                    LockSupport.park();
+                }
+
+                if (interrupted) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+
+            if (failure.getPlain() != null) throw new java.util.concurrent.CompletionException(failure.getPlain());
+            return current.loadInEntityChunk(transientChunk);
         } finally {
-            this.ticketLockArea.unlock(ticketLock);
+            this.removeTicketAtLevel(ChunkTaskScheduler.ENTITY_LOAD, chunkX, chunkZ, MAX_TICKET_LEVEL, entityLoadId);
         }
-
-        if (loadTask != null) {
-            loadTask.schedule();
-        }
-
-        if (!transientChunk) {
-            // Note: no need to busy wait on the chunk queue, entity load will complete off-main
-            boolean interrupted = false;
-            while (!isCompleted.get()) {
-                interrupted |= Thread.interrupted();
-                LockSupport.park();
-            }
-
-            if (interrupted) {
-                Thread.currentThread().interrupt();
-            }
-        }
-
-        // now that the entity data is loaded, we can load it into the world
-
-        ret = current.loadInEntityChunk(transientChunk);
-
-        this.removeTicketAtLevel(ChunkTaskScheduler.ENTITY_LOAD, chunkX, chunkZ, MAX_TICKET_LEVEL, entityLoadId);
-
-        return ret;
     }
 
     public PoiChunk getPoiChunkIfLoaded(final int chunkX, final int chunkZ, final boolean checkLoadInCallback) {
@@ -1012,55 +1012,59 @@ public final class ChunkHolderManager {
         final AtomicBoolean isCompleted = new AtomicBoolean();
         final Thread waiter = Thread.currentThread();
         final Long poiLoadId = ChunkTaskScheduler.getNextPoiLoadId();
-        NewChunkHolder.GenericDataLoadTaskCallback loadTask = null;
-        final ReentrantAreaLock.Node ticketLock = this.ticketLockArea.lock(chunkX, chunkZ);
+        final AtomicReference<Throwable> failure = new AtomicReference<>();
         try {
-            this.addTicketAtLevel(ChunkTaskScheduler.POI_LOAD, chunkX, chunkZ, MAX_TICKET_LEVEL, poiLoadId);
-            final ReentrantAreaLock.Node schedulingLock = this.taskScheduler.schedulingLockArea.lock(chunkX, chunkZ);
+            NewChunkHolder.GenericDataLoadTaskCallback loadTask = null;
+            final ReentrantAreaLock.Node ticketLock = this.ticketLockArea.lock(chunkX, chunkZ);
             try {
-                current = this.getOrCreateChunkHolder(chunkX, chunkZ);
-                if (null == (ret = current.getPoiChunk())) {
-                    loadTask = current.getOrLoadPoiData((final GenericDataLoadTask.TaskResult<PoiChunk, Throwable> result) -> {
-                        completed.setPlain(result.left());
-                        isCompleted.set(true);
-                        LockSupport.unpark(waiter);
-                    });
-                    final ChunkLoadTask.PoiDataLoadTask poiLoad = current.getPoiDataLoadTask();
+                this.addTicketAtLevel(ChunkTaskScheduler.POI_LOAD, chunkX, chunkZ, MAX_TICKET_LEVEL, poiLoadId);
+                final ReentrantAreaLock.Node schedulingLock = this.taskScheduler.schedulingLockArea.lock(chunkX, chunkZ);
+                try {
+                    current = this.getOrCreateChunkHolder(chunkX, chunkZ);
+                    if (null == (ret = current.getPoiChunk())) {
+                        loadTask = current.getOrLoadPoiData((final GenericDataLoadTask.TaskResult<PoiChunk, Throwable> result) -> {
+                            completed.setPlain(result.left());
+                            if (result.right() != null) failure.setPlain(result.right());
+                            isCompleted.set(true);
+                            LockSupport.unpark(waiter);
+                        });
+                        final ChunkLoadTask.PoiDataLoadTask poiLoad = current.getPoiDataLoadTask();
 
-                    if (poiLoad != null) {
-                        poiLoad.raisePriority(Priority.BLOCKING);
+                        if (poiLoad != null) {
+                            poiLoad.raisePriority(Priority.BLOCKING);
+                        }
                     }
+                } finally {
+                    this.taskScheduler.schedulingLockArea.unlock(schedulingLock);
                 }
             } finally {
-                this.taskScheduler.schedulingLockArea.unlock(schedulingLock);
+                this.ticketLockArea.unlock(ticketLock);
             }
+
+            if (loadTask != null) {
+                loadTask.schedule();
+
+                // Note: no need to busy wait on the chunk queue, poi load will complete off-main
+
+                boolean interrupted = false;
+                while (!isCompleted.get()) {
+                    interrupted |= Thread.interrupted();
+                    LockSupport.park();
+                }
+
+                if (interrupted) {
+                    Thread.currentThread().interrupt();
+                }
+
+                ret = completed.getPlain();
+            } // else: became loaded during the scheduling attempt, need to ensure load() is invoked
+
+            if (failure.getPlain() != null) throw new java.util.concurrent.CompletionException(failure.getPlain());
+            ret.load();
+            return ret;
         } finally {
-            this.ticketLockArea.unlock(ticketLock);
+            this.removeTicketAtLevel(ChunkTaskScheduler.POI_LOAD, chunkX, chunkZ, MAX_TICKET_LEVEL, poiLoadId);
         }
-
-        if (loadTask != null) {
-            loadTask.schedule();
-
-            // Note: no need to busy wait on the chunk queue, poi load will complete off-main
-
-            boolean interrupted = false;
-            while (!isCompleted.get()) {
-                interrupted |= Thread.interrupted();
-                LockSupport.park();
-            }
-
-            if (interrupted) {
-                Thread.currentThread().interrupt();
-            }
-
-            ret = completed.getPlain();
-        } // else: became loaded during the scheduling attempt, need to ensure load() is invoked
-
-        ret.load();
-
-        this.removeTicketAtLevel(ChunkTaskScheduler.POI_LOAD, chunkX, chunkZ, MAX_TICKET_LEVEL, poiLoadId);
-
-        return ret;
     }
 
     void addChangedStatuses(final List<NewChunkHolder> changedFullStatus) {

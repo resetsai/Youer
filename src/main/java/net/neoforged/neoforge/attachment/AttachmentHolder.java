@@ -138,6 +138,9 @@ public abstract class AttachmentHolder implements IAttachmentHolder {
                         tag.put(key.toString(), serialized);
                     }
                 } catch (Exception exception) {
+                    if (getExposedHolder() instanceof net.minecraft.world.level.chunk.ChunkAccess chunk) {
+                        throw new IllegalStateException("Cannot serialize chunk attachment " + key + " at " + chunk.getPos(), exception);
+                    }
                     LOGGER.error("Failed to serialize data attachment {}. Skipping.", key, exception);
                 }
             }
@@ -168,6 +171,9 @@ public abstract class AttachmentHolder implements IAttachmentHolder {
             try {
                 getAttachmentMap().put(type, ((IAttachmentSerializer<Tag, ?>) type.serializer).read(getExposedHolder(), tag.get(key), provider));
             } catch (Exception exception) {
+                if (getExposedHolder() instanceof net.minecraft.world.level.chunk.ChunkAccess chunk) {
+                    throw new IllegalStateException("Cannot deserialize chunk attachment " + key + " at " + chunk.getPos(), exception);
+                }
                 if (Youer.DEBUG) LOGGER.error("Failed to deserialize data attachment {}. Skipping.", key, exception);
             }
         }

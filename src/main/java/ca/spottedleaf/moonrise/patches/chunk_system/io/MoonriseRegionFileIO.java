@@ -1,4 +1,4 @@
-// From Tuinity/Moonrise @ 2eae1b1f (GPL-3.0). See LICENCE/Moonrise.md.
+// Adapted for Youer on 2026-12-27 from Tuinity/Moonrise @ 2eae1b1f (GPL-3.0). See LICENCE/Moonrise.md.
 package ca.spottedleaf.moonrise.patches.chunk_system.io;
 
 import ca.spottedleaf.concurrentutil.collection.MultiThreadedQueue;
@@ -445,6 +445,18 @@ public final class MoonriseRegionFileIO {
      */
     public static void scheduleSave(final ServerLevel world, final int chunkX, final int chunkZ, final CompoundTag data,
                                     final RegionFileType type, final Priority priority) {
+        enqueueWrite(world, chunkX, chunkZ, data, type, priority, false);
+    }
+
+    /** Completion covers compression and the region write. A subsequent flush is still required for fsync. */
+    public static CompletableFuture<Void> writeAsync(final ServerLevel world, final int x, final int z,
+                                                      final CompoundTag data, final RegionFileType type) {
+        // Keep cancellation local to this writer when several updates are coalesced.
+        return enqueueWrite(world, x, z, data, type, Priority.NORMAL, true).writeAck.copy();
+    }
+
+    private static ChunkIOTask enqueueWrite(final ServerLevel world, final int chunkX, final int chunkZ, final CompoundTag data,
+                                            final RegionFileType type, final Priority priority, final boolean track) {
         final RegionDataController taskController = getControllerFor(world, type);
 
         final boolean[] created = new boolean[1];
@@ -458,10 +470,11 @@ public final class MoonriseRegionFileIO {
                         world, taskController, chunkX, chunkZ, priority, new ChunkIOTask.InProgressRead(), data
                 );
                 created[0] = true;
-
+                if (track) newTask.writeAck = new CompletableFuture<>();
                 return newTask;
             }
 
+            if (track && taskRunning.writeAck == null) taskRunning.writeAck = new CompletableFuture<>();
             taskRunning.inProgressWrite = data;
 
             return taskRunning;
@@ -473,6 +486,7 @@ public final class MoonriseRegionFileIO {
         } else {
             task.raisePriority(priority);
         }
+        return task;
     }
 
     /**
@@ -855,6 +869,8 @@ public final class MoonriseRegionFileIO {
 
     private static final class ChunkIOTask {
 
+        // Only ChunkMap.write callers require acknowledgement. The normal autosave path allocates none.
+        private CompletableFuture<Void> writeAck;
         private static final CompoundTag NOTHING_TO_WRITE = new CompoundTag();
 
         private final ServerLevel world;
@@ -1104,7 +1120,7 @@ public final class MoonriseRegionFileIO {
                 }
 
                 RegionDataController.WriteData writeData = null;
-                boolean failedWrite = false;
+                Throwable failure = null;
 
                 try {
                     writeData = this.regionDataController.startWrite(this.chunkX, this.chunkZ, write);
@@ -1115,7 +1131,7 @@ public final class MoonriseRegionFileIO {
                         LOGGER.error("Chunk at (" + this.chunkX + "," + this.chunkZ + ") in '" + WorldUtil.getWorldName(this.world) + "' exceeds max size of " + maxSize + "MiB, it has been deleted from disk.");
                     } else */
                     {
-                        failedWrite = thr instanceof IOException;
+                        failure = thr;
                         LOGGER.error("Failed to write chunk data for task: " + this.toString(), thr);
                     }
                 }
@@ -1125,7 +1141,7 @@ public final class MoonriseRegionFileIO {
 
                     // we cannot continue to the I/O stage here, so try to complete
 
-                    if (this.tryCompleteWrite(write, failedWrite)) {
+                    if (this.tryCompleteWrite(write, failure)) {
                         return;
                     } else {
                         // fetch new data and try again
@@ -1154,23 +1170,24 @@ public final class MoonriseRegionFileIO {
             RegionDataController.WriteData writeData = this.writeData;
             this.writeData = null;
 
-            boolean failedWrite = false;
+            Throwable failure = null;
 
             try {
                 this.regionDataController.finishWrite(this.chunkX, this.chunkZ, writeData);
             } catch (final Throwable thr) {
-                failedWrite = thr instanceof IOException;
+                failure = thr;
                 LOGGER.error("Failed to write chunk data for task: " + this.toString(), thr);
             }
 
-            if (!this.tryCompleteWrite(writeData.input(), failedWrite)) {
+            if (!this.tryCompleteWrite(writeData.input(), failure)) {
                 // fetch new data and try again
                 this.scheduleWriteCompress();
             }
             return;
         }
 
-        private boolean tryCompleteWrite(final CompoundTag written, final boolean failedWrite) {
+        private boolean tryCompleteWrite(final CompoundTag written, final Throwable failure) {
+            final boolean failedWrite = failure != null;
             final long chunkKey = CoordinateUtils.getChunkKey(this.chunkX, this.chunkZ);
 
             final boolean[] done = new boolean[] { false };
@@ -1194,6 +1211,11 @@ public final class MoonriseRegionFileIO {
 
             if (done[0]) {
                 this.regionDataController.endTask(this);
+                // Never run user continuations while holding the per-coordinate map lock.
+                if (this.writeAck != null) {
+                    if (failure == null) this.writeAck.complete(null);
+                    else this.writeAck.completeExceptionally(failure);
+                }
                 return true;
             }
             return false;

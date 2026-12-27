@@ -53,11 +53,17 @@ public final class ChunkLoadTask extends ChunkProgressionTask {
         });
     }
 
+    private volatile Throwable auxiliaryLoadFailure;
+
     private void tryCompleteLoad() {
         final int count = this.taskCountToComplete.decrementAndGet();
         if (count == 0) {
             final GenericDataLoadTask.TaskResult<ChunkAccess, Throwable> result = this.cancelled ? null : this.loadResult; // only after the getAndDecrement
-            ChunkLoadTask.this.complete(result == null ? null : result.left(), result == null ? null : result.right());
+            if (result != null && this.auxiliaryLoadFailure != null) {
+                this.complete(null, this.auxiliaryLoadFailure);
+            } else {
+                this.complete(result == null ? null : result.left(), result == null ? null : result.right());
+            }
         } else if (count < 0) {
             throw new IllegalStateException("Called tryCompleteLoad() too many times");
         }
@@ -81,6 +87,7 @@ public final class ChunkLoadTask extends ChunkProgressionTask {
         final NewChunkHolder.GenericDataLoadTaskCallback poiLoadTask;
 
         final Consumer<GenericDataLoadTask.TaskResult<?, ?>> scheduleLoadTask = (final GenericDataLoadTask.TaskResult<?, ?> result) -> {
+            if (result != null && result.right() instanceof Throwable failure) this.auxiliaryLoadFailure = failure;
             ChunkLoadTask.this.tryCompleteLoad();
         };
 
@@ -402,8 +409,7 @@ public final class ChunkLoadTask extends ChunkProgressionTask {
         @Override
         protected TaskResult<PoiChunk, Throwable> runOffMain(final CompoundTag data, final Throwable throwable) {
             if (throwable != null) {
-                LOGGER.error("Failed to load poi data for task: " + this.toString() + ", poi data will be lost", throwable);
-                return new TaskResult<>(PoiChunk.empty(this.world, this.chunkX, this.chunkZ), null);
+                return new TaskResult<>(null, throwable);
             }
 
             if (data == null || data.isEmpty()) {
@@ -418,8 +424,7 @@ public final class ChunkLoadTask extends ChunkProgressionTask {
                 // now we need to parse it
                 return new TaskResult<>(PoiChunk.parse(this.world, this.chunkX, this.chunkZ, converted), null);
             } catch (final Throwable thr2) {
-                LOGGER.error("Failed to run parse poi data for task: " + this.toString() + ", poi data will be lost", thr2);
-                return new TaskResult<>(PoiChunk.empty(this.world, this.chunkX, this.chunkZ), null);
+                return new TaskResult<>(null, thr2);
             }
         }
 
@@ -464,8 +469,7 @@ public final class ChunkLoadTask extends ChunkProgressionTask {
         @Override
         protected TaskResult<CompoundTag, Throwable> runOffMain(final CompoundTag data, final Throwable throwable) {
             if (throwable != null) {
-                LOGGER.error("Failed to load entity data for task: " + this.toString() + ", entity data will be lost", throwable);
-                return new TaskResult<>(null, null);
+                return new TaskResult<>(null, throwable);
             }
 
             if (data == null || data.isEmpty()) {
@@ -476,7 +480,6 @@ public final class ChunkLoadTask extends ChunkProgressionTask {
             try {
                 return new TaskResult<>(ChunkSystemConverters.convertEntityChunkCompoundTag(data, this.world), null);
             } catch (final Throwable thr2) {
-                LOGGER.error("Failed to run converters for entity data for task: " + this.toString() + ", entity data will be lost", thr2);
                 return new TaskResult<>(null, thr2);
             }
         }

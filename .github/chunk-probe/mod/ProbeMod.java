@@ -123,6 +123,36 @@ public final class ProbeMod {
         }
     }
 
+    private void storage(ServerLevel level) {
+        // A separate region, outside the terrain workload. The sentinel lives for this test only.
+        var pos = new ChunkPos(420, 420);
+        var map = level.getChunkSource().chunkMap;
+        var tag = new net.minecraft.nbt.CompoundTag();
+        tag.putInt("xPos", pos.x);
+        tag.putInt("zPos", pos.z);
+        tag.putString("Status", "minecraft:empty");
+        tag.putString("Probe", "first");
+        java.util.concurrent.CompletableFuture<Void> ready;
+        if (WRITE) {
+            var first = map.write(pos, tag);
+            var second = tag.copy();
+            second.putString("Probe", "second");
+            ready = map.write(pos, second);
+            first.cancel(false); // Must not cancel a newer coalesced write.
+        } else {
+            ready = java.util.concurrent.CompletableFuture.completedFuture(null);
+        }
+        var visitor = new net.minecraft.nbt.visitors.CollectFields(
+                new net.minecraft.nbt.visitors.FieldSelector(net.minecraft.nbt.StringTag.TYPE, "Probe"));
+        ready.thenCompose(unused -> map.chunkScanner().scanChunk(pos, visitor))
+                .whenComplete((unused, failure) -> {
+                    if (failure != null) mark("FAIL region " + failure);
+                    else if (visitor.getResult() instanceof net.minecraft.nbt.CompoundTag loaded
+                            && "second".equals(loaded.getString("Probe"))) mark("IO");
+                    else mark("FAIL stale region data");
+                });
+    }
+
     private void tick(LevelTickEvent.Post event) {
         if ((stage == 3 && forceTick > 12) || !Boolean.getBoolean("youer.probe.regionReady")
                 || !(event.getLevel() instanceof ServerLevel level)
@@ -149,6 +179,7 @@ public final class ProbeMod {
         if (stage == 3) return;
         var manager = chunk.getAuxLightManager(TARGET);
         if (stage == 0) {
+            storage(level);
             var generation = new net.neoforged.neoforge.server.command.generation.GenerationTask(level, 128, 128, 3);
             generation.run(new net.neoforged.neoforge.server.command.generation.GenerationTask.Listener() {
                 @Override public void update(int ok, int errors, int skipped, int total) {

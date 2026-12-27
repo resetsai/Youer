@@ -527,11 +527,13 @@ abstract class ChunkMapMixin extends ChunkStorage implements ChunkSystemChunkMap
 
     @Override
     public CompletableFuture<Void> write(final ChunkPos pos, final CompoundTag tag) {
-        MoonriseRegionFileIO.scheduleSave(
-                this.level, pos.x, pos.z, tag,
+        return MoonriseRegionFileIO.writeAsync(this.level, pos.x, pos.z, tag,
                 MoonriseRegionFileIO.RegionFileType.CHUNK_DATA);
-        // The write is visible to subsequent reads. flushWorker is the disk barrier.
-        return CompletableFuture.completedFuture(null);
+    }
+
+    @Override
+    public net.minecraft.world.level.chunk.storage.ChunkScanAccess chunkScanner() {
+        return (pos, visitor) -> this.read(pos).thenAccept(data -> data.ifPresent(tag -> tag.acceptAsRoot(visitor)));
     }
 
     @Override

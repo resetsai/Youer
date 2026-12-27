@@ -121,9 +121,13 @@ public final class NewChunkHolder {
 
         if (!transientChunk) {
             if (entityChunk != null) {
-                final List<Entity> entities = ChunkEntitySlices.readEntities(this.world, entityChunk);
-
-                ((ChunkSystemServerLevel)this.world).moonrise$getEntityLookup().addEntityChunkEntities(entities, new ChunkPos(this.chunkX, this.chunkZ));
+                try {
+                    final List<Entity> entities = ChunkEntitySlices.readEntities(this.world, entityChunk);
+                    ((ChunkSystemServerLevel)this.world).moonrise$getEntityLookup().addEntityChunkEntities(entities, new ChunkPos(this.chunkX, this.chunkZ));
+                } catch (final RuntimeException | Error failure) {
+                    this.entityReadFailed = true;
+                    throw failure;
+                }
             }
         }
 
@@ -133,6 +137,8 @@ public final class NewChunkHolder {
     // needed to distinguish whether the entity chunk has been read from disk but is empty or whether it has _not_
     // been read from disk
     private static final CompoundTag EMPTY_ENTITY_CHUNK = new CompoundTag();
+    private volatile boolean entityReadFailed;
+    private volatile boolean poiReadFailed;
 
     private ChunkLoadTask.EntityDataLoadTask entityDataLoadTask;
     // note: if entityDataLoadTask is cancelled, but on its completion entityDataLoadTaskWaiters.size() != 0,
@@ -161,10 +167,8 @@ public final class NewChunkHolder {
             this.entityDataLoadTask = null;
             if (result != null) {
                 this.entityDataLoadTaskWaiters = null;
-                this.pendingEntityChunk = result.left() == null ? EMPTY_ENTITY_CHUNK : result.left();
-                if (result.right() != null) {
-                    LOGGER.error("Unhandled entity data load exception, data data will be lost: ", result.right());
-                }
+                this.entityReadFailed = result.right() != null;
+                this.pendingEntityChunk = this.entityReadFailed ? null : result.left() == null ? EMPTY_ENTITY_CHUNK : result.left();
 
                 for (final GenericDataLoadTaskCallback callback : waiters) {
                     callback.markCompleted();
@@ -282,10 +286,8 @@ public final class NewChunkHolder {
             this.poiDataLoadTask = null;
             if (result != null) {
                 this.poiDataLoadTaskWaiters = null;
+                this.poiReadFailed = result.right() != null;
                 this.poiChunk = result.left();
-                if (result.right() != null) {
-                    LOGGER.error("Unhandled poi load exception, poi data will be lost: ", result.right());
-                }
 
                 for (final GenericDataLoadTaskCallback callback : waiters) {
                     callback.markCompleted();
@@ -894,7 +896,6 @@ public final class NewChunkHolder {
     }
 
     void unloadStage2(final UnloadState state) {
-        this.unloadState = null;
         final ChunkAccess chunk = state.chunk();
         final ChunkEntitySlices entityChunk = state.entityChunk();
         final PoiChunk poiChunk = state.poiChunk();
@@ -954,6 +955,8 @@ public final class NewChunkHolder {
                 ((ChunkSystemPoiManager)this.world.getPoiManager()).moonrise$onUnload(CoordinateUtils.getChunkKey(this.chunkX, this.chunkZ));
             }
         }
+        // Keep the snapshot reachable for shutdown retry until all three serializers succeed.
+        this.unloadState = null;
     }
 
     boolean unloadStage3() {
@@ -1803,7 +1806,6 @@ public final class NewChunkHolder {
             }
             return false;
         }
-        boolean completing = false;
         boolean failedAsyncPrepare = false;
         try {
             if (unloading && ChunkSystemFeatures.supportsAsyncChunkSave()) {
@@ -1824,11 +1826,12 @@ public final class NewChunkHolder {
                 }
             }
 
+            // Mod callbacks may write new state while observing the serialized snapshot.
+            chunk.setUnsaved(false);
             final CompoundTag save = ChunkSerializer.write(this.world, chunk);
             PlatformHooks.get().chunkSyncSave(this.world, chunk, save);
 
             if (unloading) {
-                completing = true;
                 this.completeAsyncUnloadDataSave(MoonriseRegionFileIO.RegionFileType.CHUNK_DATA, save);
                 if (failedAsyncPrepare) {
                     LOGGER.info("Successfully serialized chunk data (" + this.chunkX + "," + this.chunkZ + ") in world '" + WorldUtil.getWorldName(this.world) + "' synchronously");
@@ -1836,12 +1839,11 @@ public final class NewChunkHolder {
             } else {
                 MoonriseRegionFileIO.scheduleSave(this.world, this.chunkX, this.chunkZ, save, MoonriseRegionFileIO.RegionFileType.CHUNK_DATA);
             }
-            chunk.setUnsaved(false);
         } catch (final Throwable thr) {
+            chunk.setUnsaved(true);
             LOGGER.error("Failed to save chunk data (" + this.chunkX + "," + this.chunkZ + ") in world '" + WorldUtil.getWorldName(this.world) + "'", thr);
-            if (unloading && !completing) {
-                this.completeAsyncUnloadDataSave(MoonriseRegionFileIO.RegionFileType.CHUNK_DATA, null);
-            }
+            if (unloading) throw new IllegalStateException("Cannot unload an unsaved chunk", thr);
+            return false;
         }
 
         return true;
@@ -1850,6 +1852,7 @@ public final class NewChunkHolder {
     private boolean lastEntitySaveNull;
     private CompoundTag lastEntityUnload;
     private boolean saveEntities(final ChunkEntitySlices entities, final boolean unloading) {
+        if (this.entityReadFailed) return false;
         try {
             CompoundTag mergeFrom = null;
             if (entities.isTransient()) {
@@ -1886,6 +1889,8 @@ public final class NewChunkHolder {
             }
         } catch (final Throwable thr) {
             LOGGER.error("Failed to save entity data (" + this.chunkX + "," + this.chunkZ + ") in world '" + WorldUtil.getWorldName(this.world) + "'", thr);
+            if (unloading) throw new IllegalStateException("Cannot unload unsaved entities", thr);
+            return false;
         }
 
         return true;
@@ -1893,6 +1898,10 @@ public final class NewChunkHolder {
 
     private boolean lastPoiSaveNull;
     private boolean savePOI(final PoiChunk poi, final boolean unloading) {
+        if (this.poiReadFailed) {
+            if (unloading) this.poiDataUnload.completable().complete(null);
+            return false;
+        }
         try {
             final CompoundTag save = poi.save();
             poi.setDirty(false);
@@ -1910,6 +1919,9 @@ public final class NewChunkHolder {
             }
         } catch (final Throwable thr) {
             LOGGER.error("Failed to save poi data (" + this.chunkX + "," + this.chunkZ + ") in world '" + WorldUtil.getWorldName(this.world) + "'", thr);
+            poi.setDirty(true);
+            if (unloading) throw new IllegalStateException("Cannot unload unsaved points of interest", thr);
+            return false;
         }
 
         return true;
