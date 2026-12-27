@@ -1114,12 +1114,16 @@ public abstract class CraftEntity implements org.bukkit.entity.Entity {
                             positions.add(new net.minecraft.world.level.ChunkPos(x, z));
                         }
                     }
-                    io.papermc.paper.util.MCUtil.scheduleChunkLoads(world, positions, chunk -> {
+                    var loading = io.papermc.paper.util.MCUtil.scheduleChunkLoads(world, positions, chunk -> {
                         if (!result.isDone() && !this.getHandle().isRemoved()) {
                             world.getChunkSource().addRegionTicket(net.minecraft.server.level.TicketType.POST_TELEPORT,
                                     chunk.getPos(), 0, this.getEntityId());
                         }
-                    }, this instanceof CraftPlayer).whenComplete((unused, failure) -> {
+                    }, this instanceof CraftPlayer);
+                    result.whenComplete((ignored, failure) -> {
+                        if (result.isCancelled()) loading.cancel(false);
+                    });
+                    loading.whenComplete((unused, failure) -> {
                         if (result.isDone()) return;
                         if (failure != null) {
                             result.completeExceptionally(failure);

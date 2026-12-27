@@ -2450,6 +2450,10 @@ public class CraftWorld extends CraftRegionAccessor implements World {
     public java.util.concurrent.CompletableFuture<Chunk> getChunkAtAsync(int x, int z, boolean gen, boolean urgent) {
         warnUnsafeChunk("getting a faraway chunk async", x, z); // Paper
         net.minecraft.server.level.ServerChunkCache chunkSource = this.world.getChunkSource();
+        if (chunkSource.youerRequests.isClosed()) {
+            return java.util.concurrent.CompletableFuture.failedFuture(
+                    new java.util.concurrent.RejectedExecutionException("Chunk source has closed"));
+        }
         if (this.world.getServer().isSameThread()) {
             net.minecraft.world.level.chunk.LevelChunk immediate = chunkSource.getChunkAtIfLoadedImmediately(x, z);
             if (immediate != null) {

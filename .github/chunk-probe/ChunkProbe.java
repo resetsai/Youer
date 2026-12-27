@@ -112,10 +112,19 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
         return true;
     }
 
+    private CompletableFuture<Chunk> insideLoad;
+    private boolean resolvedInEvent;
     private final java.util.BitSet generated = new java.util.BitSet(25);
     @EventHandler public void loaded(ChunkLoadEvent event) {
         var chunk = event.getChunk();
         if (target(chunk)) ++loads;
+        if (insideLoad != null && chunk.getWorld().equals(world) && chunk.getX() == -96 && chunk.getZ() == -96) {
+            try {
+                resolvedInEvent = insideLoad.thenApply(chunk::equals).get(5, java.util.concurrent.TimeUnit.SECONDS);
+            } catch (Exception failure) {
+                throw new AssertionError("Waiting inside ChunkLoadEvent", failure);
+            }
+        }
         if (chunk.getWorld().equals(world) && chunk.getX() >= 254 && chunk.getX() <= 258
                 && chunk.getZ() >= 254 && chunk.getZ() <= 258) {
             generated.set((chunk.getX() - 254) * 5 + chunk.getZ() - 254);
@@ -161,6 +170,10 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
             require(reopened != null && reopened.getBlockAt(7, 80, 7).getType() == Material.GOLD_BLOCK,
                     "Unloading without saving persisted the discarded edit");
             require(Bukkit.unloadWorld(reopened, false), "Cannot release reopened world");
+        }
+        for (int coordinate : new int[]{0, -512}) {
+            require(extra.getChunkAtAsync(coordinate, coordinate, true, false).isCompletedExceptionally(),
+                    "A closed world accepted a chunk request at " + coordinate);
         }
         getLogger().info("CHUNK_PROBE MULTIVERSE " + phase);
     }
@@ -273,11 +286,21 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
         // Queue three requests for one cold holder. Cancel the middle one. The first
         // callback must be able to wait for its sibling without holding up the scheduler.
         var first = world.getChunkAtAsync(-96, -96, write, false);
+        insideLoad = first;
         var cancelled = world.getChunkAtAsync(-96, -96, write, false);
         var sibling = world.getChunkAtAsync(-96, -96, write, false);
         require(cancelled.cancel(false), "Cannot cancel queued load");
         var nested = first.thenApply(chunk -> chunk != null && sibling.join() != null && Bukkit.isPrimaryThread());
         require(first.join() != null && nested.join() && cancelled.isCancelled(), "Sibling callback or cancellation");
+        insideLoad = null;
+        require(resolvedInEvent, "Main-thread wait inside ChunkLoadEvent failed");
+        try {
+            var other = world.getChunkAtAsync(-130, -97, write, true).thenApply(chunk -> chunk != null && Bukkit.isPrimaryThread());
+            require(other.get(10, java.util.concurrent.TimeUnit.SECONDS), "Dependent future did not complete");
+            world.unloadChunkRequest(-130, -97);
+        } catch (Exception failure) {
+            throw new AssertionError("Main thread wait", failure);
+        }
         require(world.getChunkAtAsync(-8192, 8192, false, true).join() == null, "Missing request generated terrain");
         world.unloadChunkRequest(-96, -96);
         // A worker must not be able to complete a cold load on the wrong thread.

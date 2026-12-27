@@ -36,6 +36,10 @@ public final class MoonriseBridge {
         return new RejectedExecutionException("Chunk source has closed");
     }
 
+    public boolean isClosed() {
+        return closed;
+    }
+
     public void close() {
         synchronized (open) {
             closed = true;
@@ -56,11 +60,20 @@ public final class MoonriseBridge {
                                                         boolean generate, boolean urgent) {
         return submit(new Request<org.bukkit.Chunk>(scheduler, x, z, urgent ? Priority.HIGHER : Priority.NORMAL) {
             @Override void inspected(ChunkAccess access) {
-                if (access != null && access.getPersistedStatus().isOrAfter(ChunkStatus.FULL)) {
+                if (access == null) {
+                    completeExceptionally(new IllegalStateException("Chunk inspection cancelled"));
+                } else if (access.getPersistedStatus().isOrAfter(ChunkStatus.FULL)) {
                     enqueue(this, ChunkStatus.FULL);
                 } else {
                     complete(null);
                 }
+            }
+
+            @Override void resolveVisible() {
+                // A ChunkLoadEvent listener can wait for the request that triggered it.
+                // The holder is already visible to the synchronous API at that point.
+                LevelChunk chunk = scheduler.world.getChunkSource().getChunkAtIfLoadedImmediately(x, z);
+                if (chunk != null) loaded(chunk);
             }
 
             @Override void loaded(LevelChunk chunk) {
@@ -168,7 +181,7 @@ public final class MoonriseBridge {
         }
     }
 
-    private abstract class Request<T> extends CompletableFuture<T> implements Consumer<ChunkAccess> {
+    private abstract class Request<T> extends ManagedFuture<T> implements Consumer<ChunkAccess> {
         final ChunkTaskScheduler scheduler;
         final int x, z;
         final Priority priority;
@@ -247,17 +260,59 @@ public final class MoonriseBridge {
             }
         }
 
-        @Override public T join() {
-            if (!isDone() && scheduler.world.getServer().isSameThread()) {
-                ChunkTaskScheduler.pushChunkWait(scheduler.world, x, z);
-                try {
-                    scheduler.world.getChunkSource().mainThreadProcessor.managedBlock(() -> isDone() || stopped());
-                    if (!isDone()) completeExceptionally(closedError());
-                } finally {
-                    ChunkTaskScheduler.popChunkWait();
-                }
+        void resolveVisible() {}
+
+        @Override Request<?> owner() { return this; }
+    }
+
+    /** Pump only when a caller explicitly waits on the server thread. Derived stages must
+     * not keep an otherwise released world alive. Off-thread waiting stays with the JDK. */
+    private static class ManagedFuture<T> extends CompletableFuture<T> {
+        private volatile java.lang.ref.WeakReference<Request<?>> root;
+
+        Request<?> owner() { return root == null ? null : root.get(); }
+
+        @Override public <V> CompletableFuture<V> newIncompleteFuture() {
+            ManagedFuture<V> child = new ManagedFuture<>();
+            if (root == null) root = new java.lang.ref.WeakReference<>(owner());
+            child.root = root;
+            return child;
+        }
+
+        private void pump(boolean interruptible, boolean timed, long deadline) {
+            if (isDone()) return;
+            Request<?> request = owner();
+            if (request == null || !request.scheduler.world.getServer().isSameThread()) return;
+            ChunkTaskScheduler.pushChunkWait(request.scheduler.world, request.x, request.z);
+            try {
+                if (!request.isDone() && !request.stopped()) request.resolveVisible();
+                request.scheduler.world.getChunkSource().mainThreadProcessor.managedBlock(() ->
+                        isDone() || request.stopped() || (timed && System.nanoTime() - deadline >= 0)
+                                || (interruptible && Thread.currentThread().isInterrupted()));
+                if (!isDone() && request.stopped()) completeExceptionally(closedError());
+            } finally {
+                ChunkTaskScheduler.popChunkWait();
             }
+        }
+
+        @Override public T join() {
+            pump(false, false, 0);
             return super.join();
+        }
+
+        @Override public T get() throws InterruptedException, java.util.concurrent.ExecutionException {
+            if (!isDone() && Thread.interrupted()) throw new InterruptedException();
+            pump(true, false, 0);
+            return super.get();
+        }
+
+        @Override public T get(long timeout, java.util.concurrent.TimeUnit unit) throws InterruptedException,
+                java.util.concurrent.ExecutionException, java.util.concurrent.TimeoutException {
+            if (timeout <= 0 || isDone()) return super.get(timeout, unit);
+            if (Thread.interrupted()) throw new InterruptedException();
+            long deadline = System.nanoTime() + unit.toNanos(timeout);
+            pump(true, true, deadline);
+            return super.get(deadline - System.nanoTime(), java.util.concurrent.TimeUnit.NANOSECONDS);
         }
     }
 
@@ -342,8 +397,18 @@ public final class MoonriseBridge {
                             }
                             loaded[index] = chunk;
                             if (--remaining[0] == 0) {
-                                for (var destination : loaded) callback.accept(destination);
-                                result.complete(null);
+                                // Leave the holder's consumer loop before entering arbitrary plugin code.
+                                scheduler.scheduleChunkTask(pos.x, pos.z, () -> {
+                                    try {
+                                        for (var destination : loaded) {
+                                            if (result.isDone()) return;
+                                            callback.accept(destination);
+                                        }
+                                        result.complete(null);
+                                    } catch (Throwable failure) {
+                                        result.completeExceptionally(failure);
+                                    }
+                                }, priority);
                             }
                         } catch (Throwable failure) {
                             result.completeExceptionally(failure);

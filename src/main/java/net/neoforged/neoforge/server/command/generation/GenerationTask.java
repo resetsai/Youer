@@ -42,6 +42,8 @@ public class GenerationTask {
 
     private final int totalCount;
 
+    private final java.util.Set<java.util.concurrent.CompletableFuture<Boolean>> inFlight =
+            new it.unimi.dsi.fastutil.objects.ReferenceOpenHashSet<>(BATCH_SIZE);
     private int queuedCount;
     private boolean refillPending;
     private final AtomicInteger okCount = new AtomicInteger();
@@ -95,7 +97,15 @@ public class GenerationTask {
 
     public void stop() {
         this.stopped = true;
+        if (this.server.isSameThread()) this.cancelPending();
+        else this.server.scheduleOnMain(this::cancelPending);
+    }
+
+    private void cancelPending() {
         this.listener = null;
+        if (this.inFlight.isEmpty()) return;
+        // Cancellation completes inline and removes the entry. Only this task's own tickets are released.
+        for (var request : java.util.List.copyOf(this.inFlight)) request.cancel(false);
     }
 
     // Only the server thread touches the iterator and listener. Completion may be inline
@@ -115,8 +125,12 @@ public class GenerationTask {
             try {
                 if ((Object)this.serverLevel instanceof ca.spottedleaf.moonrise.patches.chunk_system.level.ChunkSystemServerLevel world) {
                     var scheduler = world.moonrise$getChunkTaskScheduler();
-                    this.chunkSource.youerRequests.preGenerate(scheduler, pos.x, pos.z, () -> this.stopped)
-                            .whenComplete((skipped, failure) -> this.finished(pos, Boolean.TRUE.equals(skipped), failure));
+                    var request = this.chunkSource.youerRequests.preGenerate(scheduler, pos.x, pos.z, () -> this.stopped);
+                    this.inFlight.add(request);
+                    request.whenComplete((skipped, failure) -> {
+                        this.inFlight.remove(request);
+                        this.finished(pos, Boolean.TRUE.equals(skipped), failure);
+                    });
                 } else {
                     CollectFields fields = new CollectFields(new FieldSelector(StringTag.TYPE, "Status"));
                     this.chunkSource.chunkMap.chunkScanner().scanChunk(pos, fields).whenComplete((unused, failure) ->
