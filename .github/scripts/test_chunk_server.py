@@ -75,7 +75,7 @@ def boot(root, phase, port, releases, migrate=False):
     elif migrate:
         required.add("MIGRATE")
     if releases:
-        required |= {"MODERNFIX", "LITHIUM"}
+        required |= {"MODERNFIX", "LITHIUM", "DENY_TRAVEL", "DENY_JOIN"}
     if phase == "write":
         required |= {"WATCH", "UNLIT", "REPAIR", "CANCEL", "EDITED"}
     if phase == "read":

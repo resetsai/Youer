@@ -1472,13 +1472,33 @@
          if (this.level() instanceof ServerLevel serverlevel && !this.isRemoved()) {
              ServerLevel serverlevel1 = p_350951_.newLevel();
              List<Entity> list = this.getPassengers();
-@@ -2567,7 +_,7 @@
+@@ -2567,7 +_,26 @@
  
-                 entity2.moveTo(p_350951_.pos().x, p_350951_.pos().y, p_350951_.pos().z, p_350951_.yRot(), entity2.getXRot());
+-                entity2.moveTo(p_350951_.pos().x, p_350951_.pos().y, p_350951_.pos().z, p_350951_.yRot(), entity2.getXRot());
++                entity2.moveTo(p_350951_.pos().x, p_350951_.pos().y, p_350951_.pos().z, p_350951_.yRot(), p_350951_.xRot());
                  entity2.setDeltaMovement(p_350951_.speed());
 -                if (this != entity2) {
 +                if (this != entity2 && this.inWorld) { // CraftBukkit - Don't spawn the new entity if the current entity isn't spawned
                      serverlevel1.addDuringTeleport(entity2);
++                    if (!entity2.isAddedToLevel()) {
++                        // The target may veto EntityJoinLevelEvent after the original was
++                        // removed. Restore that instance and its scheduler on the source
++                        // unless a listener explicitly discarded the arriving entity.
++                        if (!entity2.isRemoved() && this.getRemovalReason() == RemovalReason.CHANGED_DIMENSION) {
++                            if (this.bukkitEntity != null && this.bukkitEntity.getHandleRaw() == entity2) {
++                                entity2.bukkitEntity = null;
++                                this.bukkitEntity.setHandle(this);
++                            }
++                            this.revive();
++                            serverlevel.addDuringTeleport(this);
++                            if (!this.isAddedToLevel()) {
++                                this.discard();
++                                LOGGER.error("Both dimensions refused entity {} during transfer", this.getUUID());
++                            }
++                        }
++                        serverlevel.getProfiler().pop();
++                        return null;
++                    }
                  }
  
 @@ -2595,8 +_,12 @@

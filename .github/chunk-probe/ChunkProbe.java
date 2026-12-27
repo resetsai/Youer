@@ -204,7 +204,17 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
         scheduler.execute(this, actor::remove, failed, 8);
         scheduler.execute(this, failed, retired, 8);
         scheduler.execute(this, failed, retired, 21);
-        require(actor.teleport(new Location(world, 136.5, 90, 136.5)), "Task owner transfer failed");
+        var destination = new Location(world, 136.5, 90, 136.5, 72.0F, -24.0F);
+        var uuid = actor.getUniqueId();
+        for (String tag : new String[]{"probe-deny-travel", "probe-deny-join"}) {
+            actor.addScoreboardTag(tag);
+            require(!actor.teleport(destination) && actor.isValid() && actor.getWorld() == extra
+                    && extra.getEntity(uuid) == actor && world.getEntity(uuid) == null, "Failed veto " + tag);
+            actor.removeScoreboardTag(tag);
+        }
+        require(actor.teleport(destination) && actor.isValid() && world.getEntity(uuid) == actor
+                && extra.getEntity(uuid) == null && actor.getLocation().getYaw() == destination.getYaw()
+                && actor.getLocation().getPitch() == destination.getPitch(), "Task owner transfer failed");
         later(12, () -> {
             require(Arrays.equals(ran, new int[] {3, 64, 2, 0}) && seen.cardinality() == 64,
                     "Bad task counts after transfer " + Arrays.toString(ran));

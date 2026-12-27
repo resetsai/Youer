@@ -94,6 +94,19 @@ public final class ProbeMod {
         bus.addListener(this::read);
         bus.addListener(this::save);
         bus.addListener(this::ticket);
+        bus.addListener((net.neoforged.neoforge.event.entity.EntityTravelToDimensionEvent event) -> {
+            if (event.getDimension().equals(Level.OVERWORLD) && event.getEntity().getTags().contains("probe-deny-travel")) {
+                event.setCanceled(true);
+                mark("DENY_TRAVEL");
+            }
+        });
+        bus.addListener((net.neoforged.neoforge.event.entity.EntityJoinLevelEvent event) -> {
+            if (event.getLevel() instanceof ServerLevel level && level.dimension().equals(Level.OVERWORLD)
+                    && event.getEntity().getTags().contains("probe-deny-join")) {
+                event.setCanceled(true);
+                mark("DENY_JOIN");
+            }
+        });
         bus.addListener(this::tick);
         bus.addListener((net.neoforged.neoforge.event.level.ChunkWatchEvent.Watch event) -> watch(event));
         bus.addListener((net.neoforged.neoforge.event.level.ChunkWatchEvent.Sent event) -> watch(event));

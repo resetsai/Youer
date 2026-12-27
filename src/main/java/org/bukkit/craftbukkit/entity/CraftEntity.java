@@ -321,8 +321,11 @@ public abstract class CraftEntity implements org.bukkit.entity.Entity {
         if (location.getWorld() != null && !location.getWorld().equals(this.getWorld())) {
             // Prevent teleportation to an other world during world generation
             Preconditions.checkState(!this.entity.generation, "Cannot teleport entity to an other world during world generation");
-            this.entity.changeDimension(new DimensionTransition(((CraftWorld) location.getWorld()).getHandle(), CraftLocation.toVec3D(location), Vec3.ZERO, location.getPitch(), location.getYaw(), DimensionTransition.DO_NOTHING, TeleportCause.PLUGIN));
-            return true;
+            var destination = ((CraftWorld) location.getWorld()).getHandle();
+            if (destination.youer$unloaded) return false;
+            Entity moved = this.entity.changeDimension(new DimensionTransition(destination, CraftLocation.toVec3D(location),
+                    Vec3.ZERO, location.getYaw(), location.getPitch(), DimensionTransition.DO_NOTHING, cause));
+            return moved != null && !moved.isRemoved() && moved.isAddedToLevel() && moved.level() == destination;
         }
 
         // entity.setLocation() throws no event, and so cannot be cancelled
