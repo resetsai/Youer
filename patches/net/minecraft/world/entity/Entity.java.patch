@@ -1185,7 +1185,7 @@
          this.setDeltaMovement(Vec3.ZERO);
 -        this.tick();
 +        // Neo: Permit cancellation of Entity#tick via EntityTickEvent.Pre
-+        if (!net.neoforged.neoforge.event.EventHooks.fireEntityTickPre(this).isCanceled()) {
++        if (!net.neoforged.neoforge.event.EventHooks.youer$cancelEntityTick(this)) {
 +            this.tick();
 +            net.neoforged.neoforge.event.EventHooks.fireEntityTickPost(this);
 +        }

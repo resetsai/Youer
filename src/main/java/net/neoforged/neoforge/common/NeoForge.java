@@ -8,9 +8,27 @@ package net.neoforged.neoforge.common;
 import net.neoforged.bus.api.BusBuilder;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.fml.event.IModBusEvent;
+import net.neoforged.neoforge.event.entity.living.LivingBreatheEvent;
 import net.neoforged.neoforge.event.level.block.CreateFluidSourceEvent;
+import net.neoforged.neoforge.event.tick.EntityTickEvent;
 
 public class NeoForge {
+    private static volatile boolean preTickObserved;
+    private static volatile boolean postTickObserved;
+    private static volatile boolean breatheObserved;
+
+    public static boolean youer$hasPreTickListeners() {
+        return preTickObserved;
+    }
+
+    public static boolean youer$hasPostTickListeners() {
+        return postTickObserved;
+    }
+
+    public static boolean youer$hasBreatheListeners() {
+        return breatheObserved;
+    }
+
     /**
      * The NeoForge event bus, used for most events.
      * Also known as the "game" bus.
@@ -21,7 +39,10 @@ public class NeoForge {
         }
         // The bus checks both @SubscribeEvent methods and lambda listeners
         // before publication. Listener removal never resets the fast path.
-        if (eventType == CreateFluidSourceEvent.class) {
+        if (eventType.isAssignableFrom(EntityTickEvent.Pre.class)) preTickObserved = true;
+        if (eventType.isAssignableFrom(EntityTickEvent.Post.class)) postTickObserved = true;
+        if (eventType.isAssignableFrom(LivingBreatheEvent.class)) breatheObserved = true;
+        if (eventType.isAssignableFrom(CreateFluidSourceEvent.class)) {
             CreateFluidSourceEvent.youer$listenerRegistered();
         }
     }).build();

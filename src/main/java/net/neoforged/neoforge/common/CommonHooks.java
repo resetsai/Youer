@@ -1408,12 +1408,21 @@ public class CommonHooks {
             canBreathe = true;
             refillAirAmount = 0;
         }
-        LivingBreatheEvent breatheEvent = new LivingBreatheEvent(entity, canBreathe, consumeAirAmount, refillAirAmount);
-        NeoForge.EVENT_BUS.post(breatheEvent);
-        if (breatheEvent.canBreathe()) {
-            entity.setAirSupply(Math.min(entity.getAirSupply() + breatheEvent.getRefillAirAmount(), entity.getMaxAirSupply()));
+        // Fluid hooks above may have registered a listener. Preserve the event's
+        // non-negative defaults and always invoke the Bukkit-aware air setter.
+        if (NeoForge.youer$hasBreatheListeners()) {
+            LivingBreatheEvent event = NeoForge.EVENT_BUS.post(new LivingBreatheEvent(entity, canBreathe, consumeAirAmount, refillAirAmount));
+            canBreathe = event.canBreathe();
+            consumeAirAmount = event.getConsumeAirAmount();
+            refillAirAmount = event.getRefillAirAmount();
         } else {
-            entity.setAirSupply(entity.getAirSupply() - breatheEvent.getConsumeAirAmount());
+            consumeAirAmount = Math.max(0, consumeAirAmount);
+            refillAirAmount = Math.max(0, refillAirAmount);
+        }
+        if (canBreathe) {
+            entity.setAirSupply(Math.min(entity.getAirSupply() + refillAirAmount, entity.getMaxAirSupply()));
+        } else {
+            entity.setAirSupply(entity.getAirSupply() - consumeAirAmount);
         }
 
         if (entity.getAirSupply() <= 0) {

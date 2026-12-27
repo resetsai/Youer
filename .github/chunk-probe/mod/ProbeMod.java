@@ -28,6 +28,9 @@ import net.neoforged.bus.api.IEventBus;
 import net.neoforged.fml.common.Mod;
 import net.neoforged.neoforge.attachment.AttachmentType;
 import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.common.CommonHooks;
+import net.neoforged.neoforge.event.entity.living.LivingBreatheEvent;
+import net.neoforged.neoforge.event.tick.EntityTickEvent;
 import net.neoforged.neoforge.event.level.ChunkDataEvent;
 import net.neoforged.neoforge.event.level.ChunkEvent;
 import net.neoforged.neoforge.event.level.ChunkTicketLevelUpdatedEvent;
@@ -1081,6 +1084,107 @@ public final class ProbeMod {
 
     private int fluidMode, fluidChecks;
 
+    public static final class TickActor extends net.minecraft.world.entity.decoration.ArmorStand {
+        int calls;
+
+        TickActor(ServerLevel level) {
+            super(level, POS.getX() + 0.5D, POS.getY() + 20, POS.getZ() + 0.5D);
+        }
+
+        @Override public void tick() {
+            ++calls;
+        }
+    }
+
+    public static final class TickListener {
+        final TickActor actor;
+        int before, after, breaths;
+        final java.util.function.Consumer<EntityTickEvent.Post> post = this::after;
+        final AfterListener annotated = new AfterListener();
+
+        TickListener(TickActor actor) {
+            this.actor = actor;
+        }
+
+        public final class AfterListener {
+            @net.neoforged.bus.api.SubscribeEvent
+            public void observe(EntityTickEvent.Post event) {
+                after(event);
+            }
+        }
+
+        @net.neoforged.bus.api.SubscribeEvent
+        public void before(EntityTickEvent.Pre event) {
+            if (event.getEntity() != actor) return;
+            if (++before == 1) {
+                if (WRITE) NeoForge.EVENT_BUS.addListener(post);
+                else NeoForge.EVENT_BUS.register(annotated);
+            } else if (before == 2) {
+                event.setCanceled(true);
+            }
+        }
+
+        void after(EntityTickEvent.Post event) {
+            if (event.getEntity() == actor) ++after;
+        }
+
+        @net.neoforged.bus.api.SubscribeEvent
+        public void breathe(LivingBreatheEvent event) {
+            if (event.getEntity() != actor) return;
+            if (++breaths == 1) {
+                if (event.getConsumeAirAmount() != 0 || event.getRefillAirAmount() != 0) {
+                    throw new AssertionError("Invalid default air clamping");
+                }
+                event.setCanBreathe(false);
+                event.setConsumeAirAmount(9);
+            } else {
+                event.setCanBreathe(true);
+                event.setRefillAirAmount(5);
+            }
+        }
+    }
+
+    private void checkEntityListeners(ServerLevel level) {
+        TickActor actor = new TickActor(level);
+        actor.setAirSupply(114);
+        CommonHooks.onLivingBreathe(actor, -5, -4);
+        level.tickNonPassenger(actor);
+        if (actor.calls != 1 || actor.getAirSupply() != 114) throw new AssertionError("Unobserved tick or breath failed");
+        TickListener observer = new TickListener(actor);
+        java.util.function.Consumer<EntityTickEvent.Pre> pre = observer::before;
+        java.util.function.Consumer<LivingBreatheEvent> breath = observer::breathe;
+        var bus = NeoForge.EVENT_BUS;
+        if (WRITE) {
+            bus.addListener(pre);
+            bus.addListener(breath);
+        } else {
+            bus.register(observer);
+        }
+        try {
+            level.tickNonPassenger(actor);
+            if (actor.calls != 2 || observer.after != 1) throw new AssertionError("Missed Post registered during Pre");
+            actor.rideTick();
+            if (actor.calls != 2 || observer.after != 1) throw new AssertionError("Canceled passenger tick ran");
+            actor.rideTick();
+            if (actor.calls != 3 || observer.before != 3 || observer.after != 2) throw new AssertionError("Wrong tick event order");
+            CommonHooks.onLivingBreathe(actor, -1, -2);
+            if (actor.getAirSupply() != 105) throw new AssertionError("Ignored custom air consumption");
+            CommonHooks.onLivingBreathe(actor, 0, 0);
+            if (actor.getAirSupply() != 110) throw new AssertionError("Ignored custom air refill");
+        } finally {
+            if (observer.before > 0) bus.unregister(WRITE ? observer.post : observer.annotated);
+            if (WRITE) {
+                bus.unregister(pre);
+                bus.unregister(breath);
+            } else bus.unregister(observer);
+        }
+        level.tickNonPassenger(actor);
+        CommonHooks.onLivingBreathe(actor, 0, 1);
+        if (actor.calls != 4 || actor.getAirSupply() != 111 || observer.before != 3
+                || observer.after != 2 || observer.breaths != 2) throw new AssertionError("Stale tick or breath subscriber");
+        mark("ENTITY_LISTENERS");
+    }
+
     public final class FluidListener {
         @net.neoforged.bus.api.SubscribeEvent
         public void onSource(CreateFluidSourceEvent event) {
@@ -1366,6 +1470,7 @@ public final class ProbeMod {
             storage(level);
             checkLightSave(level);
             checkFluids(level);
+            checkEntityListeners(level);
             level.setChunkForced(LATE_CHUNK.x, LATE_CHUNK.z, true);
             level.setChunkForced(LATE_CHUNK.x + 1, LATE_CHUNK.z, true);
             LevelChunk lateChunk = level.getChunk(LATE_CHUNK.x, LATE_CHUNK.z);

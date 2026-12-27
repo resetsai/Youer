@@ -978,6 +978,10 @@ public class EventHooks {
         return NeoForge.EVENT_BUS.post(new PlayerHeartTypeEvent(player, heartType)).getType();
     }
 
+    public static boolean youer$cancelEntityTick(Entity entity) {
+        return NeoForge.youer$hasPreTickListeners() && fireEntityTickPre(entity).isCanceled();
+    }
+
     /**
      * Fires {@link EntityTickEvent.Pre}. Called from the head of {@link LivingEntity#tick()}.
      * 
@@ -994,7 +998,10 @@ public class EventHooks {
      * @param entity The entity being ticked
      */
     public static void fireEntityTickPost(Entity entity) {
-        NeoForge.EVENT_BUS.post(new EntityTickEvent.Post(entity));
+        // A listener can be registered during Pre or by the tick itself.
+        if (NeoForge.youer$hasPostTickListeners()) {
+            NeoForge.EVENT_BUS.post(new EntityTickEvent.Post(entity));
+        }
     }
 
     /**

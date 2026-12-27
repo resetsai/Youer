@@ -84,7 +84,7 @@
          this.getProfiler().push(() -> BuiltInRegistries.ENTITY_TYPE.getKey(p_104640_.getType()).toString());
 -        p_104640_.tick();
 +        // Neo: Permit cancellation of Entity#tick via EntityTickEvent.Pre
-+        if (!net.neoforged.neoforge.event.EventHooks.fireEntityTickPre(p_104640_).isCanceled()) {
++        if (!net.neoforged.neoforge.event.EventHooks.youer$cancelEntityTick(p_104640_)) {
 +            p_104640_.tick();
 +            net.neoforged.neoforge.event.EventHooks.fireEntityTickPost(p_104640_);
 +        }

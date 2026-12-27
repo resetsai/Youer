@@ -814,7 +814,7 @@
          profilerfiller.incrementCounter("tickNonPassenger");
 -        p_8648_.tick();
 +        // Neo: Permit cancellation of Entity#tick via EntityTickEvent.Pre
-+        if (!net.neoforged.neoforge.event.EventHooks.fireEntityTickPre(p_8648_).isCanceled()) {
++        if (!net.neoforged.neoforge.event.EventHooks.youer$cancelEntityTick(p_8648_)) {
 +            long youerStart = this.youerChunkProfiler.startUnit(); // Youer - per-chunk cost sampling
 +            // Youer - observable-style per-entity attribution with sampled stacks
 +            com.mohistmc.youer.feature.pulsegrasp.ObservableProfiler.Timing youerObsTiming =
