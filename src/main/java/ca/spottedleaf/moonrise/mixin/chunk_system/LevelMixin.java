@@ -1,4 +1,4 @@
-// From Tuinity/Moonrise @ 2eae1b1f (GPL-3.0). See LICENCE/Moonrise.md.
+// Adapted for Youer on 2026-12-27 from Tuinity/Moonrise @ 2eae1b1f (GPL-3.0). See LICENCE/Moonrise.md.
 package ca.spottedleaf.moonrise.mixin.chunk_system;
 
 import ca.spottedleaf.concurrentutil.map.ConcurrentLong2ReferenceChainedHashTable;
@@ -91,7 +91,15 @@ abstract class LevelMixin implements ChunkSystemLevel, ChunkSystemEntityGetter, 
         this.getProfiler().incrementCounter("getEntities");
         final List<Entity> ret = new ArrayList<>();
 
-        ((ChunkSystemLevel)this).moonrise$getEntityLookup().getEntities(entity, boundingBox, ret, predicate);
+        // Keep the original ArmorStand call site available to mod redirects such as
+        // Lithium's. Only narrow the built-in predicate, preserving multipart hooks.
+        final var lookup = ((ChunkSystemLevel)this).moonrise$getEntityLookup();
+        if (entity instanceof net.minecraft.world.entity.decoration.ArmorStand
+                && net.minecraft.world.entity.decoration.ArmorStand.youer$isMinecartQuery(predicate)) {
+            lookup.getEntities(net.minecraft.world.entity.vehicle.AbstractMinecart.class, entity, boundingBox, ret, predicate);
+        } else {
+            lookup.getEntities(entity, boundingBox, ret, predicate);
+        }
 
         PlatformHooks.get().addToGetEntities((Level)(Object)this, entity, boundingBox, predicate, ret);
 
