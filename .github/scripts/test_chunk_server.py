@@ -26,7 +26,7 @@ def boot(root, phase, port, releases, migrate=False):
         process = subprocess.Popen([
             "java", "-Xms1G", "-Xmx4G", "-XX:ActiveProcessorCount=4",
             "-Djava.awt.headless=true", "-Dterminal.jline=false", "-Dterminal.ansi=false",
-            "-Dyouer.moonrise=true", "-Duser.language=en", "-Duser.country=US", "-Dyouer.verifyChunkTicks=true",
+            "-Duser.language=en", "-Duser.country=US",
             "-Djdk.net.hosts.file=" + str(root / "hosts"),
             "-Dyouer.probe.migrate=" + str(migrate).lower(),
             "-Dyouer.probe.releases=" + str(releases).lower(),

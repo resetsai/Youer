@@ -155,7 +155,7 @@ def run(root, launch, flavor, phase, args, settings=(), terrain=False, clients=N
     # All downloads finished. The server sees localhost only through Java's resolver.
     cmd = ["java", "-Xms4G", "-Xmx4G", "-XX:ActiveProcessorCount=4", "-XX:+UseG1GC",
            "-Djava.awt.headless=true", "-Dterminal.jline=false", "-Dterminal.ansi=false",
-           "-Dyouer.moonrise=true", "-Duser.language=en", "-Duser.country=US",
+           "-Duser.language=en", "-Duser.country=US",
            *settings, "-Dbench.terrain=" + str(terrain).lower(), "-Dbench.profile=" + str(args.profile).lower(), "-Dbench.phase=" + phase, f"-Dbench.rounds={args.rounds}", f"-Dbench.side={args.side}",
            "-Djdk.net.hosts.file=" + str(root / "hosts"), *launch, "nogui"]
     log = root / (phase + ".log")

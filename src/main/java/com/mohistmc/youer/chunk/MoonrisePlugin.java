@@ -13,7 +13,7 @@ public final class MoonrisePlugin implements IMixinConfigPlugin {
     private static final boolean ENABLED = selectBackend();
 
     private static boolean selectBackend() {
-        if (!Boolean.getBoolean("youer.moonrise")) return false;
+        if (!Boolean.parseBoolean(System.getProperty("youer.moonrise", "true"))) return false;
         LoadingModList mods = LoadingModList.get();
         for (String id : List.of("c2me", "canary", "starlight", "moonrise")) {
             if (mods != null && mods.getModFileById(id) != null) {
