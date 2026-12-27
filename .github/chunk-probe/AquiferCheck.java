@@ -67,7 +67,7 @@ public final class AquiferCheck {
     }
 
     private static volatile long sink;
-    private double timed(boolean optimized, int seed) {
+    private double timed(boolean optimized, int seed, int run) {
         long sum = 0;
         Random random = new Random(seed);
         long start = System.nanoTime();
@@ -75,7 +75,12 @@ public final class AquiferCheck {
             int x = n * 16, y = (n % 20 - 5) * 12, z = -n * 16;
             fill(random, x, y, z, false);
             for (int i = 0; i < 3072; ++i) {
-                int px = x + 5 + (i >>> 4 & 15), py = y - 1 + (i >>> 8), pz = z + 5 + (i & 15);
+                // The noise generator walks a short Z run before changing X. Also
+                // measure full rows and scattered samples with little branch locality.
+                int j = run == 0 ? (i * 1337 % 3072) : i;
+                int px = x + 5 + (run == 4 ? (j >>> 2 & 15) : (j >>> 4 & 15));
+                int pz = z + 5 + (run == 4 ? ((j & 3) | ((j >>> 4) & 12)) : (j & 15));
+                int py = y - 1 + (j >>> 8);
                 if (optimized) {
                     search.locate(px, py, pz);
                     sum += search.centre(0) + search.centre(1) + search.centre(2)
@@ -93,12 +98,16 @@ public final class AquiferCheck {
     public static void main(String[] args) {
         var check = new AquiferCheck();
         check.verify();
+        for (int run : new int[]{4, 16, 0}) check.compare(run);
+    }
+
+    private void compare(int run) {
         double[] baseline = new double[9], optimized = new double[9];
         for (int i = -4; i < 9; ++i) {
             boolean reverse = (i & 1) != 0;
-            double first = check.timed(reverse, i);
+            double first = timed(reverse, i, run);
             long expected = sink;
-            double second = check.timed(!reverse, i);
+            double second = timed(!reverse, i, run);
             if (sink != expected) throw new AssertionError("Different timed outputs");
             if (i >= 0) {
                 baseline[i] = reverse ? second : first;
@@ -107,6 +116,6 @@ public final class AquiferCheck {
         }
         Arrays.sort(baseline);
         Arrays.sort(optimized);
-        System.out.printf(Locale.ROOT, "AQUIFER median_ns reference=%.2f optimized=%.2f%n", baseline[4], optimized[4]);
+        System.out.printf(Locale.ROOT, "AQUIFER median_ns row=%d reference=%.2f optimized=%.2f%n", run, baseline[4], optimized[4]);
     }
 }

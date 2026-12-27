@@ -17,23 +17,42 @@ public final class AquiferSearch {
         coordinates[offset + 2] = z;
     }
 
+    private static int key(int[] points, int index, int x, int y, int z) {
+        int offset = index * 3;
+        int dx = points[offset] - x;
+        int dy = points[offset + 1] - y;
+        int dz = points[offset + 2] - z;
+        // The entire packed Y range still leaves room for four tie-breaking
+        // bits. Smaller keys win, with later centres winning equal distances.
+        return ((dx * dx + dy * dy + dz * dz) << 4) | (15 - index);
+    }
+
     public void locate(int x, int y, int z) {
         int first = Integer.MAX_VALUE;
         int second = Integer.MAX_VALUE;
         int third = Integer.MAX_VALUE;
         final int[] points = coordinates;
-        for (int i = 0, offset = 0; i < 12; ++i, offset += 3) {
-            int dx = points[offset] - x;
-            int dy = points[offset + 1] - y;
-            int dz = points[offset + 2] - z;
-            // Each horizontal offset is at most 20. Even the full 12-bit
-            // packed block Y range leaves room for four tie-breaking bits.
-            // Smaller keys win. Vanilla selects the later centre on a tie.
-            int key = ((dx * dx + dy * dy + dz * dz) << 4) | (15 - i);
-            int next = Math.max(first, key);
-            first = Math.min(first, key);
-            third = Math.min(third, Math.max(second, next));
-            second = Math.min(second, next);
+        for (int i = 0; i < 12; i += 4) {
+            // Form two sorted pairs, then discard their largest element.
+            // Distance calculations and pair comparisons are independent.
+            int a = key(points, i, x, y, z);
+            int b = key(points, i + 1, x, y, z);
+            int c = key(points, i + 2, x, y, z);
+            int d = key(points, i + 3, x, y, z);
+            int ab = Math.min(a, b), cd = Math.min(c, d);
+            int low = Math.min(ab, cd);
+            int middleA = Math.max(ab, cd);
+            int middleB = Math.min(Math.max(a, b), Math.max(c, d));
+            int mid = Math.min(middleA, middleB);
+            int high = Math.max(middleA, middleB);
+
+            // Merge just the first three keys of the two sorted triples.
+            int other = Math.max(first, low);
+            int smallerSecond = Math.min(second, mid);
+            int largerSecond = Math.max(second, mid);
+            first = Math.min(first, low);
+            second = Math.min(other, smallerSecond);
+            third = Math.min(Math.min(third, high), Math.min(largerSecond, Math.max(other, smallerSecond)));
         }
         ranked[0] = first;
         ranked[1] = second;
