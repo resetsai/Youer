@@ -1,5 +1,6 @@
 """Boot disposable servers, optionally migrating an original Youer save to the new backend."""
 import argparse
+from contextlib import suppress
 import hashlib
 import re
 import os
@@ -94,8 +95,10 @@ def boot(root, phase, port, releases, migrate=False):
                             client_error = repr(error)
                             print("CHUNK_CLIENT FAIL", client_error, flush=True)
                             if process.poll() is None:
-                                process.stdin.write(b"stop\n")
-                                process.stdin.flush()
+                                # A synchronous plugin assertion may already have stopped the JVM.
+                                with suppress(BrokenPipeError):
+                                    process.stdin.write(b"stop\n")
+                                    process.stdin.flush()
                         break
                     time.sleep(0.25)
             process.wait(timeout=100 if phase == "write" else 270)
@@ -107,7 +110,8 @@ def boot(root, phase, port, releases, migrate=False):
                 os.killpg(process.pid, signal.SIGKILL)
                 process.wait()
         finally:
-            process.stdin.close()
+            with suppress(BrokenPipeError):
+                process.stdin.close()
     output = log.read_text(encoding="utf-8", errors="replace")
     markers = [line for line in output.splitlines() if "CHUNK_PROBE" in line]
     print(*markers, sep="\n", flush=True)

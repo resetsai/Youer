@@ -426,7 +426,8 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
                     entity.setGravity(false);
                     entity.addScoreboardTag("probe-tracker-switch");
                 });
-        require(stand.getTrackedBy().size() == 2, "Lost an initial pairing during a tracking callback");
+        require(stand.getTrackedBy().size() == 2, "Lost an initial pairing during a tracking callback "
+                + stand.getTrackedBy() + " transferred=" + warpWorld.getPlayers());
         later(8, () -> {
             require(stand.getTrackedBy().size() == 2 && warpWorld.getPlayers().size() == 1, "Tracking set did not stabilise");
             for (var player : observers) {
