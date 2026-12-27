@@ -109,7 +109,7 @@ def parse(output):
         if "CHUNK_BENCH " not in line:
             continue
         kind, *items = line.split("CHUNK_BENCH ", 1)[1].split()
-        if kind not in {"batch", "hot", "collision", "tick", "warmup", "done"}:
+        if kind not in {"batch", "hot", "collision", "tick", "warmup", "coverage", "done"}:
             continue
         row = dict(kind=kind)
         for item in items:
@@ -206,6 +206,8 @@ def run(root, launch, flavor, phase, args, settings=(), terrain=False, clients=N
                                                 "Failed to write chunk", "Incomplete chunk save", "Exception in server tick loop",
                                                 "Failed to read chunk", "CHUNK_BENCH FAIL"))):
         print(output[-3800:])
+        if (at := output.rfind('"Server thread"')) >= 0:
+            print(output[at:at + 4400])
         for line in output.splitlines():
             if "Caused by:" in line or "ERROR]" in line or "CHUNK_BENCH" in line:
                 print(line[:480])
@@ -216,7 +218,7 @@ def run(root, launch, flavor, phase, args, settings=(), terrain=False, clients=N
         return output
     if terrain:
         return (root / (phase + ".tsv")).read_text().splitlines()
-    for kind in ("batch", "hot", "collision"):
+    for kind in ("batch", "hot", "collision", "coverage"):
         section = [r for r in rows if r["kind"] == kind]
         if len(section) != args.rounds:
             raise RuntimeError(f"{kind} returned {len(section)} samples")
@@ -249,6 +251,10 @@ def summarize(rows):
             "pinned_tick95_ms": median("tick", "p95_ms"), "hot_ns": median("hot", "ns_per_op"),
             "hot_bytes": median("hot", "bytes_per_op"), "cores": median("batch", "cores"),
             "full_loads": int(rows[-1]["full_loads"]), "new_loads": int(rows[-1]["new_loads"]),
+            "core": int(rows[-1]["core"]), "ring1": int(rows[-1]["ring1"]), "ring2": int(rows[-1]["ring2"]),
+            "repeated": int(rows[-1]["repeated"]), "targets": int(rows[-1]["targets"]),
+            "median_before_release": median("coverage", "before_release"),
+            "median_callbacks_ms": median("coverage", "callbacks_ms"),
             "cpu_bound_rate": round(1000 * count / max(.001, cost_floor), 3),
             "cpu_floor_fraction": round(cost_floor / elapsed, 4),
             "main_bytes_chunk": round(sum(r["main_bytes"] for r in batches) / count),
@@ -274,9 +280,13 @@ def main():
     parser.add_argument("--profile", action="store_true", help="Collect JFR method and allocation samples during batches")
     parser.add_argument("--support", action="store_true", help="Pre-generate the ticket footprint after write timing and require zero fresh loads on restart")
     parser.add_argument("--direct", action="store_true", help="Replay Bukkit reads on a copy of the pre-read world without plugin tickets")
+    parser.add_argument("--resident", action="store_true", help="Hold tickets until both rings are FULL and the centre square is entity-ticking")
+    parser.add_argument("--reverse", action="store_true", help="Reverse server and read-phase order on a repeat run")
     parser.add_argument("--matched", action="store_true", help="Also test Paper and Purpur with two verified worker threads")
     parser.add_argument("--tune", action="store_true", help="Compare worker counts using the same server binary")
     args = parser.parse_args()
+    if args.resident and not args.support:
+        parser.error("--resident requires --support to verify zero fresh terrain")
     metadata = dict(platform=platform.platform(), cpu_count=os.cpu_count(), seed=417109, profiled=args.profile, prepared=args.support,
                     commit=os.getenv("GITHUB_SHA"), rounds=args.rounds, side=args.side,
                     java=subprocess.check_output(["java", "-version"], stderr=subprocess.STDOUT, text=True))
@@ -296,6 +306,8 @@ def main():
             for workers, parallel in ((1, False), (3, False), (3, True), (4, True)):
                 settings = (f"-DMoonrise.WorkerThreadCount={workers}", f"-Dyouer.parallelPopulation={str(parallel).lower()}")
                 candidates.append(("youer", f"/{workers}-worker-parallel-{parallel}", settings))
+        if args.reverse:
+            candidates.reverse()
         for flavor, suffix, settings in candidates:
             if (driver == "bukkit" and flavor == "neoforge") or (driver == "neo" and flavor in ("paper", "purpur")):
                 continue
@@ -318,14 +330,22 @@ def main():
                         # Keep Paper's global executor settings identical to its default run.
                         with (root / "config/paper-global.yml").open("a", encoding="utf-8") as config:
                             config.write("chunk-system:\n  worker-threads: 2\n  io-threads: 1\n")
-                    isolated = args.direct and driver == "bukkit"
+                    phases = ["read"]
+                    if driver == "bukkit":
+                        if args.direct:
+                            phases.append("direct")
+                        if args.resident:
+                            phases.append("resident")
+                    if args.reverse:
+                        phases.reverse()
                     backup = Path(directory) / "pre-read"
-                    for phase in (("write", "read", "direct") if isolated else ("write", "read")):
-                        if phase == "read" and isolated:
-                            shutil.copytree(root / "workload", backup)
-                        elif phase == "direct":
-                            (root / "workload").rename(Path(directory) / "after-ticket-read")
-                            backup.rename(root / "workload")
+                    for phase in ("write", *phases):
+                        if phase != "write" and len(phases) > 1:
+                            if phase == phases[0]:
+                                (root / "workload").rename(backup)
+                            else:
+                                (root / "workload").rename(Path(directory) / ("after-" + phases[phases.index(phase) - 1]))
+                            shutil.copytree(backup, root / "workload")
                         rows = run(root, launch, flavor, phase, args, settings)
                         output = (root / (phase + ".log")).read_text(errors="replace")
                         threads = worker_settings(output, settings)

@@ -72,6 +72,9 @@ public final class BukkitBenchmark extends JavaPlugin {
             }
             @Override protected void ensureFull(int x, int z) { world.getChunkAt(x, z); }
             @Override protected boolean loaded(int x, int z) { return world.isChunkLoaded(x, z); }
+            @Override protected boolean entityTicking(int x, int z) {
+                return world.isChunkLoaded(x, z) && world.getChunkAt(x, z).getLoadLevel() == org.bukkit.Chunk.LoadLevel.ENTITY_TICKING;
+            }
             @Override protected boolean hot(int x, int z) {
                 var chunk = world.getChunkAtAsync(x, z, true, false).getNow(null);
                 return chunk != null && chunk.getX() == x && chunk.getZ() == z;

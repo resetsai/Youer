@@ -20,6 +20,14 @@ public abstract class ChunkWorkload {
     private final String phase = System.getProperty("bench.phase");
     protected final boolean reading = !"write".equals(phase);
     protected final boolean direct = "direct".equals(phase);
+    protected final boolean resident = "resident".equals(phase);
+    private static final int WIDTH = SIDE + 4, FOOTPRINT = WIDTH * WIDTH;
+    private final boolean[] observed = new boolean[(ROUNDS + 1) * FOOTPRINT];
+    private final int[] fullByRing = new int[3];
+    private final int[] perBatch = new int[ROUNDS + 1];
+    private final long[] fullAt = new long[ROUNDS + 1];
+    private int repeatedLoads, targetLoads;
+    private long tick;
     private final long[] ticks = new long[16384];
     private int tickSamples;
     private long previousTick;
@@ -61,6 +69,7 @@ public abstract class ChunkWorkload {
     protected abstract long[] tickTimes();
     protected abstract void shutdown();
     protected abstract void ensureFull(int x, int z);
+    protected boolean entityTicking(int x, int z) { return false; }
 
     // Measure real FULL transitions inside the entire footprint of level-31 tickets.
     // Exclude the initial spawn area and the post-batch hot-cache tests.
@@ -70,6 +79,18 @@ public abstract class ChunkWorkload {
         if (offset < 0 || offset / 32 > ROUNDS || offset % 32 >= SIDE + 4) return;
         ++fullLoads;
         if (fresh) ++freshLoads;
+        int localX = offset % 32, localZ = z - z(0) + 2;
+        int group = offset / 32;
+        int key = group * FOOTPRINT + localZ * WIDTH + localX;
+        if (observed[key]) {
+            ++repeatedLoads;
+            return;
+        }
+        observed[key] = true;
+        int ring = Math.max(0, 2 - Math.min(Math.min(localX, WIDTH - 1 - localX), Math.min(localZ, WIDTH - 1 - localZ)));
+        if (group > 0) ++fullByRing[ring];
+        if (ring == 0 && (group > 0 || (localZ - 2) * SIDE + localX - 2 < 25)) ++targetLoads;
+        if (++perBatch[group] == FOOTPRINT) fullAt[group] = System.nanoTime();
     }
 
     private void prepareSupport() {
@@ -89,11 +110,15 @@ public abstract class ChunkWorkload {
     }
 
     private void finish() {
-        if (support && !"write".equals(phase) && (freshLoads != 0 || fullLoads < COUNT * ROUNDS + 25)) {
-            throw new AssertionError("Expected persisted loads, got " + fullLoads + " total, " + freshLoads + " fresh");
+        if (support && (targetLoads != COUNT * ROUNDS + 25 || (reading && freshLoads != 0))) {
+            throw new AssertionError("Expected distinct targets, got " + targetLoads + ", " + freshLoads + " fresh");
+        }
+        if (resident && fullByRing[0] + fullByRing[1] + fullByRing[2] != ROUNDS * FOOTPRINT) {
+            throw new AssertionError("Ticket footprint not fully loaded");
         }
         done = true;
-        report("done phase=%s errors=%d full_loads=%d new_loads=%d prepared=%d", phase, failures, fullLoads, freshLoads, preparing);
+        report("done phase=%s errors=%d full_loads=%d new_loads=%d prepared=%d targets=%d core=%d ring1=%d ring2=%d repeated=%d",
+                phase, failures, fullLoads, freshLoads, preparing, targetLoads, fullByRing[0], fullByRing[1], fullByRing[2], repeatedLoads);
         shutdown();
     }
 
@@ -136,6 +161,7 @@ public abstract class ChunkWorkload {
         long start;
         long beforeGC;
         long serverThread, cpuStart, mainStart, cpuUsed, mainUsed, allocatedStart, allocated;
+        long firstTick = -1, callbacks;
         volatile long finish;
 
         void submit() {
@@ -159,18 +185,37 @@ public abstract class ChunkWorkload {
                 long time = System.nanoTime();
                 if (urgent) duplicate[index - unique] = time - start;
                 else {
+                    if (firstTick < 0) firstTick = tick;
                     latency[index] = time - start;
                     submitted[index] = time - sent;
                 }
                 if (!valid) errors.incrementAndGet();
                 if (left.decrementAndGet() == 0) {
-                    long end = System.nanoTime();
-                    cpuUsed = CPU.getProcessCpuTime() - cpuStart;
-                    mainUsed = THREADS.getThreadCpuTime(serverThread) - mainStart;
-                    allocated = THREADS.getThreadAllocatedBytes(serverThread) - allocatedStart;
-                    finish = end;
+                    callbacks = System.nanoTime();
+                    measure(callbacks);
                 }
             });
+        }
+
+        void measure(long end) {
+            cpuUsed = CPU.getProcessCpuTime() - cpuStart;
+            mainUsed = THREADS.getThreadCpuTime(serverThread) - mainStart;
+            allocated = THREADS.getThreadAllocatedBytes(serverThread) - allocatedStart;
+            finish = end;
+        }
+
+        boolean ready() {
+            if (!resident || round < 0 || errors.get() != 0) return true;
+            if (System.nanoTime() - callbacks > 60_000_000_000L) {
+                throw new AssertionError("Ticket footprint timed out at " + perBatch[round + 1] + "/" + FOOTPRINT);
+            }
+            if (perBatch[round + 1] != FOOTPRINT) return false;
+            for (int i = 0; i < unique; ++i) {
+                if (!entityTicking(x(round, i), z(i))) return false;
+            }
+            // Only the resident phase includes the tick-boundary simulation check.
+            measure(System.nanoTime());
+            return true;
         }
 
         void validate() {
@@ -198,6 +243,9 @@ public abstract class ChunkWorkload {
                 report("warmup errors=%d", bad);
                 return;
             }
+            report("coverage phase=%s round=%d first_tick=%d release_tick=%d callbacks_ms=%.3f footprint_ms=%.3f before_release=%d",
+                    phase, round, firstTick, tick, ms(callbacks - start),
+                    fullAt[round + 1] == 0 ? -1 : ms(fullAt[round + 1] - start), perBatch[round + 1]);
             Arrays.sort(latency);
             Arrays.sort(submitted);
             Arrays.sort(duplicate);
@@ -216,6 +264,7 @@ public abstract class ChunkWorkload {
 
     public final void tick() {
         if (done) return;
+        ++tick;
         try {
             if (preparing >= 0) {
                 prepareSupport();
@@ -234,7 +283,7 @@ public abstract class ChunkWorkload {
                     tickSamples = 0;
                     batch = new Batch();
                     batch.submit();
-                } else if (batch.finish != 0) {
+                } else if (batch.finish != 0 && batch.ready()) {
                     batch.validate();
                     batch = null;
                     ++round;
