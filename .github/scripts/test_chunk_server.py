@@ -143,7 +143,8 @@ def boot(root, phase, port, releases, migrate=False):
     if phase == "write":
         if "CHUNK_PROBE PERSIST_CLEAN 3" not in output or events.count("KEEP_OVERFLOW") != 1:
             errors.append("Missing persisted respawn")
-        if ("CHUNK_PROBE RESPAWN_CLEAN 3" not in output or events.count("CLONE") != 3
+        if ("CHUNK_PROBE HARDCORE client=1 plugin=1" not in output
+                or "CHUNK_PROBE RESPAWN_CLEAN 3" not in output or events.count("CLONE") != 3
                 or events.count("DROPS") != 4 or events.count("DROP_XP") != 1
                 or events.count("RESPAWN") != 2 or events.count("RESPAWN_DENY") != 1):
             errors.append("Unexpected player respawn callbacks")
@@ -324,6 +325,7 @@ level-type=minecraft:flat
 generator-settings={"biome":"minecraft:plains","layers":[{"block":"minecraft:bedrock","height":1},{"block":"minecraft:dirt","height":2},{"block":"minecraft:grass_block","height":1}]}
 level-seed=42
 level-name=async-ci
+hardcore=true
 spawn-monsters=false
 spawn-animals=false
 """ % port)

@@ -1935,7 +1935,7 @@
      }
  
      @Override
-@@ -1600,17 +_,20 @@
+@@ -1600,17 +_,16 @@
              case PERFORM_RESPAWN:
                  if (this.player.wonGame) {
                      this.player.wonGame = false;
@@ -1953,12 +1953,10 @@
 -                    this.player = this.server.getPlayerList().respawn(this.player, false, Entity.RemovalReason.KILLED);
 +                    ServerPlayer returned = this.server.getPlayerList().respawn(this.player, false, Entity.RemovalReason.KILLED);
 +                    if (this.processedDisconnect || this.player != returned || returned.isRemoved()) return;
-                     if (this.server.isHardcore()) {
+-                    if (this.server.isHardcore()) {
 -                        this.player.setGameMode(GameType.SPECTATOR);
 -                        this.player.level().getGameRules().getRule(GameRules.RULE_SPECTATORSGENERATECHUNKS).set(false, this.server);
-+                        this.player.setGameMode(GameType.SPECTATOR, org.bukkit.event.player.PlayerGameModeChangeEvent.Cause.HARDCORE_DEATH, null); // Paper - Expand PlayerGameModeChangeEvent
-+                        this.player.level().getGameRules().getRule(GameRules.RULE_SPECTATORSGENERATECHUNKS).set(false, this.player.serverLevel()); // CraftBukkit - per-world
-                     }
+-                    }
                  }
                  break;
 @@ -1622,15 +_,30 @@

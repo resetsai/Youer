@@ -46,6 +46,14 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
     private int deaths, positions, completedRespawns, movedAfterRespawn, respawnJoins, respawnQuits;
     private org.bukkit.entity.Player sessionPlayer;
     private boolean cancelledDeath;
+    private int hardcoreChanges;
+
+    @EventHandler public void mode(org.bukkit.event.player.PlayerGameModeChangeEvent event) {
+        if (event.getPlayer().getName().equals("RespawnCI") && event.getCause().name().equals("HARDCORE_DEATH")) {
+            require(event.getNewGameMode() == org.bukkit.GameMode.SPECTATOR, "Wrong hardcore mode");
+            ++hardcoreChanges;
+        }
+    }
     private int persistLogins, persistQuits, persistDeaths, persistRestores;
 
     private void kill(org.bukkit.entity.Player player) {
@@ -145,6 +153,7 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
                     "Lost saved death state " + hand + " level=" + player.getLevel() + "/" + player.getTotalExperience());
             player.sendMessage("CHUNK_PROBE_DEATH_RESTORED");
             if (persistRestores == 1) later(8, () -> {
+                player.setGameMode(org.bukkit.GameMode.SURVIVAL);
                 player.getInventory().setItem(3, new org.bukkit.inventory.ItemStack(Material.COAL));
                 player.setHealth(0.0);
             });
@@ -192,6 +201,12 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
         later(3, () -> {
             require(player == sessionPlayer && Math.abs(player.getLocation().getX() - (137.5 + 16 * confirmed)) < 0.01,
                     "Movement rejected after respawn " + confirmed);
+            require(world.isHardcore() && player.getGameMode() == org.bukkit.GameMode.SPECTATOR
+                    && hardcoreChanges == confirmed && !world.getGameRuleValue(org.bukkit.GameRule.SPECTATORS_GENERATE_CHUNKS),
+                    "Missing hardcore enforcement after respawn " + confirmed);
+            player.setGameMode(org.bukkit.GameMode.SURVIVAL);
+            world.setGameRule(org.bukkit.GameRule.SPECTATORS_GENERATE_CHUNKS, true);
+            if (confirmed == 2) getLogger().info("CHUNK_PROBE HARDCORE client=1 plugin=1");
             kill(player);
         });
     }
@@ -456,7 +471,7 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
                 require(respawnJoins == session && session <= 3 && Bukkit.getPlayer(id) == null
                         && Bukkit.getPlayerExact("RespawnCI") == null && world.getEntity(id) == null
                         && Bukkit.getOnlinePlayers().stream().noneMatch(player -> player.getUniqueId().equals(id))
-                        && positions == (session == 1 ? 3 : 4) && completedRespawns == 2 && movedAfterRespawn == 2,
+                        && positions == (session == 1 ? 3 : 4) && completedRespawns == 2 && movedAfterRespawn == 2 && hardcoreChanges == 2,
                         "Respawn cleanup " + session + " " + positions + "/" + completedRespawns + "/" + movedAfterRespawn);
                 getLogger().info("CHUNK_PROBE RESPAWN_CLEAN " + session);
             });

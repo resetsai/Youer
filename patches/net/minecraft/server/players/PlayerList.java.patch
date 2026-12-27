@@ -680,7 +680,7 @@
          UUID uuid = p_295670_.getId();
          Set<ServerPlayer> set = Sets.newIdentityHashSet();
  
-@@ -434,49 +_,99 @@
+@@ -434,49 +_,110 @@
          }
  
          return !set.isEmpty();
@@ -692,9 +692,20 @@
      public ServerPlayer respawn(ServerPlayer p_11237_, boolean p_11238_, Entity.RemovalReason p_348558_) {
 +        if (p_11237_.youer$deferRespawn() || p_11237_.youer$respawning != null || p_11237_.youer$transfer != null
 +                || p_11237_.connection.player != p_11237_ || p_11237_.connection.isDisconnected()) return p_11237_;
++        ServerPlayer result;
 +        try (var admission = new com.mohistmc.youer.chunk.PlayerTransfer.Respawn(p_11237_)) {
-+            return this.youer$respawn(p_11237_, p_11238_, p_348558_, admission);
++            result = this.youer$respawn(p_11237_, p_11238_, p_348558_, admission);
 +        }
++        // A plugin can request the same death respawn without a client command.
++        // Apply hardcore rules only after a live replacement has been admitted.
++        if (!p_11238_ && p_348558_ == Entity.RemovalReason.KILLED && this.server.isHardcore()
++                && result != p_11237_ && result.connection.player == result && !result.isRemoved()
++                && !result.connection.isDisconnected()) {
++            result.setGameMode(net.minecraft.world.level.GameType.SPECTATOR,
++                    org.bukkit.event.player.PlayerGameModeChangeEvent.Cause.HARDCORE_DEATH, null);
++            result.level().getGameRules().getRule(GameRules.RULE_SPECTATORSGENERATECHUNKS).set(false, result.serverLevel());
++        }
++        return result;
 +    }
 +
 +    private ServerPlayer youer$respawn(ServerPlayer p_11237_, boolean p_11238_, Entity.RemovalReason p_348558_,
