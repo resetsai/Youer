@@ -18,6 +18,7 @@ public abstract class ChunkWorkload {
     private static final int COUNT = SIDE * SIDE;
     private static final int PIN = 16;
     private final String phase = System.getProperty("bench.phase");
+    protected final boolean direct = "direct".equals(phase);
     private final long[] ticks = new long[16384];
     private int tickSamples;
     private long previousTick;
@@ -94,12 +95,13 @@ public abstract class ChunkWorkload {
         final long[] duplicate = new long[total - unique];
         long start;
         long beforeGC;
-        long serverThread, cpuStart, mainStart, cpuUsed, mainUsed;
+        long serverThread, cpuStart, mainStart, cpuUsed, mainUsed, allocatedStart, allocated;
         volatile long finish;
 
         void submit() {
             beforeGC = gcMillis();
             serverThread = Thread.currentThread().threadId();
+            allocatedStart = THREADS.getCurrentThreadAllocatedBytes();
             mainStart = THREADS.getCurrentThreadCpuTime();
             cpuStart = CPU.getProcessCpuTime();
             start = System.nanoTime();
@@ -125,6 +127,7 @@ public abstract class ChunkWorkload {
                     long end = System.nanoTime();
                     cpuUsed = CPU.getProcessCpuTime() - cpuStart;
                     mainUsed = THREADS.getThreadCpuTime(serverThread) - mainStart;
+                    allocated = THREADS.getThreadAllocatedBytes(serverThread) - allocatedStart;
                     finish = end;
                 }
             });
@@ -137,12 +140,16 @@ public abstract class ChunkWorkload {
             int absent = 0;
             int missing = 0;
             boolean write = phase.equals("write");
-            for (int i = 0; i < unique; ++i) {
-                int x = x(round, i), z = z(i);
-                if (!loaded(x, z)) ++absent;
-                else if (!marker(x, z, write)) ++missing;
+            // Direct reads verify the loaded chunk and its marker inside EVERY callback.
+            // There is no ticket to release or residency contract after the callback returns.
+            if (!direct) {
+                for (int i = 0; i < unique; ++i) {
+                    int x = x(round, i), z = z(i);
+                    if (!loaded(x, z)) ++absent;
+                    else if (!marker(x, z, write)) ++missing;
+                }
+                for (int i = 0; i < unique; ++i) if (!release(x(round, i), z(i))) ++releaseErrors;
             }
-            for (int i = 0; i < unique; ++i) if (!release(x(round, i), z(i))) ++releaseErrors;
             int bad = callbackErrors + absent + missing + releaseErrors;
             if (bad != 0) report("validation phase=%s round=%d callback=%d absent=%d marker=%d release=%d",
                     phase, round, callbackErrors, absent, missing, releaseErrors);
@@ -158,12 +165,12 @@ public abstract class ChunkWorkload {
             // Work bound for this observed CPU cost and the current vCPU allotment.
             // It is local to this workload. GC and JVM compilation are included.
             double lowerBound = Math.max(mainUsed, (double)cpuUsed / Runtime.getRuntime().availableProcessors());
-            report("batch phase=%s round=%d unique=%d total=%d errors=%d elapsed_ms=%.3f rate=%.3f p50_ms=%.3f p95_ms=%.3f p99_ms=%.3f submitted95_ms=%.3f duplicate95_ms=%.3f ticks=%d gap95_ms=%.3f gapmax_ms=%.3f gc_ms=%d cpu_ms=%.3f main_ms=%.3f cores=%.3f cpu_bound_rate=%.3f",
+            report("batch phase=%s round=%d unique=%d total=%d errors=%d elapsed_ms=%.3f rate=%.3f p50_ms=%.3f p95_ms=%.3f p99_ms=%.3f submitted95_ms=%.3f duplicate95_ms=%.3f ticks=%d gap95_ms=%.3f gapmax_ms=%.3f gc_ms=%d cpu_ms=%.3f main_ms=%.3f cores=%.3f cpu_bound_rate=%.3f main_bytes=%d",
                     phase, round, unique, total, bad, ms(finish - start), unique * 1e9 / (finish - start),
                     quantile(latency, unique, 50), quantile(latency, unique, 95), quantile(latency, unique, 99),
                     quantile(submitted, unique, 95), quantile(duplicate, duplicate.length, 95),
                     tickSamples, quantile(ticks, tickSamples, 95), quantile(ticks, tickSamples, 100), gc,
-                    ms(cpuUsed), ms(mainUsed), (double)cpuUsed / (finish - start), unique * 1e9 / Math.max(1, lowerBound));
+                    ms(cpuUsed), ms(mainUsed), (double)cpuUsed / (finish - start), unique * 1e9 / Math.max(1, lowerBound), allocated);
         }
     }
 

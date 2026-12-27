@@ -209,6 +209,8 @@ def run(root, launch, flavor, phase, args, settings=(), terrain=False, clients=N
         if client_failure is not None:
             raise client_failure
         raise RuntimeError(f"{phase} startup or workload failed, exit={process.returncode}")
+    if "-DPaper.WorkerThreadCount=2" in settings and "1 I/O threads, 2 worker threads," not in output:
+        raise AssertionError("Server did not confirm the requested two workers and one I/O thread")
     if clients is not None:
         return output
     if terrain:
@@ -235,6 +237,10 @@ def summarize(rows):
             "pinned_tick95_ms": median("tick", "p95_ms"), "hot_ns": median("hot", "ns_per_op"),
             "hot_bytes": median("hot", "bytes_per_op"), "cores": median("batch", "cores"),
             "cpu_bound_rate": round(1000 * count / max(.001, cost_floor), 3),
+            "cpu_floor_fraction": round(cost_floor / elapsed, 4),
+            "main_bytes_chunk": round(sum(r["main_bytes"] for r in batches) / count),
+            "cpu_ms_chunk": round(sum(r["cpu_ms"] for r in batches) / count, 3),
+            "main_ms_chunk": round(sum(r["main_ms"] for r in batches) / count, 3),
             "collision_ns": median("collision", "ns_per_op"), "collision_bytes": median("collision", "bytes_per_op")}
 
 
@@ -253,6 +259,8 @@ def main():
     parser.add_argument("--original-neo-only", action="store_true",
                         help="Omit the original broken Bukkit async API (see run 52131541553)")
     parser.add_argument("--profile", action="store_true", help="Collect JFR method and allocation samples during batches")
+    parser.add_argument("--direct", action="store_true", help="Replay Bukkit reads on a copy of the pre-read world without plugin tickets")
+    parser.add_argument("--matched", action="store_true", help="Also test Paper and Purpur with two verified worker threads")
     parser.add_argument("--tune", action="store_true", help="Compare worker counts using the same server binary")
     args = parser.parse_args()
     metadata = dict(platform=platform.platform(), cpu_count=os.cpu_count(), seed=417109, profiled=args.profile,
@@ -265,6 +273,10 @@ def main():
     failures = []
     for driver in args.drivers:
         candidates = [(flavor, "", ()) for flavor in args.servers]
+        if args.matched and driver == "bukkit":
+            for flavor in ("purpur", "paper"):
+                if flavor in args.servers:
+                    candidates.append((flavor, "/2-workers", ("-DPaper.WorkerThreadCount=2", "-DMoonrise.WorkerThreadCount=2")))
         if args.tune:
             candidates = [("youer", "/default", ())]
             for workers, parallel in ((1, False), (3, False), (3, True), (4, True)):
@@ -285,7 +297,14 @@ def main():
                 with tempfile.TemporaryDirectory(prefix="youer-benchmark-") as directory:
                     root = Path(directory) / "server"
                     launch, result["jar_sha256"] = install(root, flavor, driver, args)
-                    for phase in ("write", "read"):
+                    isolated = args.direct and driver == "bukkit"
+                    backup = Path(directory) / "pre-read"
+                    for phase in (("write", "read", "direct") if isolated else ("write", "read")):
+                        if phase == "read" and isolated:
+                            shutil.copytree(root / "workload", backup)
+                        elif phase == "direct":
+                            (root / "workload").rename(Path(directory) / "after-ticket-read")
+                            backup.rename(root / "workload")
                         rows = run(root, launch, flavor, phase, args, settings)
                         result[phase] = {"summary": summarize(rows), "raw": rows}
                         print("BENCH RESULT", label, phase, result[phase]["summary"], flush=True)

@@ -53,7 +53,11 @@ public final class BukkitBenchmark extends JavaPlugin {
                             && Bukkit.isPrimaryThread();
                     try {
                         // Bukkit does not promise to keep a chunk resident after its callback returns.
-                        if (valid && !urgent) valid = world.addPluginChunkTicket(x, z, BukkitBenchmark.this);
+                        if (valid && direct) {
+                            valid = chunk.isLoaded() && chunk.getBlock(7, 238, 7).getType() == Material.EMERALD_BLOCK;
+                        } else if (valid && !urgent) {
+                            valid = world.addPluginChunkTicket(x, z, BukkitBenchmark.this);
+                        }
                     } catch (RuntimeException failure) {
                         valid = false;
                     }
