@@ -13,7 +13,7 @@ import time
 import zipfile
 
 from check_regions import check_transfer, check_world_transfer, check_stale_edge
-from chunk_client import walk, warp, rejected_login, respawn, persist_death
+from chunk_client import walk, warp, watch_transfer, rejected_login, respawn, persist_death
 from server_artifacts import install_releases
 
 
@@ -57,8 +57,14 @@ def boot(root, phase, port, releases, migrate=False):
                                             raise AssertionError("Rejected player cleanup did not complete")
                                         time.sleep(0.05)
                                     warp(port, match[1].decode("ascii"))
+                                    ready = time.monotonic() + 15
+                                    while b"CHUNK_PROBE WARP_PASS" not in log.read_bytes():
+                                        if process.poll() is not None or time.monotonic() > ready:
+                                            raise AssertionError("Missing world-change cleanup")
+                                        time.sleep(0.05)
+                                    watch_transfer(port, match[1].decode("ascii"))
                                     for session_id in (1, 2, 3):
-                                        barrier = b"CHUNK_PROBE WARP_PASS" if session_id == 1 else (
+                                        barrier = b"CHUNK_PROBE WATCH_CLEAN" if session_id == 1 else (
                                             f"CHUNK_PROBE RESPAWN_CLEAN {session_id - 1}".encode())
                                         ready = time.monotonic() + 15
                                         while barrier not in log.read_bytes():
@@ -135,6 +141,8 @@ def boot(root, phase, port, releases, migrate=False):
                 or events.count("DROPS") != 4 or events.count("DROP_XP") != 1
                 or events.count("RESPAWN") != 2 or events.count("RESPAWN_DENY") != 1):
             errors.append("Unexpected player respawn callbacks")
+        if events.count("WATCH_TRANSFER") != 1 or "CHUNK_PROBE WATCH_CLEAN" not in output:
+            errors.append("Unexpected Watch transfer callbacks")
         if "CHUNK_PROBE WARP_PASS" not in output or any(
                 events.count(label) != 1 for label in ("LOGIN_DENY", "LOGIN_ALLOW", "PLAYER_DENY", "PLAYER_ALLOW", "PLAYER_CHANGED")):
             errors.append("Unexpected player transfer callbacks")

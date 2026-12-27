@@ -279,6 +279,9 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
     }
 
     @EventHandler public void spawn(org.spigotmc.event.player.PlayerSpawnLocationEvent event) {
+        if (event.getPlayer().getName().equals("WatchCI")) {
+            event.setSpawnLocation(new Location(world, 136.5, -60, 136.5));
+        }
         if (event.getPlayer().getName().equals("PersistCI")) {
             event.setSpawnLocation(new Location(world, 200.5, -60, 136.5));
         }
@@ -382,6 +385,9 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
     }
 
     @EventHandler public void send(io.papermc.paper.event.packet.PlayerChunkLoadEvent event) {
+        if (event.getPlayer().getName().equals("WatchCI")) {
+            require(event.getChunk().getWorld() == warpWorld, "Bukkit saw a stale chunk from the previous world");
+        }
         if (!event.getPlayer().getName().equals("ChunkCI") || event.getChunk().getZ() != 5) return;
         firstSent |= event.getChunk().getX() == 31;
         lastSent |= event.getChunk().getX() == 39;
@@ -393,6 +399,15 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
     }
 
     @EventHandler public void quit(org.bukkit.event.player.PlayerQuitEvent event) {
+        if (event.getPlayer().getName().equals("WatchCI")) {
+            require(event.getPlayer().getWorld() == warpWorld, "Watch transfer changed back");
+            later(6, () -> {
+                System.clearProperty("youer.probe.watchTarget");
+                require(Bukkit.unloadWorld(warpWorld, false), "Transfer world retained a player");
+                getLogger().info("CHUNK_PROBE WATCH_CLEAN");
+            });
+            return;
+        }
         if (event.getPlayer().getName().equals("PersistCI")) {
             int session = ++persistQuits;
             later(5, () -> {
@@ -420,7 +435,7 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
             later(10, () -> {
                 require(warpStep == 7 && worldChanges == 1 && warpTeleports == 2 && warpWorld.getPlayers().isEmpty(),
                         "Incomplete player transfer " + warpStep + "/" + worldChanges + "/" + warpTeleports);
-                require(Bukkit.unloadWorld(warpWorld, false), "Transfer world retained a player");
+                System.setProperty("youer.probe.watchTarget", warpWorld.getKey().toString());
                 getLogger().info("CHUNK_PROBE WARP_PASS");
             });
             return;

@@ -12,7 +12,7 @@
          }
      }
  
-@@ -74,9 +_,17 @@
+@@ -74,9 +_,19 @@
      }
  
      public static void sendChunk(ServerGamePacketListenerImpl p_295237_, ServerLevel p_294963_, LevelChunk p_295144_) {
@@ -22,7 +22,9 @@
 +        ));
 +        // Paper start - PlayerChunkLoadEvent
 +        if (io.papermc.paper.event.packet.PlayerChunkLoadEvent.getHandlerList().getRegisteredListeners().length > 0) {
-+            new io.papermc.paper.event.packet.PlayerChunkLoadEvent(new org.bukkit.craftbukkit.CraftChunk(p_295144_), p_295237_.getPlayer().getBukkitEntity()).callEvent();
++            var receiver = p_295237_.player;
++            new io.papermc.paper.event.packet.PlayerChunkLoadEvent(p_295144_.youer$getBukkitChunk(), receiver.getBukkitEntity()).callEvent();
++            if (p_295237_.player != receiver || receiver.serverLevel() != p_294963_ || receiver.isRemoved()) return;
 +        }
 +        // Paper end - PlayerChunkLoadEvent
          ChunkPos chunkpos = p_295144_.getPos();

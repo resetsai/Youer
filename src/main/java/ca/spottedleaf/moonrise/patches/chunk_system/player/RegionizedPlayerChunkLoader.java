@@ -315,8 +315,8 @@ public final class RegionizedPlayerChunkLoader {
                 // not our problem anymore
                 continue;
             }
-            loader.update(); // can't invoke plugin logic
-            loader.updateQueues(currTime);
+            loader.update();
+            if (!loader.removed) loader.updateQueues(currTime);
         }
     }
 
@@ -410,6 +410,8 @@ public final class RegionizedPlayerChunkLoader {
         private final LongHeapPriorityQueue loadQueue = new LongHeapPriorityQueue(CLOSEST_MANHATTAN_DIST);
 
         private volatile boolean removed;
+        private LevelChunk watching;
+        private int queueVersion;
 
         public PlayerChunkLoaderData(final ServerLevel world, final ServerPlayer player) {
             this.world = world;
@@ -437,7 +439,19 @@ public final class RegionizedPlayerChunkLoader {
 
                 final LevelChunk chunk = ((ChunkSystemLevel)this.world).moonrise$getFullChunkIfLoaded(chunkX, chunkZ);
 
-                PlatformHooks.get().onChunkWatch(this.world, chunk, this.player);
+                // Watch is synchronous. A mod may replace the player, move it
+                // to another dimension or withdraw this watch before returning.
+                final LevelChunk previous = this.watching;
+                this.watching = chunk;
+                try {
+                    PlatformHooks.get().onChunkWatch(this.world, chunk, this.player);
+                } finally {
+                    this.watching = previous;
+                }
+                if (this.removed || this.player.serverLevel() != this.world || this.player.connection.player != this.player
+                        || ((ChunkSystemServerPlayer)this.player).moonrise$getChunkLoader() != this || !this.hasSent(chunkX, chunkZ)) {
+                    return;
+                }
                 PlayerChunkSender.sendChunk(this.player.connection, this.world, chunk);
                 return;
             }
@@ -454,12 +468,15 @@ public final class RegionizedPlayerChunkLoader {
         private void sendUnloadChunkRaw(final int chunkX, final int chunkZ) {
             // Both the area-map and the rounded view-distance boundary remove sentChunks first.
             this.recentSends[sendSlot(chunkX, chunkZ)] = 0L;
-            PlatformHooks.get().onChunkUnWatch(this.world, new ChunkPos(chunkX, chunkZ), this.player);
-            // Note: Check PlayerChunkSender#dropChunk for other logic
-            // Note: drop isAlive() check so that chunks properly unload client-side when the player dies
+            final ChunkPos pos = new ChunkPos(chunkX, chunkZ);
+            final boolean beforeSend = this.watching != null && this.watching.getPos().equals(pos);
             ((ChunkSystemChunkHolder)((ChunkSystemServerLevel)this.world).moonrise$getChunkTaskScheduler().chunkHolderManager
                 .getChunkHolder(chunkX, chunkZ).vanillaChunkHolder).moonrise$removeReceivedChunk(this.player);
-            this.player.connection.send(new ClientboundForgetLevelChunkPacket(new ChunkPos(chunkX, chunkZ)));
+            PlatformHooks.get().onChunkUnWatch(this.world, pos, this.player);
+            if (beforeSend || this.player.serverLevel() != this.world || this.player.connection.player != this.player) {
+                return;
+            }
+            this.player.connection.send(new ClientboundForgetLevelChunkPacket(pos));
             if (io.papermc.paper.event.packet.PlayerChunkUnloadEvent.getHandlerList().getRegisteredListeners().length != 0) {
                 new io.papermc.paper.event.packet.PlayerChunkUnloadEvent(
                         new org.bukkit.craftbukkit.CraftChunk(this.world, chunkX, chunkZ), this.player.getBukkitEntity()
@@ -841,6 +858,7 @@ public final class RegionizedPlayerChunkLoader {
             final long maxSends = Math.max(0L, Math.min(MAX_RATE, Integer.MAX_VALUE)); // note: no logic to track concurrent sends
             final int maxSendsThisTick = Math.min((int)this.chunkSendLimiter.takeAllocation(time, sendRate, maxSends), this.sendQueue.size());
             // we do not return sends that we took from the allocation back because we want to limit the max send rate, not target it
+            final int sendingVersion = this.queueVersion;
             for (int i = 0; i < maxSendsThisTick; ++i) {
                 final long pendingSend = this.sendQueue.firstLong();
                 final int pendingSendX = CoordinateUtils.getChunkX(pendingSend);
@@ -855,7 +873,7 @@ public final class RegionizedPlayerChunkLoader {
                     // not yet post-processed, need to do this so that tile entities can properly be sent to clients
                     chunk.postProcessGeneration();
                     // check if there was any recursive action
-                    if (this.removed || this.sendQueue.isEmpty() || this.sendQueue.firstLong() != pendingSend) {
+                    if (this.removed || sendingVersion != this.queueVersion || this.sendQueue.isEmpty() || this.sendQueue.firstLong() != pendingSend) {
                         return;
                     } // else: good to dequeue and send, fall through
                 }
@@ -863,7 +881,7 @@ public final class RegionizedPlayerChunkLoader {
 
                 this.sendChunk(pendingSendX, pendingSendZ);
 
-                if (this.removed) {
+                if (this.removed || sendingVersion != this.queueVersion) {
                     // sendChunk may invoke plugin logic
                     return;
                 }
@@ -971,7 +989,9 @@ public final class RegionizedPlayerChunkLoader {
             }
 
             // update distance maps
+            final int updatingVersion = ++this.queueVersion;
             this.broadcastMap.update(currentChunkX, currentChunkZ, sendViewDistance + 1);
+            if (this.removed || updatingVersion != this.queueVersion) return;
             this.loadTicketCleanup.update(currentChunkX, currentChunkZ, loadViewDistance + 1);
             this.tickMap.update(currentChunkX, currentChunkZ, tickViewDistance);
             if (sendViewDistance > loadViewDistance || tickViewDistance > loadViewDistance) {
@@ -1026,6 +1046,7 @@ public final class RegionizedPlayerChunkLoader {
                     // have sent the chunk, but don't want it anymore
                     // unload it now
                     this.sendUnloadChunkRaw(chunkX, chunkZ);
+                    if (this.removed || updatingVersion != this.queueVersion) return;
                 }
 
                 final byte stage = this.chunkTicketStage.get(chunk);

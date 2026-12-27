@@ -441,7 +441,38 @@ public final class ProbeMod {
 
     private final java.util.Map<Long, Boolean> watchers = new java.util.HashMap<>();
     private int sentCount, droppedCount;
+    private ChunkPos withdrawn;
+    private boolean unwatchSeen;
+
+    private void handoff(net.neoforged.neoforge.event.level.ChunkWatchEvent event) {
+        if (event.getLevel() != probedLevel) return;
+        if (event instanceof net.neoforged.neoforge.event.level.ChunkWatchEvent.Sent) {
+            mark("FAIL source chunk sent after Watch transfer " + event.getPos());
+        } else if (event instanceof net.neoforged.neoforge.event.level.ChunkWatchEvent.UnWatch) {
+            if (unwatchSeen || !event.getPos().equals(withdrawn)) mark("FAIL unexpected UnWatch " + event.getPos());
+            unwatchSeen = true;
+        } else if (event instanceof net.neoforged.neoforge.event.level.ChunkWatchEvent.Watch) {
+            if (withdrawn != null) throw new AssertionError("Another source watch was admitted");
+            withdrawn = event.getPos();
+            var player = event.getPlayer();
+            var key = net.minecraft.resources.ResourceKey.create(net.minecraft.core.registries.Registries.DIMENSION,
+                    net.minecraft.resources.ResourceLocation.parse(System.getProperty("youer.probe.watchTarget")));
+            var target = probedLevel.getServer().getLevel(key);
+            var arrival = new net.minecraft.world.phys.Vec3(7.5D, 90D, 7.5D);
+            if (target == null || player.changeDimension(new net.minecraft.world.level.portal.DimensionTransition(
+                    target, arrival, net.minecraft.world.phys.Vec3.ZERO, 0.0F, 0.0F,
+                    net.minecraft.world.level.portal.DimensionTransition.DO_NOTHING)) != player
+                    || !unwatchSeen || player.serverLevel() != target || target.getEntity(player.getUUID()) != player) {
+                mark("FAIL Watch transfer did not withdraw " + withdrawn);
+            } else mark("WATCH_TRANSFER");
+        }
+    }
+
     private void watch(net.neoforged.neoforge.event.level.ChunkWatchEvent event) {
+        if (event.getPlayer().getGameProfile().getName().equals("WatchCI")) {
+            handoff(event);
+            return;
+        }
         if (!event.getPlayer().getGameProfile().getName().equals("ChunkCI")) return;
         long key = event.getPos().toLong();
         if (!event.getLevel().getServer().isSameThread()) mark("FAIL watch thread");

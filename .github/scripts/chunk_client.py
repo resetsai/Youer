@@ -314,6 +314,44 @@ def warp(port, target):
         raise TimeoutError(f"Transfer stalled {state=} {respawns=} {teleports=} {centers=} chunks={len(chunks)}")
 
 
+def watch_transfer(port, target):
+    """The very first source watch changes dimension before the packet is sent."""
+    with session(port, "WatchCI", uuid.UUID("854157ba-b9bb-47ec-bd87-e946c12c95b1"), 3) as (_, send, receive):
+        until = time.monotonic() + 35
+        moved = arrived = False
+        while time.monotonic() < until:
+            kind, payload = receive()
+            if kind == 0x47:
+                info = BytesIO(payload)
+                read_int(info)
+                world = info.read(read_int(info)).decode()
+                if moved or world != target:
+                    raise AssertionError(f"Unexpected Watch transfer to {world}")
+                moved = True
+            elif kind == 0x40:
+                send(0, payload[33:])
+                if moved:
+                    if arrived or struct.unpack_from(">ddd", payload) != (7.5, 90.0, 7.5):
+                        raise AssertionError("Wrong target after Watch transfer")
+                    arrived = True
+            elif kind == 0x27:
+                x, z = struct.unpack_from(">ii", payload)
+                if not arrived or max(abs(x), abs(z)) > 4:
+                    raise AssertionError(f"Source chunk delivered across Watch transfer {x} {z}")
+                if (x, z) == (0, 0):
+                    print("CHUNK_CLIENT WATCH_PASS source=0 target=1", flush=True)
+                    return
+            elif kind == 0x0C:
+                send(8, struct.pack(">f", 8.0))
+            elif kind == 0x26:
+                send(0x18, payload)
+            elif kind == 0x35:
+                send(0x27, payload)
+            elif kind == 0x1D:
+                raise RuntimeError(f"Watch transfer disconnected {payload[:220]!r}")
+        raise TimeoutError("Watch transfer did not publish the new world")
+
+
 def respawn(port, attempt):
     """Death click, plugin respawn, mod veto and event disconnect on one identity."""
     with session(port, "RespawnCI", uuid.UUID("08310535-7e53-4f34-919f-dbd36e6703f2"), 3) as (client, send, receive):
