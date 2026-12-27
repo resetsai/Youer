@@ -66,12 +66,21 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
 
     @EventHandler public void died(org.bukkit.event.entity.PlayerDeathEvent event) {
         if (event.getEntity().getName().equals("PersistCI")) {
-            require(++persistDeaths == 1, "Duplicate persisted death");
+            require(++persistDeaths <= 2, "Duplicate persisted death");
             event.getDrops().clear();
             event.setDroppedExp(0);
             event.setKeepInventory(false);
             event.setKeepLevel(true);
             event.getItemsToKeep().add(event.getEntity().getInventory().getItemInOffHand().clone());
+            if (persistDeaths == 2) {
+                for (int i = 0; i < 36; ++i) {
+                    event.getItemsToKeep().add(new org.bukkit.inventory.ItemStack(Material.LAPIS_LAZULI, 64));
+                }
+                event.getItemsToKeep().add(new org.bukkit.inventory.ItemStack(Material.COPPER_INGOT, 7));
+                event.getEntity().saveData();
+                event.getEntity().kickPlayer("probe-save-in-death");
+                require(!event.getEntity().isOnline(), "Kick did not detach the dying player");
+            }
             return;
         }
         if (!event.getEntity().getName().equals("RespawnCI")) return;
@@ -129,11 +138,16 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
         if (event.getPlayer().getName().equals("PersistCI")) {
             var player = event.getPlayer();
             var hand = player.getInventory().getItemInOffHand();
-            require(++persistRestores == 1 && player.isOnline() && player.getLevel() == 31 && player.getExp() == 0.25F
+            require(++persistRestores == persistDeaths && player.isOnline() && player.getLevel() == 31 && player.getExp() == 0.25F
                     && player.getTotalExperience() == 1300 && hand.getType() == Material.AMETHYST_SHARD
-                    && hand.getAmount() == 4 && !player.getInventory().contains(Material.COAL),
+                    && hand.getAmount() == 4 && !player.getInventory().contains(Material.COAL)
+                    && (persistRestores == 1 || player.getInventory().contains(Material.LAPIS_LAZULI, 36 * 64)),
                     "Lost saved death state " + hand + " level=" + player.getLevel() + "/" + player.getTotalExperience());
             player.sendMessage("CHUNK_PROBE_DEATH_RESTORED");
+            if (persistRestores == 1) later(8, () -> {
+                player.getInventory().setItem(3, new org.bukkit.inventory.ItemStack(Material.COAL));
+                player.setHealth(0.0);
+            });
             return;
         }
         if (!event.getPlayer().getName().equals("RespawnCI")) return;
@@ -382,10 +396,10 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
         if (event.getPlayer().getName().equals("PersistCI")) {
             int session = ++persistQuits;
             later(5, () -> {
-                require(session == persistLogins && persistDeaths == 1 && persistRestores == session - 1,
+                require(session == persistLogins && persistDeaths == Math.min(2, session) && persistRestores == session - 1,
                         "Wrong saved death lifecycle " + session + "/" + persistDeaths + "/" + persistRestores);
                 getLogger().info("CHUNK_PROBE PERSIST_CLEAN " + session);
-                if (session == 2) complete();
+                if (session == 3) complete();
             });
             return;
         }

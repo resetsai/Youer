@@ -59,7 +59,11 @@ public final class PlayerDeathDrops {
             inventory.setItem(slot, ItemStack.EMPTY);
         }
         for (var extra : remaining) {
-            if (extra != null && !extra.isEmpty()) event.getEntity().getInventory().addItem(extra);
+            if (extra == null || extra.isEmpty()) continue;
+            for (var overflow : event.getEntity().getInventory().addItem(extra.clone()).values()) {
+                // Capture excess grants alongside ordinary drops for the same NeoForge event.
+                player.drop(CraftItemStack.asNMSCopy(overflow), true, false, false);
+            }
         }
     }
 
@@ -78,10 +82,10 @@ public final class PlayerDeathDrops {
                     player.drop(CraftItemStack.asNMSCopy(stack), true, false, false);
                 }
             }
+            if (!event.getKeepInventory()) retain(player, event);
         } finally {
             player.captureDrops(parent);
         }
-        if (!event.getKeepInventory()) retain(player, event);
         if (!CommonHooks.onLivingDrops(player, source, entities, recentlyHit)) {
             if (parent != null) parent.addAll(entities);
             else for (var item : entities) player.level().addFreshEntity(item);

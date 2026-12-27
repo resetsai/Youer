@@ -192,6 +192,16 @@ public final class ProbeMod {
             }
         });
         bus.addListener((net.neoforged.neoforge.event.entity.living.LivingDropsEvent event) -> {
+            if (event.getEntity() instanceof net.minecraft.server.level.ServerPlayer saved
+                    && saved.getGameProfile().getName().equals("PersistCI")) {
+                if (!event.getDrops().isEmpty()) {
+                    var item = event.getDrops().iterator().next().getItem();
+                    mark(event.getDrops().size() == 1 && item.is(net.minecraft.world.item.Items.COPPER_INGOT)
+                            && item.getCount() == 7 ? "KEEP_OVERFLOW" : "FAIL excess retained items " + event.getDrops());
+                    event.setCanceled(true);
+                }
+                return;
+            }
             if (!(event.getEntity() instanceof net.minecraft.server.level.ServerPlayer player)
                     || !player.getGameProfile().getName().equals("RespawnCI")) return;
             if (++deathDrops <= 2) {

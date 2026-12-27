@@ -11,11 +11,12 @@
  import org.slf4j.Logger;
  
  public class PlayerDataStorage {
-@@ -31,6 +_,7 @@
+@@ -31,6 +_,8 @@
      }
  
      public void save(Player p_78434_) {
 +        if (org.spigotmc.SpigotConfig.disablePlayerDataSaving) return; // Spigot
++        if (p_78434_ instanceof ServerPlayer player && player.youer$deferDeathSave(this)) return;
          try {
              CompoundTag compoundtag = p_78434_.saveWithoutId(new CompoundTag());
              Path path = this.playerDir.toPath();

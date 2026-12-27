@@ -238,7 +238,7 @@
          @Override
          public void dataChanged(AbstractContainerMenu p_143462_, int p_143463_, int p_143464_) {
          }
-@@ -276,6 +_,53 @@
+@@ -276,6 +_,63 @@
      public final Object object;
      private int containerCounter;
      public boolean wonGame;
@@ -259,6 +259,16 @@
 +    public boolean keepLevel = false;
 +    public @Nullable Boolean youer$keepInventoryOnDeath;
 +    private boolean youer$settlingDeath, youer$deferredRespawn;
++    private @Nullable java.util.Set<net.minecraft.world.level.storage.PlayerDataStorage> youer$deathSaves;
++
++    // A kick or saveData() inside a death callback must not persist a half-settled
++    // inventory. Coalesce only saves to the same storage during this synchronous call.
++    public boolean youer$deferDeathSave(net.minecraft.world.level.storage.PlayerDataStorage storage) {
++        if (!this.youer$settlingDeath) return false;
++        if (this.youer$deathSaves == null) this.youer$deathSaves = new java.util.LinkedHashSet<>();
++        this.youer$deathSaves.add(storage);
++        return true;
++    }
 +
 +    public boolean youer$deferRespawn() {
 +        if (!this.youer$settlingDeath) return false;
@@ -661,7 +671,7 @@
              this.connection
                  .send(
                      new ClientboundPlayerCombatKillPacket(this.getId(), component),
-@@ -692,10 +_,27 @@
+@@ -692,10 +_,15 @@
          if (this.level().getGameRules().getBoolean(GameRules.RULE_FORGIVE_DEAD_PLAYERS)) {
              this.tellNeutralMobsThatIDied();
          }
@@ -676,9 +686,20 @@
 +            this.deathEvent = null;
          }
 +        this.setCamera(this); // Remove spectated target
+ 
+         this.getScoreboard().forAllObjectives(ObjectiveCriteria.DEATH_COUNT, this, ScoreAccess::increment);
+         LivingEntity livingentity = this.getKillCredit();
+@@ -715,3 +_,20 @@
+         this.getCombatTracker().recheckStatus();
+         this.setLastDeathLocation(Optional.of(GlobalPos.of(this.level().dimension(), this.blockPosition())));
 +        settled = true;
 +        } finally {
 +            this.youer$settlingDeath = false;
++            if (this.youer$deathSaves != null) {
++                var saves = this.youer$deathSaves;
++                this.youer$deathSaves = null;
++                for (var storage : saves) storage.save(this);
++            }
 +            if (this.youer$deferredRespawn) {
 +                this.youer$deferredRespawn = false;
 +                if (settled) this.server.scheduleOnMain(() -> {
@@ -688,9 +709,7 @@
 +                });
 +            }
 +        }
- 
-         this.getScoreboard().forAllObjectives(ObjectiveCriteria.DEATH_COUNT, this, ScoreAccess::increment);
-         LivingEntity livingentity = this.getKillCredit();
+     }
 @@ -772,7 +_,17 @@
                      return false;
                  }

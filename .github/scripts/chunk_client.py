@@ -389,7 +389,7 @@ def persist_death(port, attempt):
                 if not requested or spawns:
                     raise AssertionError("Unexpected respawn before confirming saved death")
                 spawns += 1
-            elif kind == 0x6C and attempt == 1:
+            elif kind == 0x6C and attempt in (1, 2):
                 if b"CHUNK_PROBE_REJOIN_DEAD" in payload:
                     requested = True
                     send(0x09, varint(0))
@@ -402,8 +402,10 @@ def persist_death(port, attempt):
             elif kind == 0x35:
                 send(0x27, payload)
             elif kind == 0x1D:
+                if attempt == 1 and restored and positions == 2 and spawns == 1 and b"probe-save-in-death" in payload:
+                    return
                 raise AssertionError(f"Persisted death disconnected {payload[:220]!r}")
-            if restored and positions == 2 and spawns == 1:
-                print("CHUNK_CLIENT PERSIST_PASS disconnected while dead, restored XP and offhand", flush=True)
+            if attempt == 2 and restored and positions == 2 and spawns == 1:
+                print("CHUNK_CLIENT PERSIST_PASS restored XP and offhand after disconnect and mid-death kick", flush=True)
                 return
         raise TimeoutError(f"Persisted death stalled {attempt=} {requested=} {positions=}")
