@@ -431,6 +431,7 @@ public final class ProbeMod {
                 stale.addTag("probe-abandon-pair");
                 stale.setNoGravity(true);
                 if (!probedLevel.addFreshEntity(stale)) throw new AssertionError("Could not register broadcast probe");
+                checkPairingRange();
                 inStart = true;
                 try {
                     if (!moveObserver(player)) mark("FAIL tracker transfer");
@@ -854,6 +855,43 @@ public final class ProbeMod {
     private int sentCount, droppedCount;
     private final java.util.Set<java.util.UUID> tracking = new java.util.HashSet<>();
     private boolean inStart;
+    private Runnable restorePairingRange;
+
+    private void checkPairingRange() {
+        if (restorePairingRange != null) throw new AssertionError("Overlapping range probe");
+        var settings = probedLevel.paperConfig().entities.trackingRangeY;
+        boolean enabled = settings.enabled;
+        var previous = settings.other;
+        var moving = new net.minecraft.world.entity.decoration.ArmorStand(probedLevel, 140.75, -60.0, 138.5) {
+            boolean armed;
+            @Override public void sendPairingData(net.minecraft.server.level.ServerPlayer viewer,
+                    java.util.function.Consumer<net.minecraft.network.protocol.common.custom.CustomPacketPayload> output) {
+                armed = true;
+            }
+            @Override public boolean broadcastToPlayer(net.minecraft.server.level.ServerPlayer viewer) {
+                if (armed) {
+                    armed = false;
+                    setPos(getX(), -10.0, getZ());
+                    mark("RANGE_DURING_PAIR");
+                }
+                return true;
+            }
+        };
+        moving.addTag("probe-abandon-pair");
+        moving.setNoGravity(true);
+        settings.enabled = true;
+        settings.other = new io.papermc.paper.configuration.type.number.IntOr.Default(java.util.OptionalInt.of(8));
+        restorePairingRange = () -> {
+            settings.enabled = enabled;
+            settings.other = previous;
+            moving.discard();
+        };
+        if (settings.get(moving, -1) != 8 || !probedLevel.addFreshEntity(moving)) {
+            restorePairingRange.run();
+            restorePairingRange = null;
+            throw new AssertionError("Could not register range probe");
+        }
+    }
     private int trackingStarts, trackingStops;
 
     private boolean moveObserver(net.minecraft.server.level.ServerPlayer player) {
@@ -2600,6 +2638,10 @@ public final class ProbeMod {
     }
 
     private void tick(LevelTickEvent.Post event) {
+        if (restorePairingRange != null && event.getLevel() == probedLevel) {
+            restorePairingRange.run();
+            restorePairingRange = null;
+        }
         if (WRITE && event.getLevel() instanceof ServerLevel visible) probeActivationDistance(visible);
         if (WRITE && emptyTicks >= 0 && event.getLevel() instanceof ServerLevel idle
                 && "probe-warp".equals(idle.getWorld().getName())) emptyWorld(idle);

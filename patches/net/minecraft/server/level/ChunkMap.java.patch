@@ -391,7 +391,7 @@
          protected DistanceManager(Executor p_140459_, Executor p_140460_) {
              super(p_140459_, p_140460_);
          }
-@@ -1227,10 +_,132 @@
+@@ -1227,10 +_,143 @@
          final Entity entity;
          private final int range;
          SectionPos lastSectionPos;
@@ -466,9 +466,7 @@
 +
 +        private ServerPlayerConnection youer$preparing;
 +
-+        private boolean youer$inRange(ServerPlayer player) {
-+            Vec3 viewer = player.position();
-+            Vec3 target = this.entity.position();
++        private boolean youer$withinDistance(ServerPlayer player, Vec3 viewer, Vec3 target) {
 +            double dx = viewer.x - target.x;
 +            double dz = viewer.z - target.z;
 +            double range = Math.min(this.getEffectiveRange(), ChunkMap.this.getPlayerViewDistance(player) * 16);
@@ -478,8 +476,21 @@
 +                double dy = viewer.y - target.y;
 +                if (rangeY != -1 && !(dy * dy <= rangeY * rangeY)) return false;
 +            }
++            return true;
++        }
++
++        private boolean youer$inRange(ServerPlayer player) {
++            Vec3 viewer = player.position();
++            Vec3 target = this.entity.position();
++            if (!this.youer$withinDistance(player, viewer, target) || !this.entity.broadcastToPlayer(player)) return false;
++            // A mod may move either endpoint during broadcastToPlayer, even
++            // within a sent chunk. Re-evaluate only if a position changed.
++            Vec3 currentViewer = player.position();
++            Vec3 currentTarget = this.entity.position();
++            if ((currentViewer != viewer || currentTarget != target)
++                    && !this.youer$withinDistance(player, currentViewer, currentTarget)) return false;
 +            var pos = this.entity.chunkPosition();
-+            return this.entity.broadcastToPlayer(player) && ChunkMap.this.isChunkTracked(player, pos.x, pos.z)
++            return ChunkMap.this.isChunkTracked(player, pos.x, pos.z)
 +                    && player.getBukkitEntity().canSee(this.entity.getBukkitEntity());
 +        }
 +
