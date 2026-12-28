@@ -10,6 +10,12 @@ import org.bukkit.plugin.java.JavaPlugin;
 public final class BukkitBenchmark extends JavaPlugin {
     @Override public void onEnable() {
         World world = Bukkit.getWorlds().get(0);
+        if ("stream".equals(System.getProperty("bench.phase"))) {
+            StreamWorkload workload = new StreamWorkload(this, world);
+            Bukkit.getPluginManager().registerEvents(workload, this);
+            Bukkit.getScheduler().runTaskTimer(this, workload::tick, 1, 1);
+            return;
+        }
         if (Boolean.getBoolean("bench.players")) {
             PlayerWorkload workload = new PlayerWorkload() {
                 private final org.bukkit.entity.Player[] players = new org.bukkit.entity.Player[CLIENTS];

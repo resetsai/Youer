@@ -43,7 +43,7 @@ gradle.projectsEvaluated {
     }
     server.tasks.register('chunkBenchmarkJar', Jar) {
         dependsOn neo
-        from(benchmark) { include 'ci/benchmark/PlayerWorkload*.class', 'ci/benchmark/ChunkWorkload*.class', 'ci/benchmark/BukkitBenchmark*.class' }
+        from(benchmark) { include 'ci/benchmark/PlayerWorkload*.class', 'ci/benchmark/ChunkWorkload*.class', 'ci/benchmark/BukkitBenchmark*.class', 'ci/benchmark/StreamWorkload*.class' }
         from(new File(fixture, 'plugin.yml')) {
             filter { it.replace('ci.probe.ChunkProbe', 'ci.benchmark.BukkitBenchmark').replace('ChunkProbe', 'BukkitBenchmark') }
         }

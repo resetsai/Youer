@@ -30,6 +30,10 @@ on:
         description: "Compare worker and population settings (requires accepting https://aka.ms/MinecraftEULA)"
         type: boolean
         default: false
+      stream:
+        description: "Compare sustained async reads on identical region files"
+        type: boolean
+        default: false
       wide_tickets:
         description: "Use 256 targets per batch in the ticket lifetime comparison"
         type: boolean
@@ -159,6 +163,22 @@ jobs:
         ./gradlew youerJar
         mkdir -p "$RUNNER_TEMP/fixed"
         cp projects/youer/build/libs/*-server.jar "$RUNNER_TEMP/fixed/"
+
+    - name: Compare sustained Bukkit reads on the same runner
+      if: >-
+        inputs.stream || (github.event_name == 'push' && contains(github.event.head_commit.message, 'Stream-Server: ephemeral'))
+      timeout-minutes: 90
+      run: |
+        ./gradlew --no-configuration-cache -I .github/chunk-probe/probe.gradle :youer:chunkBenchmarkJar
+        python3 -u .github/scripts/stream_chunks.py --accept-eula \
+          --youer projects/youer/build/libs/*-server.jar --fixtures projects/youer/build/benchmark
+
+    - name: Preserve continuous read samples
+      if: always() && hashFiles('stream-results.json') != ''
+      uses: actions/upload-artifact@v6
+      with:
+        name: chunk-stream
+        path: stream-results.json
 
     - name: Compare fixed Bukkit ticket lifetimes on the same runner
       if: >-

@@ -110,7 +110,7 @@ def parse(output):
         if "CHUNK_BENCH " not in line:
             continue
         kind, *items = line.split("CHUNK_BENCH ", 1)[1].split()
-        if kind not in {"batch", "hot", "collision", "tick", "warmup", "coverage", "settle", "workers", "done"}:
+        if kind not in {"batch", "hot", "collision", "tick", "warmup", "coverage", "settle", "workers", "stream", "done"}:
             continue
         row = dict(kind=kind)
         for item in items:
@@ -200,7 +200,7 @@ def run(root, launch, flavor, phase, args, settings=(), terrain=False, clients=N
                             process.stdin.flush()
                         except BrokenPipeError:
                             pass
-            process.wait(timeout=540 if clients is None else 70)
+            process.wait(timeout=70 if clients is not None else (1200 if phase == "write" and args.rounds >= 16 else 540))
         except subprocess.TimeoutExpired:
             os.killpg(process.pid, signal.SIGQUIT)
             try:
@@ -240,6 +240,8 @@ def run(root, launch, flavor, phase, args, settings=(), terrain=False, clients=N
         return output
     if terrain:
         return (root / (phase + ".tsv")).read_text().splitlines()
+    if phase == "stream":
+        return rows
     for kind in ("batch", "hot", "collision", "coverage", "settle"):
         section = [r for r in rows if r["kind"] == kind]
         if len(section) != args.rounds:
