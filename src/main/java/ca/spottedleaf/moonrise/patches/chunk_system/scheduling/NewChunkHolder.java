@@ -864,6 +864,7 @@ public final class NewChunkHolder {
     }
 
     private UnloadState unloadState;
+    private boolean terrainUnloadCommitted;
     private boolean entityUnloadCommitted;
 
     // holds schedule lock
@@ -902,6 +903,7 @@ public final class NewChunkHolder {
             this.entityDataUnload = new CallbackCompletable<>();
         }
 
+        this.terrainUnloadCommitted = false;
         this.entityUnloadCommitted = false;
         return this.unloadState = (chunk != null || entityChunk != null || poiChunk != null) ? new UnloadState(this, chunk, entityChunk, poiChunk) : null;
     }
@@ -952,11 +954,21 @@ public final class NewChunkHolder {
         if (chunk != null) {
             if (chunk instanceof LevelChunk levelChunk) {
                 levelChunk.setLoaded(false);
+                // Stage one detached the chunk. A block entity calling setChanged()
+                // must still find this exact owner without starting a recursive load.
+                final PlatformHooks hooks = PlatformHooks.get();
+                final LevelChunk previous = hooks.getCurrentlyLoadingChunk(this.vanillaChunkHolder);
+                hooks.setCurrentlyLoading(this.vanillaChunkHolder, levelChunk);
                 try {
-                    PlatformHooks.get().chunkUnloadFromWorld(levelChunk);
-                } catch (final RuntimeException failure) {
-                    LOGGER.error("Chunk unload listener failed at {} in '{}', continuing save",
-                            levelChunk.getPos(), WorldUtil.getWorldName(this.world), failure);
+                    try {
+                        hooks.chunkUnloadFromWorld(levelChunk);
+                    } catch (final RuntimeException failure) {
+                        LOGGER.error("Chunk unload listener failed at {} in '{}', continuing save",
+                                levelChunk.getPos(), WorldUtil.getWorldName(this.world), failure);
+                    }
+                    this.world.youer$prepareUnload(levelChunk);
+                } finally {
+                    hooks.setCurrentlyLoading(this.vanillaChunkHolder, previous);
                 }
             }
 
@@ -966,6 +978,9 @@ public final class NewChunkHolder {
                 this.completeAsyncUnloadDataSave(MoonriseRegionFileIO.RegionFileType.CHUNK_DATA, null);
             }
 
+            // A later failure in a different stream must never save a cleared
+            // block entity map over the already committed terrain snapshot.
+            this.terrainUnloadCommitted = true;
             if (chunk instanceof LevelChunk levelChunk) {
                 this.world.unload(levelChunk);
             }
@@ -1790,7 +1805,7 @@ public final class NewChunkHolder {
         if (shutdown && this.unloadState != null) {
             // An earlier attempt to unload failed. Never replace committed entity data
             // with a partially detached slice.
-            chunk = this.unloadState.chunk();
+            chunk = this.terrainUnloadCommitted ? null : this.unloadState.chunk();
             poi = this.unloadState.poiChunk();
             entities = this.entityUnloadCommitted ? null : this.unloadState.entityChunk();
         }

@@ -52,6 +52,12 @@ final class MachineTest {
         @Override public Machine newBlockEntity(BlockPos pos, BlockState state) {
             return new Machine(pos, state);
         }
+        @Override protected void tick(BlockState state, ServerLevel level, BlockPos pos, net.minecraft.util.RandomSource random) {
+            Machine owner = (Machine) level.getBlockEntity(pos);
+            check(owner != null && !owner.isRemoved() && owner.energy == 258 && ++owner.scheduled == 1,
+                    "delayed tick on wrong owner or executed twice");
+            owner.setChanged();
+        }
         @Override public <T extends BlockEntity> BlockEntityTicker<T> getTicker(
                 Level level, BlockState state, BlockEntityType<T> type) {
             if (level.isClientSide || type != TYPE.get()) return null;
@@ -67,7 +73,8 @@ final class MachineTest {
         int ticks, unloads, frozen;
         // No onContentsChanged hook. The inventory bridge must mark direct edits dirty.
         final ItemStackHandler items = new ItemStackHandler(2);
-        int energy;
+        int energy, scheduled;
+        boolean heldForShutdown;
 
         Machine(BlockPos pos, BlockState state) { super(TYPE.get(), pos, state); }
 
@@ -75,15 +82,24 @@ final class MachineTest {
             super.saveAdditional(tag, r);
             tag.put("MachineItems", items.serializeNBT(r));
             tag.putInt("Energy", energy);
+            tag.putInt("Scheduled", scheduled);
         }
         @Override protected void loadAdditional(CompoundTag tag, HolderLookup.Provider r) {
             super.loadAdditional(tag, r);
             items.deserializeNBT(r, tag.getCompound("MachineItems"));
             energy = tag.getInt("Energy");
+            scheduled = tag.getInt("Scheduled");
         }
         @Override public void onChunkUnloaded() {
             frozen = ticks;
             ++unloads;
+            if (WRITE && (energy == 257 || heldForShutdown)) {
+                check(level.getBlockEntity(POS) == this, "unload owner lookup");
+                ++energy;
+                setChanged();
+                if (energy == 258) level.scheduleTick(POS, block.get(), 5);
+                else System.out.println("CHUNK_PROBE MOD MACHINE_SHUTDOWN");
+            }
             super.onChunkUnloaded();
         }
     }
@@ -137,7 +153,7 @@ final class MachineTest {
             previous.setItem(0, new org.bukkit.inventory.ItemStack(org.bukkit.Material.EMERALD, 2));
             check(chunk.isUnsaved(), "live handler edit not marked dirty");
         }
-        check(machine.energy == 257, "missing private machine state");
+        check(machine.energy == (WRITE ? 257 : 259), "missing private machine state " + machine.energy);
         var limited = new IItemHandler() {
             int stored = 7;
             @Override public int getSlots() { return 2; }
@@ -218,7 +234,11 @@ final class MachineTest {
                 if (WRITE) {
                     machine.items.setStackInSlot(0, new ItemStack(Items.EMERALD, 2));
                     machine.setData(ProbeMod.TOKEN, 84);
-                } else verify();
+                } else {
+                    check(machine.energy == 259 && machine.scheduled == 1, "shutdown state " + machine.energy + "/" + machine.scheduled);
+                    verify();
+                    System.out.println("CHUNK_PROBE MOD MACHINE_RESTART");
+                }
                 System.setProperty(STEP, "warm");
             }
             case "warm" -> {
@@ -230,6 +250,11 @@ final class MachineTest {
             }
             case "edited" -> {
                 verify();
+                // Start the unload with a clean snapshot so the hook itself
+                // has to make the outgoing owner dirty.
+                var holders = ((ca.spottedleaf.moonrise.patches.chunk_system.level.ChunkSystemServerLevel)(Object)level)
+                        .moonrise$getChunkTaskScheduler().chunkHolderManager;
+                holders.getChunkHolder(X, Z).save(false);
                 old = machine;
                 baseline = invalidations;
                 level.setChunkForced(X, Z, false);
@@ -253,17 +278,22 @@ final class MachineTest {
                 System.setProperty(STEP, "fresh");
             }
             case "fresh" -> {
-                if (machine.ticks < 3) return;
+                if (machine.ticks < 3 || machine.scheduled == 0) return;
+                check(machine.scheduled == 1, "wrong saved tick count");
                 check(old.ticks == old.frozen && old.unloads == 1, "old instance resumed");
                 previous.setItem(0, new org.bukkit.inventory.ItemStack(org.bukkit.Material.COAL));
-                check(old.items.getStackInSlot(0).is(Items.EMERALD) && machine.energy == 257,
+                check(old.items.getStackInSlot(0).is(Items.EMERALD) && machine.energy == (WRITE ? 258 : 259),
                         "stale inventory was writable or machine state was reset");
                 verify();
                 System.setProperty(STEP, "verify");
             }
             case "verified" -> {
                 level.setChunkForced(X, Z, false);
-                check(world.unloadChunkRequest(X, Z), "second unload refused");
+                if (WRITE) {
+                    // The explicit load ticket keeps this instance through shutdown.
+                    machine.heldForShutdown = true;
+                    machine.setChanged();
+                } else check(world.unloadChunkRequest(X, Z), "second unload refused");
                 System.out.println("CHUNK_PROBE MOD MACHINE");
                 System.setProperty(STEP, "done");
             }

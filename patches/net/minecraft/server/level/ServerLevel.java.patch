@@ -1111,25 +1111,48 @@
          }
      }
  
-@@ -925,6 +_,21 @@
+@@ -925,6 +_,44 @@
      }
  
-     public void unload(LevelChunk p_8713_) {
-+        // Spigot Start
-+        for (BlockEntity tileentity : p_8713_.getBlockEntities().values()) {
-+            if (tileentity instanceof Container container) {
-+                // Paper start - this area looks like it can load chunks, change the behavior
-+                // chests for example can apply physics to the world
-+                // so instead we just change the active container and call the event
-+                for (org.bukkit.entity.HumanEntity h : Lists.newArrayList(container.getViewers())) {
-+                    if (h != null) {
-+                        ((org.bukkit.craftbukkit.entity.CraftHumanEntity) h).getHandle().closeUnloadedInventory(org.bukkit.event.inventory.InventoryCloseEvent.Reason.UNLOADED); // Paper - Inventory close reason
++    // Close inventories and run mod callbacks while the outgoing owner still
++    // has its block entities and tick containers. Only detach after serialization.
++    public boolean youer$prepareUnload(LevelChunk chunk) {
++        if (chunk.youer$unloadPrepared) return true;
++        chunk.youer$unloadPrepared = true;
++        var entities = chunk.getBlockEntities();
++        if (entities.isEmpty()) return true;
++        boolean complete = true;
++        // A close listener can replace a block entity or change the viewer list.
++        BlockEntity[] snapshot = entities.values().toArray(BlockEntity[]::new);
++        for (BlockEntity tile : snapshot) {
++            if (!(tile instanceof Container container)) continue;
++            try {
++                var viewers = container.getViewers();
++                if (viewers.isEmpty()) continue;
++                for (var viewer : Lists.newArrayList(viewers)) {
++                    if (viewer instanceof org.bukkit.craftbukkit.entity.CraftHumanEntity human) {
++                        human.getHandle().closeUnloadedInventory(org.bukkit.event.inventory.InventoryCloseEvent.Reason.UNLOADED);
 +                    }
 +                }
-+                // Paper end - this area looks like it can load chunks, change the behavior
++            } catch (RuntimeException failure) {
++                complete = false;
++                LOGGER.error("Inventory unload failed at {}", tile.getBlockPos(), failure);
 +            }
 +        }
-+        // Spigot End
++        for (BlockEntity tile : snapshot) {
++            if (entities.get(tile.getBlockPos()) != tile) continue;
++            try {
++                tile.onChunkUnloaded();
++            } catch (RuntimeException failure) {
++                complete = false;
++                LOGGER.error("Block entity unload failed at {}", tile.getBlockPos(), failure);
++            }
++        }
++        return complete;
++    }
++
+     public void unload(LevelChunk p_8713_) {
++        this.youer$prepareUnload(p_8713_);
          p_8713_.clearAllBlockEntities();
          p_8713_.unregisterTickContainerFromLevel(this);
      }

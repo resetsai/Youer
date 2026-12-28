@@ -331,6 +331,7 @@ public final class ChunkHolderManager {
                         LOGGER.error("Chunk unload listener failed at {} in '{}', continuing shutdown save",
                                 levelChunk.getPos(), WorldUtil.getWorldName(this.world), failure);
                     }
+                    if (!this.world.youer$prepareUnload(levelChunk)) incomplete = true;
                 }
             }
         }

@@ -452,11 +452,13 @@
      }
  
      @Override
-@@ -604,13 +_,19 @@
+@@ -604,13 +_,22 @@
      }
  
++    public boolean youer$unloadPrepared;
++
      public void clearAllBlockEntities() {
-+        this.blockEntities.values().forEach(BlockEntity::onChunkUnloaded);
++        if (!this.youer$unloadPrepared) this.blockEntities.values().forEach(BlockEntity::onChunkUnloaded);
          this.blockEntities.values().forEach(BlockEntity::setRemoved);
          this.blockEntities.clear();
          this.tickersInLevel.values().forEach(p_187966_ -> p_187966_.rebind(NULL_TICKER));
@@ -468,6 +470,7 @@
      }
  
      public void registerAllBlockEntitiesAfterLevelLoad() {
++        this.youer$unloadPrepared = false;
 +        this.level.addFreshBlockEntities(this.blockEntities.values());
          this.blockEntities.values().forEach(p_187988_ -> {
              if (this.level instanceof ServerLevel serverlevel) {
