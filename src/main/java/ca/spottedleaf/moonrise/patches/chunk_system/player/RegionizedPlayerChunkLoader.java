@@ -283,8 +283,7 @@ public final class RegionizedPlayerChunkLoader {
 
     public boolean isChunkSent(final ServerPlayer player, final int chunkX, final int chunkZ) {
         final PlayerChunkLoaderData loader = ((ChunkSystemServerPlayer)player).moonrise$getChunkLoader();
-        return loader != null && loader.world == this.world && !loader.removed && loader.hasSent(chunkX, chunkZ)
-                && (loader.watching == null || loader.watching.getPos().x != chunkX || loader.watching.getPos().z != chunkZ);
+        return loader != null && loader.world == this.world && !loader.removed && loader.hasSent(chunkX, chunkZ);
     }
 
     // Paper 1.21.1 sent-chunk API. Never return the mutable watch set to
@@ -314,7 +313,8 @@ public final class RegionizedPlayerChunkLoader {
     }
 
     public boolean isChunkSentBorderOnly(final ServerPlayer player, final int chunkX, final int chunkZ) {
-        if (!this.isChunkSent(player, chunkX, chunkZ)) {
+        final PlayerChunkLoaderData loader = ((ChunkSystemServerPlayer)player).moonrise$getChunkLoader();
+        if (loader == null || loader.removed || loader.world != this.world || !loader.hasSent(chunkX, chunkZ)) {
             return false;
         }
 
@@ -391,6 +391,7 @@ public final class RegionizedPlayerChunkLoader {
         }
 
         private boolean hasSent(final int x, final int z) {
+            if (this.watching != null && this.watching.getPos().x == x && this.watching.getPos().z == z) return false;
             final long key = CoordinateUtils.getChunkKey(x, z);
             return (key != 0L && this.recentSends[sendSlot(x, z)] == key) || this.sentChunks.contains(key);
         }
