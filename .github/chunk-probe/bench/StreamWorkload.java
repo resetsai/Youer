@@ -17,7 +17,8 @@ final class StreamWorkload implements Listener {
             (com.sun.management.OperatingSystemMXBean) ManagementFactory.getOperatingSystemMXBean();
     private static final com.sun.management.ThreadMXBean THREADS =
             (com.sun.management.ThreadMXBean) ManagementFactory.getThreadMXBean();
-    private static final int SIDE = 16, GROUPS = 4, WINDOW = 128, SIZE = SIDE * SIDE * GROUPS;
+    private static final int SIDE = 16, GROUPS = 4, SIZE = SIDE * SIDE * GROUPS;
+    private static final int WINDOW = Integer.getInteger("bench.window", 128);
     private static final int WIDTH = SIDE + 4, AREA = WIDTH * WIDTH;
     private final boolean explicitUnload = Boolean.getBoolean("bench.unload");
     private final boolean reverse = Boolean.getBoolean("bench.reverse");
@@ -100,7 +101,9 @@ final class StreamWorkload implements Listener {
         final boolean[] seen = new boolean[GROUPS * AREA];
         final long[] times = new long[SIZE], held = new long[SIZE], gaps = new long[4096];
         long started, first, last, released, observed, cpu, main, bytes, lastTick;
-        long beforeDrainCpu, beforeDrainMain, midStart, midEnd;
+        long beforeDrainCpu, beforeDrainMain, midStart, midEnd, dispatch;
+        int hits, resident, repeatedAtCallbacks, repeatedAtRelease, repeatedAtObservation;
+        int unloadAtCallbacks, unloadAtRelease, unloadAtObservation;
         int submitted, completed, removed, peak, releaseTick, ticks, loads, repeated, unloads, atCallbacks, atRelease, atObservation;
         boolean filling;
         Stage(int index, int hold) {
@@ -113,8 +116,9 @@ final class StreamWorkload implements Listener {
             cpu = CPU.getProcessCpuTime();
             main = THREADS.getCurrentThreadCpuTime();
             bytes = THREADS.getCurrentThreadAllocatedBytes();
-            started = System.nanoTime();
+            lastTick = started = System.nanoTime();
             fill();
+            dispatch = System.nanoTime() - started;
         }
 
         // Refill from callbacks without recursing if the future was already completed.
@@ -124,23 +128,30 @@ final class StreamWorkload implements Listener {
             try {
                 while (failure == null && submitted < SIZE && submitted - completed < WINDOW) {
                     final int i = submitted++, x = x(i), z = z(i);
+                    if (world.isChunkLoaded(x, z)) ++hits;
                     final long sent = System.nanoTime();
                     world.getChunkAtAsync(x, z, false, false).whenComplete((chunk, error) -> {
                         try {
                             if (error != null) throw error;
-                            if (!Bukkit.isPrimaryThread() || current != this || chunk == null
-                                    || chunk.getX() != x || chunk.getZ() != z || !chunk.isLoaded()
-                                    || chunk.getBlock(ChunkWorkload.markerX(x), ChunkWorkload.markerY(x, z),
-                                            ChunkWorkload.markerZ(z)).getType() != Material.EMERALD_BLOCK
-                                    || !world.addPluginChunkTicket(x, z, plugin)) {
-                                throw new AssertionError("Invalid callback or ticket at " + x + "," + z);
-                            }
+                            if (!Bukkit.isPrimaryThread()) throw new AssertionError("Async callback " + x + "," + z);
+                            if (current != this) throw new AssertionError("Late stage " + index + " callback " + x + "," + z);
+                            if (chunk == null) throw new AssertionError("Missing stored chunk " + x + "," + z);
+                            if (chunk.getX() != x || chunk.getZ() != z) throw new AssertionError("Mismatched position " + x + "," + z);
+                            if (!chunk.isLoaded()) throw new AssertionError("Nonresident callback " + x + "," + z);
+                            Material actual = chunk.getBlock(ChunkWorkload.markerX(x), ChunkWorkload.markerY(x, z),
+                                    ChunkWorkload.markerZ(z)).getType();
+                            if (actual != Material.EMERALD_BLOCK) throw new AssertionError("Marker " + actual + " at " + x + "," + z);
+                            if (!world.addPluginChunkTicket(x, z, plugin)) throw new AssertionError("Duplicate ticket " + x + "," + z);
                             int slot = completed++;
                             last = System.nanoTime();
                             if (slot == 0) first = last;
                             if (completed == WINDOW) midStart = last;
                             if (completed == SIZE - WINDOW) midEnd = last;
-                            if (completed == SIZE) atCallbacks = loads;
+                            if (completed == SIZE) {
+                                atCallbacks = loads;
+                                repeatedAtCallbacks = repeated;
+                                unloadAtCallbacks = unloads;
+                            }
                             times[slot] = last - sent;
                             order[slot] = i;
                             deadlines[slot] = tickNumber() + hold;
@@ -181,6 +192,8 @@ final class StreamWorkload implements Listener {
                 beforeDrainCpu = CPU.getProcessCpuTime() - cpu;
                 beforeDrainMain = THREADS.getCurrentThreadCpuTime() - main;
                 atRelease = loads;
+                repeatedAtRelease = repeated;
+                unloadAtRelease = unloads;
             }
             if (tick - releaseTick < 12 || now - released < 600_000_000L) return false;
             observed = now;
@@ -188,6 +201,17 @@ final class StreamWorkload implements Listener {
             main = THREADS.getCurrentThreadCpuTime() - main;
             bytes = THREADS.getCurrentThreadAllocatedBytes() - bytes;
             atObservation = loads;
+            repeatedAtObservation = repeated;
+            unloadAtObservation = unloads;
+            // Inventory the whole radius-two footprint after the timed observations.
+            for (int group = 0; group < GROUPS; ++group) {
+                int origin = 249 + (index * GROUPS + group) * 32;
+                for (int dx = 0; dx < WIDTH; ++dx) {
+                    for (int dz = 0; dz < WIDTH; ++dz) {
+                        if (world.isChunkLoaded(origin + dx, 249 + dz)) ++resident;
+                    }
+                }
+            }
             for (int i = 0; i < SIZE; ++i) {
                 int local = (i / (SIDE * SIDE)) * AREA + (z(i) - 249) * WIDTH + (i % SIDE + 2);
                 if (!seen[local]) throw new AssertionError("Missing target load " + x(i) + "," + z(i));
@@ -196,18 +220,22 @@ final class StreamWorkload implements Listener {
         }
 
         void report() {
-            System.out.printf(Locale.ROOT,
+            System.out.println(String.format(Locale.ROOT,
                     "CHUNK_BENCH stream phase=stream stage=%d hold=%d callbacks=%d removed=%d peak=%d"
                     + " first_ms=%.3f elapsed_ms=%.3f steady_ms=%.3f release_ms=%.3f observed_ms=%.3f"
                     + " callback95_ms=%.3f hold50_ms=%.3f hold95_ms=%.3f gap95_ms=%.3f gapmax_ms=%.3f"
                     + " cpu_ms=%.3f main_ms=%.3f observed_cpu_ms=%.3f observed_main_ms=%.3f main_bytes=%d"
-                    + " callback_full=%d release_full=%d observed_full=%d full=%d repeats=%d unloaded=%d%n",
+                    + " dispatch_ms=%.3f hits=%d resident=%d callback_full=%d callback_repeats=%d callback_unloaded=%d"
+                    + " release_full=%d release_repeats=%d release_unloaded=%d full=%d repeats=%d unloaded=%d"
+                    + " late_full=%d late_repeats=%d late_unloaded=%d",
                     index, hold, completed, removed, peak, millis(first - started), millis(last - started),
                     millis(midEnd - midStart), millis(released - started), millis(observed - started),
                     quantile(times, SIZE, 95), quantile(held, SIZE, 50), quantile(held, SIZE, 95),
                     quantile(gaps, ticks, 95), quantile(gaps, ticks, 100),
                     millis(beforeDrainCpu), millis(beforeDrainMain), millis(cpu), millis(main), bytes,
-                    atCallbacks, atRelease, atObservation, loads, repeated, unloads);
+                    millis(dispatch), hits, resident, atCallbacks, repeatedAtCallbacks, unloadAtCallbacks,
+                    atRelease, repeatedAtRelease, unloadAtRelease, atObservation, repeatedAtObservation, unloadAtObservation,
+                    loads - atObservation, repeated - repeatedAtObservation, unloads - unloadAtObservation));
         }
     }
 }

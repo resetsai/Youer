@@ -29,9 +29,11 @@ def fixture(directory, args, results):
         raise AssertionError("Invalid fixture generation")
     content = hashlib.sha256()
     for name in ("region", "entities", "poi"):
-        for path in sorted((root / "workload" / name).glob("r.*.mca")):
-            _, x, z, _ = path.name.split(".")
-            if int(x) < 5 or int(z) < 5:
+        source = root / "workload" / name
+        for path in sorted((*source.glob("r.*.mca"), *source.glob("c.*.mcc"))):
+            _, x, z, ext = path.name.split(".")
+            shift = 5 if ext == "mcc" else 0
+            if (int(x) >> shift) < 5 or (int(z) >> shift) < 5:
                 continue
             folder = snapshot / name
             folder.mkdir(parents=True, exist_ok=True)
@@ -49,7 +51,8 @@ def measure(directory, snapshot, args, flavor, reverse, unload):
         root = Path(tmp) / "server"
         launch, jar = setup(root, flavor, args)
         shutil.copytree(snapshot, root / "workload")
-        settings = ("-Dbench.reverse=" + str(reverse).lower(), "-Dbench.unload=" + str(unload).lower())
+        settings = ("-Dbench.reverse=" + str(reverse).lower(), "-Dbench.unload=" + str(unload).lower(),
+                    f"-Dbench.window={args.window}")
         rows = run(root, launch, flavor, "stream", args, settings)
         threads = worker_settings((root / "stream.log").read_text(errors="replace"), settings)
         if threads.get("workers") != 2 or threads.get("io") != 1:
@@ -66,10 +69,22 @@ def measure(directory, snapshot, args, flavor, reverse, unload):
         return {"sha256": jar, "threads": threads, "warmup": rows[0], "samples": rows[1:-1]}
 
 
-def summarize(data, unload, servers):
+def summarize(data, unload, servers, window):
+    # A JVM is one trial. Never combine a successful server with a missing peer.
+    grouped = {}
+    for trial in data:
+        if trial["unload"] == unload:
+            grouped.setdefault(trial["pair"], {})[trial["flavor"]] = trial["samples"]
+    pairs = [samples for samples in grouped.values() if all(server in samples for server in servers)]
+    for hold in (5, 20):
+        for other in servers[1:]:
+            def total(pair, flavor, field):
+                return sum(r[field] for r in pair[flavor] if r["hold"] == hold)
+            print("STREAM PAIRED youer/", other, "unload", unload, "hold", hold, {
+                field: [round(total(pair, other, field) / total(pair, "youer", field), 4) for pair in pairs]
+                for field in ("steady_ms", "elapsed_ms", "release_ms", "observed_ms", "observed_cpu_ms")}, flush=True)
     for flavor in servers:
-        samples = [s for trial in data if trial["flavor"] == flavor and trial["unload"] == unload
-                   for s in trial["samples"]]
+        samples = [sample for pair in pairs for sample in pair[flavor]]
         for hold in (5, 20):
             rows = [s for s in samples if s["hold"] == hold]
             if not rows:
@@ -80,13 +95,14 @@ def summarize(data, unload, servers):
             def average(key):
                 return round(sum(s[key] for s in rows) / count, 4)
             print("STREAM RESULT", flavor, "unload", unload, "hold", hold, {
-                "stages": len(rows), "targets": count, "steady_s": rate("steady_ms", 768 * len(rows)),
+                "stages": len(rows), "targets": count, "steady_s": rate("steady_ms", (1024 - 2 * window) * len(rows)),
                 "callbacks_s": rate("elapsed_ms"), "release_s": rate("release_ms"),
                 "observation_s": rate("observed_ms"), "observed_cpu_ms_chunk": average("observed_cpu_ms"),
                 "observed_main_ms_chunk": average("observed_main_ms"), "main_bytes_chunk": average("main_bytes"),
                 "full": sum(r["full"] for r in rows), "repeats": sum(r["repeats"] for r in rows),
                 **{k: round(statistics.median(r[k] for r in rows), 3)
-                   for k in ("gap95_ms", "callback95_ms", "hold50_ms", "hold95_ms", "peak")}}, flush=True)
+                   for k in ("gap95_ms", "callback95_ms", "hold50_ms", "hold95_ms", "peak", "dispatch_ms",
+                             "hits", "resident", "unloaded", "late_full", "late_unloaded")}}, flush=True)
 
 
 def main():
@@ -95,18 +111,22 @@ def main():
     parser.add_argument("--youer", type=Path, required=True)
     parser.add_argument("--fixtures", type=Path, required=True)
     parser.add_argument("--control", type=Path)
+    parser.add_argument("--window", type=int, default=128, choices=(32, 64, 128, 256))
     parser.add_argument("--pairs", type=int, default=2, choices=(2, 4))
     args = parser.parse_args()
     args.rounds, args.side, args.profile = 20, 16, False
     servers = ["youer", "control"] if args.control else ["youer", "paper", "purpur"]
-    results = {"trials": [], "failures": []}
+    results = {"trials": [], "failures": [], "window": args.window}
+    print("STREAM WINDOW", args.window, flush=True)
     with tempfile.TemporaryDirectory(prefix="youer-stream-") as tmp:
         directory = Path(tmp)
         snapshot = fixture(directory, args, results)
         for unload in (False, True):
             for pair in range(args.pairs):
                 reverse = bool(pair % 2)
-                for flavor in (servers[::-1] if reverse ^ unload else servers):
+                offset = (pair // 2 + int(unload)) % len(servers)
+                order = servers[offset:] + servers[:offset]
+                for flavor in (order[::-1] if reverse ^ unload else order):
                     print("STREAM START", flavor, pair, "unload", unload, flush=True)
                     try:
                         trial = measure(directory, snapshot, args, flavor, reverse, unload)
@@ -115,7 +135,7 @@ def main():
                         results["failures"].append([flavor, pair, unload, str(exc)])
                         print("STREAM FAILED", results["failures"][-1], flush=True)
                     Path("stream-results.json").write_text(json.dumps(results, indent=2))
-            summarize(results["trials"], unload, servers)
+            summarize(results["trials"], unload, servers, args.window)
     if results["failures"]:
         raise RuntimeError(results["failures"])
 
