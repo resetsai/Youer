@@ -29,6 +29,9 @@ final class StreamWorkload implements Listener {
     private boolean stopped;
     private volatile Throwable failure;
     private Stage current;
+    private long started, startCpu, startMain, ended, observedCpu, observedMain;
+    private int lastEvent;
+    private static final long TAIL_LIMIT_NS = 20_000_000_000L;
     private final ChunkWorkload.Profile profile = new ChunkWorkload.Profile("stream");
     private final Stage[] stages = new Stage[5];
 
@@ -55,12 +58,18 @@ final class StreamWorkload implements Listener {
         if (offset < 0 || offset >= stages.length * GROUPS * 32 || offset % 32 >= WIDTH || dz < 0 || dz >= WIDTH) return;
         final Stage s = stages[offset / (32 * GROUPS)];
         final int local = (offset / 32 % GROUPS) * AREA + dz * WIDTH + offset % 32;
+        final int tick = tickNumber();
+        if (ended != 0) lastEvent = tick;
         if (loaded) {
-            if (fresh || s.started == 0) failure = new AssertionError("Unexpected load " + x + "," + z + " fresh=" + fresh);
+            s.loadedAt[local] = tick;
+            if (failure == null && (fresh || s.started == 0)) failure = new AssertionError("Unexpected load " + x + "," + z + " fresh=" + fresh);
             if (s.seen[local]) ++s.repeated;
             s.seen[local] = true;
             ++s.loads;
-        } else ++s.unloads;
+        } else {
+            s.unloadedAt[local] = tick;
+            ++s.unloads;
+        }
     }
 
     @EventHandler public void load(ChunkLoadEvent e) {
@@ -78,6 +87,7 @@ final class StreamWorkload implements Listener {
             if (delay-- > 0) return;
             if (current == null) {
                 if (next == stages.length) {
+                    if (!reportSession()) return;
                     profile.finish();
                     for (Stage s : stages) s.report();
                     System.out.println("CHUNK_BENCH done phase=stream errors=0");
@@ -85,11 +95,24 @@ final class StreamWorkload implements Listener {
                     Bukkit.shutdown();
                     return;
                 }
-                if (next == 1) profile.start();
+                if (next == 1) {
+                    profile.start();
+                    startCpu = CPU.getProcessCpuTime();
+                    startMain = THREADS.getCurrentThreadCpuTime();
+                    started = System.nanoTime();
+                }
                 current = stages[next++];
                 current.start();
             }
-            if (current.advance()) current = null;
+            if (current.advance()) {
+                current = null;
+                if (next == stages.length) {
+                    ended = System.nanoTime();
+                    observedCpu = CPU.getProcessCpuTime() - startCpu;
+                    observedMain = THREADS.getCurrentThreadCpuTime() - startMain;
+                    lastEvent = tickNumber();
+                }
+            }
         } catch (Throwable problem) {
             stopped = true;
             System.out.println("CHUNK_BENCH FAIL phase=stream cause=" + problem);
@@ -98,10 +121,41 @@ final class StreamWorkload implements Listener {
         }
     }
 
+    // Include inter-stage work once in the full session. After the measured interval,
+    // watch the whole footprint for paired load/unload events and three quiet ticks.
+    // These are Bukkit visibility observations, not proof of durable disk writes.
+    private boolean reportSession() {
+        int outstanding = 0;
+        for (Stage s : stages) outstanding += s.loads - s.unloads;
+        long now = System.nanoTime();
+        long extra = now - ended;
+        boolean quiet = tickNumber() - lastEvent >= 3;
+        if ((outstanding != 0 || !quiet) && extra < TAIL_LIMIT_NS) return false;
+        long tailCpu = CPU.getProcessCpuTime() - startCpu - observedCpu;
+        long tailMain = THREADS.getCurrentThreadCpuTime() - startMain - observedMain;
+        int remaining = 0;
+        for (int group = 0; group < stages.length * GROUPS; ++group) {
+            for (int dx = 0; dx < WIDTH; ++dx) {
+                for (int dz = 0; dz < WIDTH; ++dz) {
+                    if (world.isChunkLoaded(249 + group * 32 + dx, 249 + dz)) ++remaining;
+                }
+            }
+        }
+        System.out.println(String.format(Locale.ROOT,
+                "CHUNK_BENCH session phase=stream targets=%d elapsed_ms=%.3f cpu_ms=%.3f main_ms=%.3f"
+                + " tail_ms=%.3f tail_cpu_ms=%.3f tail_main_ms=%.3f balance=%d remaining=%d quiet=%d processors=%d",
+                SIZE * (stages.length - 1), millis(ended - started), millis(observedCpu), millis(observedMain),
+                millis(extra), millis(tailCpu), millis(tailMain), outstanding, remaining, quiet ? 1 : 0,
+                Runtime.getRuntime().availableProcessors()));
+        return true;
+    }
+
     private final class Stage {
         final int index, hold;
         final int[] order = new int[SIZE], deadlines = new int[SIZE];
         final boolean[] seen = new boolean[GROUPS * AREA];
+        final int[] loadedAt = new int[GROUPS * AREA], unloadedAt = new int[GROUPS * AREA];
+        final int[] requestedAt = new int[SIZE];
         final long[] times = new long[SIZE], held = new long[SIZE], gaps = new long[4096];
         long started, first, last, released, observed, cpu, main, bytes, lastTick;
         long beforeDrainCpu, beforeDrainMain, midStart, midEnd, dispatch;
@@ -131,6 +185,7 @@ final class StreamWorkload implements Listener {
             try {
                 while (failure == null && submitted < SIZE && submitted - completed < WINDOW) {
                     final int i = submitted++, x = x(i), z = z(i);
+                    requestedAt[i] = tickNumber();
                     if (world.isChunkLoaded(x, z)) ++hits;
                     final long sent = System.nanoTime();
                     world.getChunkAtAsync(x, z, false, false).whenComplete((chunk, error) -> {
@@ -140,7 +195,13 @@ final class StreamWorkload implements Listener {
                             if (current != this) throw new AssertionError("Late stage " + index + " callback " + x + "," + z);
                             if (chunk == null) throw new AssertionError("Missing stored chunk " + x + "," + z);
                             if (chunk.getX() != x || chunk.getZ() != z) throw new AssertionError("Mismatched position " + x + "," + z);
-                            if (!chunk.isLoaded()) throw new AssertionError("Nonresident callback " + x + "," + z);
+                            if (!chunk.isLoaded()) {
+                                int key = (i / (SIDE * SIDE)) * AREA + (z - 249) * WIDTH + i % SIDE + 2;
+                                throw new AssertionError("Nonresident callback " + x + "," + z
+                                        + " stage=" + index + " item=" + i + " request=" + requestedAt[i]
+                                        + " load=" + loadedAt[key] + " unload=" + unloadedAt[key]
+                                        + " callback=" + tickNumber() + " worldLoaded=" + world.isChunkLoaded(x, z));
+                            }
                             Material actual = chunk.getBlock(ChunkWorkload.markerX(x), ChunkWorkload.markerY(x, z),
                                     ChunkWorkload.markerZ(z)).getType();
                             if (actual != Material.EMERALD_BLOCK) throw new AssertionError("Marker " + actual + " at " + x + "," + z);
@@ -162,7 +223,7 @@ final class StreamWorkload implements Listener {
                             peak = Math.max(peak, completed - removed);
                             fill();
                         } catch (Throwable ex) {
-                            failure = ex;
+                            if (failure == null) failure = ex;
                         }
                     });
                 }

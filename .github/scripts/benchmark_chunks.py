@@ -110,7 +110,7 @@ def parse(output):
         if "CHUNK_BENCH " not in line:
             continue
         kind, *items = line.split("CHUNK_BENCH ", 1)[1].split()
-        if kind not in {"batch", "hot", "collision", "tick", "warmup", "coverage", "settle", "workers", "stream", "done"}:
+        if kind not in {"batch", "hot", "collision", "tick", "warmup", "coverage", "settle", "workers", "stream", "session", "done"}:
             continue
         row = dict(kind=kind)
         for item in items:

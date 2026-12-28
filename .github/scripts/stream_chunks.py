@@ -53,12 +53,32 @@ def measure(directory, snapshot, args, flavor, reverse, unload):
         shutil.copytree(snapshot, root / "workload")
         settings = ("-Dbench.reverse=" + str(reverse).lower(), "-Dbench.unload=" + str(unload).lower(),
                     f"-Dbench.window={args.window}")
-        rows = run(root, launch, flavor, "stream", args, settings)
-        threads = worker_settings((root / "stream.log").read_text(errors="replace"), settings)
+        log = root / "stream.log"
+        try:
+            rows = run(root, launch, flavor, "stream", args, settings)
+        except Exception as error:
+            if log.is_file():
+                for line in log.read_text(errors="replace").splitlines():
+                    if "CHUNK_BENCH FAIL phase=stream" in line:
+                        raise AssertionError(line.split("CHUNK_BENCH ", 1)[1][:480]) from error
+            raise
+        threads = worker_settings(log.read_text(errors="replace"), settings)
         if threads.get("workers") != 2 or threads.get("io") != 1:
             raise AssertionError(f"Unmatched threads {flavor}: {threads}")
-        if len(rows) != 6 or rows[-1].get("errors") != 0:
-            raise AssertionError(f"Incomplete stream {flavor}")
+        if (len(rows) != 7 or rows[0]["kind"] != "session" or rows[-1].get("errors") != 0):
+            raise AssertionError(f"Incomplete stream {flavor}: {rows}")
+        session = rows.pop(0)
+        if (session["targets"] != 4096 or session["processors"] < 1 or session["elapsed_ms"] <= 0
+                or session["main_ms"] <= 0 or session["cpu_ms"] <= 0 or session["tail_ms"] <= 0):
+            raise AssertionError(f"Invalid stream totals {session}")
+        session["quiet_and_unloaded"] = bool(session["quiet"] and session["remaining"] == session["balance"] == 0)
+        session["cpu_floor_ms"] = max(session["main_ms"], session["cpu_ms"] / session["processors"])
+        session["cpu_floor_fraction"] = round(session["cpu_floor_ms"] / session["elapsed_ms"], 4)
+        session["targets_s"] = round(1000 * session["targets"] / session["elapsed_ms"], 3)
+        if session["quiet_and_unloaded"]:
+            session["targets_s_through_unload"] = round(1000 * session["targets"]
+                                                          / (session["elapsed_ms"] + session["tail_ms"]), 3)
+        print("STREAM SESSION", flavor, session, flush=True)
         for stage, row in enumerate(rows[:-1]):
             expected = 20 if ((stage in (2, 3)) ^ reverse) else 5
             if (row["kind"] != "stream" or row["stage"] != stage or row["hold"] != expected
@@ -66,7 +86,7 @@ def measure(directory, snapshot, args, flavor, reverse, unload):
                     or not 0 < row["steady_ms"] <= row["elapsed_ms"] <= row["release_ms"] < row["observed_ms"]
                     or not 1024 <= row["full"] - row["repeats"] <= 1600):
                 raise AssertionError(f"Invalid stream row {row}")
-        result = {"sha256": jar, "threads": threads, "warmup": rows[0], "samples": rows[1:-1]}
+        result = {"sha256": jar, "threads": threads, "session": session, "warmup": rows[0], "samples": rows[1:-1]}
         if args.profile:
             result["profile"] = profile(root / "stream.jfr", require_worker=False)
         return result
@@ -85,7 +105,7 @@ def summarize(data, unload, servers, window):
             valid = {index: pair for index, pair in grouped.items() if "youer" in pair and other in pair}
             def total(pair, flavor, field):
                 return sum(r[field] for r in pair[flavor] if r["hold"] == hold)
-            print("STREAM PAIRED youer/", other, "unload", unload, "hold", hold, "pairs", sorted(valid), {
+            print("STREAM PAIRED", other + "/youer", "unload", unload, "hold", hold, "pairs", sorted(valid), {
                 field: [round(total(valid[i], other, field) / total(valid[i], "youer", field), 4) for i in sorted(valid)]
                 for field in ("steady_ms", "elapsed_ms", "release_ms", "observed_ms", "observed_cpu_ms",
                               "observed_main_ms", "main_bytes")}, flush=True)
@@ -96,6 +116,23 @@ def summarize(data, unload, servers, window):
                           round((1024 - 2 * window) * 2 * len(valid) * 1000 /
                                 sum(total(p, name, "steady_ms") for p in valid.values()), 3), flush=True)
     for flavor in servers:
+        sessions = [row["session"] for row in data if row["flavor"] == flavor and row["unload"] == unload
+                    and all(name in grouped[row["pair"]] for name in servers)]
+        if sessions:
+            targets = sum(s["targets"] for s in sessions)
+            elapsed = sum(s["elapsed_ms"] for s in sessions)
+            tail = sum(s["tail_ms"] for s in sessions)
+            complete = all(s["quiet_and_unloaded"] for s in sessions)
+            print("STREAM COMPLETE TRIALS", flavor, "unload", unload, {
+                "trials": len(sessions), "targets": targets,
+                "targets_s": round(1000 * targets / elapsed, 3),
+                "cpu_ms_target": round(sum(s["cpu_ms"] for s in sessions) / targets, 4),
+                "main_ms_target": round(sum(s["main_ms"] for s in sessions) / targets, 4),
+                "cpu_floor_fraction": round(sum(s["cpu_floor_ms"] for s in sessions) / elapsed, 4),
+                "unloaded_all": complete, "median_tail_ms": statistics.median(s["tail_ms"] for s in sessions),
+                "tail_cpu_ms_target": round(sum(s["tail_cpu_ms"] for s in sessions) / targets, 4),
+                "through_unload_s": round(1000 * targets / (elapsed + tail), 3) if complete else None,
+            }, flush=True)
         samples = [sample for pair in pairs for sample in pair[flavor]]
         for hold in (5, 20):
             rows = [s for s in samples if s["hold"] == hold]
@@ -111,8 +148,8 @@ def summarize(data, unload, servers, window):
                 "callbacks_s": rate("elapsed_ms"), "release_s": rate("release_ms"),
                 "observation_s": rate("observed_ms"), "observed_cpu_ms_chunk": average("observed_cpu_ms"),
                 "observed_main_ms_chunk": average("observed_main_ms"), "main_bytes_chunk": average("main_bytes"),
-                "full": sum(r["full"] for r in rows), "repeats": sum(r["repeats"] for r in rows),
-                **{k: round(statistics.median(r[k] for r in rows), 3)
+                "total_full": sum(r["full"] for r in rows), "total_repeats": sum(r["repeats"] for r in rows),
+                **{"median_" + k: round(statistics.median(r[k] for r in rows), 3)
                    for k in ("gap95_ms", "callback95_ms", "hold50_ms", "hold95_ms", "peak", "dispatch_ms",
                              "hits", "resident", "unloaded", "late_full", "late_unloaded")}}, flush=True)
 
