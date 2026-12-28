@@ -398,7 +398,7 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
     @EventHandler public void spawn(org.spigotmc.event.player.PlayerSpawnLocationEvent event) {
         if (event.getPlayer().getName().equals("WatchCI") || event.getPlayer().getName().equals("RoundCI")
                 || event.getPlayer().getName().equals("PacketCI") || event.getPlayer().getName().equals("RefreshCI")
-                || event.getPlayer().getName().startsWith("TrackCI")) {
+                || event.getPlayer().getName().equals("DelayedCI") || event.getPlayer().getName().startsWith("TrackCI")) {
             event.setSpawnLocation(new Location(world, 136.5, -60, 136.5));
         }
         if (event.getPlayer().getName().equals("PersistCI")) {
@@ -620,7 +620,8 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
                 && observers.add(event.getPlayer()) && observers.size() == 3) {
             later(4, this::beginTracking);
         }
-        if (event.getPlayer().getName().equals("WatchCI") || event.getPlayer().getName().equals("PacketCI")) {
+        if (event.getPlayer().getName().equals("WatchCI") || event.getPlayer().getName().equals("PacketCI")
+                || event.getPlayer().getName().equals("DelayedCI")) {
             require(event.getChunk().getWorld() == warpWorld, "Bukkit saw a stale chunk from the previous world");
         }
         if (!event.getPlayer().getName().equals("ChunkCI") || event.getChunk().getZ() != 5) return;
@@ -642,8 +643,10 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
             later(6, () -> getLogger().info("CHUNK_PROBE ROUND_CLEAN"));
             return;
         }
-        if (event.getPlayer().getName().equals("PacketCI") || event.getPlayer().getName().equals("RefreshCI")) {
-            String type = event.getPlayer().getName().equals("PacketCI") ? "PACKET" : "REFRESH";
+        if (event.getPlayer().getName().equals("PacketCI") || event.getPlayer().getName().equals("RefreshCI")
+                || event.getPlayer().getName().equals("DelayedCI")) {
+            String name = event.getPlayer().getName();
+            String type = name.substring(0, name.length() - 2).toUpperCase(java.util.Locale.ROOT);
             require(event.getPlayer().getWorld() == warpWorld, "Packet transfer changed back");
             later(6, () -> getLogger().info("CHUNK_PROBE " + type + "_CLEAN"));
             return;

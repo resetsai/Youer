@@ -67,6 +67,37 @@ final class SendDependencyTest {
         }
     }
 
+    private final CompletableFuture<Void> abandoned = new CompletableFuture<>();
+    private ChunkPos interrupted;
+    private int withdrawals;
+
+    /** A mod may delay delivery even from getUpdateTag. Transfer on the next
+     * neighbour's Watch, before either packet can reach the old connection. */
+    void transfer(ChunkWatchEvent event, ServerLevel source, java.util.function.Predicate<ServerPlayer> move,
+                  Consumer<String> mark) {
+        if (event.getLevel() != source) return;
+        var pos = event.getPos();
+        boolean origin = pos.x == 8 && pos.z == 8;
+        if (event instanceof ChunkWatchEvent.UnWatch) {
+            if (abandoned.isDone() || (!origin && !pos.equals(interrupted))) throw new AssertionError("Wrong drop " + pos);
+            withdrawals |= origin ? 1 : 2;
+            if (origin) mark.accept("DELAYED_WITHDRAWN");
+        } else if (event instanceof ChunkWatchEvent.Sent) {
+            throw new AssertionError("Published a packet before transfer " + pos);
+        } else if (origin) {
+            MachineTest.armPacket(source, () -> holder(source, pos).addSendDependency(abandoned));
+        } else {
+            interrupted = pos;
+            var gate = holder(source, new ChunkPos(8, 8)).getSendSyncFuture();
+            if (gate.isDone() || !move.test(event.getPlayer()) || withdrawals != 3) {
+                throw new AssertionError("Lost delayed or active watch " + withdrawals);
+            }
+            abandoned.complete(null);
+            if (!gate.isDone()) throw new AssertionError("Late completion did not resolve");
+            mark.accept("DELAYED_MOVED");
+        }
+    }
+
     void tick(ServerLevel current, Consumer<String> mark) {
         if (level != current) return;
         switch (stage) {

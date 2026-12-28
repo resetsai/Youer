@@ -1057,6 +1057,10 @@ public final class ProbeMod {
             return;
         }
         String client = player.getGameProfile().getName();
+        if (client.equals("DelayedCI")) {
+            sendDependencies.transfer(event, probedLevel, this::moveObserver, ProbeMod::mark);
+            return;
+        }
         if (client.equals("PacketCI") || client.equals("RefreshCI")) {
             packetHandoff(event, client.equals("RefreshCI"));
             return;
