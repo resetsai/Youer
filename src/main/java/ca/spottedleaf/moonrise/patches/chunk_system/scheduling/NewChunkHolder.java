@@ -493,6 +493,12 @@ public final class NewChunkHolder {
         for (int i = 0, max = ChunkStatus.FULL.getIndex(); i < max; ++i) {
             CHUNK_COMPLETION_ARRAY_HANDLE.setVolatile(this.chunkCompletions, i, new ChunkCompletion(imposterProtoChunk, ALL_STATUSES[i]));
         }
+        // During registerAllBlockEntities and ChunkEvent.Load the current
+        // lighting owner has changed, but the FULL stage is not ready yet.
+        final ChunkCompletion previous = this.lastChunkCompletion;
+        if (previous != null && previous.genStatus() != ChunkStatus.FULL) {
+            this.lastChunkCompletion = this.chunkCompletions[previous.genStatus().getIndex()];
+        }
     }
 
     /**

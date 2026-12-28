@@ -345,6 +345,14 @@ public final class ProbeMod {
     }
 
     private void loaded(ChunkEvent.Load event) {
+        if (WRITE && coldStage == 0 && probedLevel != null && event.getLevel() == probedLevel
+                && event.getChunk() instanceof LevelChunk chunk && chunk.getPos().x == 180 && chunk.getPos().z == COLD_Z) {
+            var lamp = coldLamp(180);
+            probedLevel.setBlockAndUpdate(lamp, LAMP.get().defaultBlockState());
+            chunk.getAuxLightManager(chunk.getPos()).setLightAt(lamp, 11);
+            if (!chunk.isLightCorrect()) throw new AssertionError("Load event owner considered detached");
+            mark("LIGHT_ATTACH");
+        }
         if (event.getChunk().getPos().equals(REENTRANT) && event.getLevel() instanceof ServerLevel level
                 && level.dimension().equals(Level.OVERWORLD)) {
             controllerReleased = CONTROLLER.forceChunk(level, POS, REENTRANT.x, REENTRANT.z, false, true);
@@ -433,8 +441,18 @@ public final class ProbeMod {
                 var chest = (net.minecraft.world.level.block.entity.ChestBlockEntity)level.getBlockEntity(box);
                 chest.setItem(7, new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.EMERALD, 17));
                 chest.setChanged();
-                level.setBlockAndUpdate(lamp, LAMP.get().defaultBlockState());
-                chunk.getAuxLightManager(pos).setLightAt(lamp, 11);
+                if (x != 180) {
+                    level.setBlockAndUpdate(lamp, LAMP.get().defaultBlockState());
+                    chunk.getAuxLightManager(pos).setLightAt(lamp, 11);
+                } else {
+                    level.getChunk(x + 1, COLD_Z);
+                    level.getChunkSource().getLightEngine().waitForPendingTasks(x, COLD_Z)
+                            .orTimeout(10, java.util.concurrent.TimeUnit.SECONDS).join();
+                    if (level.getBrightness(LightLayer.BLOCK, lamp) != 11
+                            || level.getBrightness(LightLayer.BLOCK, lamp.east()) != 10) {
+                        throw new AssertionError("Missing propagation from load event");
+                    }
+                }
                 chunk.setData(TOKEN, 91);
             } else {
                 var chest = (net.minecraft.world.level.block.entity.ChestBlockEntity)level.getBlockEntity(box);
@@ -1627,7 +1645,12 @@ public final class ProbeMod {
                     || ChunkSerializer.write(level, neighbor).contains("starlight.light_version")) {
                 throw new AssertionError("In-flight lighting trusted");
             }
+            // A persisted LIGHT task can report success after only checking
+            // edges. Its queued updates must still run before publication.
+            var combined = lighting.getServerLightQueue().queueChunkLightTask(ISOLATED_CHUNK, () -> true,
+                    ca.spottedleaf.concurrentutil.util.Priority.NORMAL);
             center.getAuxLightManager(ISOLATED_CHUNK).setLightAt(ISOLATED, 4);
+            if (combined != lighting.blockChange(ISOLATED)) throw new AssertionError("Missing coalesced LIGHT task");
             if (ChunkSerializer.write(level, center).contains("starlight.light_version")) {
                 throw new AssertionError("Queued lighting trusted");
             }

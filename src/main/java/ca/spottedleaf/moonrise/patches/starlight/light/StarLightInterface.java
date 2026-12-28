@@ -679,17 +679,18 @@ public final class StarLightInterface {
             }
 
             private void runLighting() {
-                boolean litChunk = false;
                 if (this.lightTasks != null) {
                     for (final BooleanSupplier run : this.lightTasks) {
                         if (run.getAsBoolean()) {
-                            litChunk = true;
                             break;
                         }
                     }
                 }
 
-                if (!litChunk) {
+                // A saved chunk may only have its edges checked by the LIGHT
+                // task. Coalesced interior edits still have to propagate.
+                if (!this.changedPositions.isEmpty() || this.changedSectionSet != null
+                        || this.queuedEdgeChecksSky != null || this.queuedEdgeChecksBlock != null) {
                     final SkyStarLightEngine skyEngine = this.lightEngine.getSkyLightEngine();
                     final BlockStarLightEngine blockEngine = this.lightEngine.getBlockLightEngine();
                     try {

@@ -135,7 +135,7 @@ def boot(root, phase, port, releases, migrate=False):
         required |= {"MODERNFIX", "LITHIUM", "DENY_TRAVEL", "DENY_JOIN", "DISCARD_JOIN"}
     if phase == "write":
         required |= {"WATCH", "UNLIT", "CLOSED_LOADS", "REPAIR", "CANCEL", "NATIVE_LIGHT", "DRAIN_REPAIRS", "EDITED", "LOGIN_DENY", "LOGIN_ALLOW", "PLAYER_DENY", "PLAYER_ALLOW", "PLAYER_CHANGED"}
-        required |= {"EDGE_SEEDED", "COLD_PARTIAL"}
+        required |= {"EDGE_SEEDED", "COLD_PARTIAL", "LIGHT_ATTACH"}
         if events.count("COLD_EDIT") != 2 or events.count("COLD_SAVE") != 2:
             raise AssertionError("Unexpected cold read/write callbacks")
     if phase == "read":
