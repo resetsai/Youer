@@ -812,6 +812,10 @@ public final class ProbeMod {
         if (!WRITE && event.getChunk() instanceof LevelChunk stored && stored.getPos().x == -80 && stored.getPos().z == -89
                 && event.getLevel() instanceof ServerLevel level && "probe-extra".equals(level.getWorld().getName())) {
             if (org.bukkit.Bukkit.unloadWorld(level.getWorld(), false)) throw new AssertionError("Removed a decoding world");
+            var saved = level.getChunkSource().chunkMap.read(new ChunkPos(1280, 1280))
+                    .orTimeout(5, java.util.concurrent.TimeUnit.SECONDS).join().orElseThrow();
+            if (!"retained".equals(saved.getString("Probe"))) throw new AssertionError("Lost retried region data");
+            mark("RETRIED_REGION");
             mark("DECODE_WORLD");
         }
         if (!WRITE && event.getLevel() == probedLevel && event.getChunk() instanceof LevelChunk source
@@ -844,11 +848,23 @@ public final class ProbeMod {
     }
 
     private void save(ChunkDataEvent.Save event) {
-        if (WRITE && Boolean.getBoolean("youer.probe.rejectExtraSave")
-                && event.getLevel() instanceof ServerLevel level && "probe-extra".equals(level.getWorld().getName())
-                && event.getChunk().getPos().x == 0 && event.getChunk().getPos().z == 0) {
-            mark("REFUSE_SAVE");
-            throw new IllegalStateException("injected fixture save failure");
+        if (WRITE && event.getChunk().getPos().x == 0 && event.getChunk().getPos().z == 0
+                && event.getLevel() instanceof ServerLevel level && "probe-extra".equals(level.getWorld().getName())) {
+            String cause = System.getProperty("youer.probe.rejectExtraSave");
+            if ("callback".equals(cause)) {
+                mark("REFUSE_SAVE");
+                throw new IllegalStateException("injected fixture save failure");
+            }
+            if ("disk".equals(cause)) {
+                var tag = new CompoundTag();
+                tag.putInt("xPos", 1280);
+                tag.putInt("zPos", 1280);
+                tag.putString("Status", "minecraft:empty");
+                tag.putString("Probe", "retained");
+                expectFailure(level.getChunkSource().chunkMap.write(new ChunkPos(1280, 1280), tag), java.io.IOException.class);
+                tag.putString("Probe", "changed");
+                mark("REFUSE_REGION");
+            }
         }
         if (!WRITE && event.getLevel() == probedLevel && pendingActivations.remove(event.getChunk().getPos())) {
             if (!(event.getChunk() instanceof LevelChunk) || event.getData().contains("entities")

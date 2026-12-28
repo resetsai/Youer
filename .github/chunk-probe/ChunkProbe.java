@@ -1004,14 +1004,30 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
             chest.setType(Material.CHEST, false);
             ((org.bukkit.block.Chest) chest.getState()).getBlockInventory().setItem(7,
                     new org.bukkit.inventory.ItemStack(Material.EMERALD, 17));
-            System.setProperty("youer.probe.rejectExtraSave", "true");
+            System.setProperty("youer.probe.rejectExtraSave", "callback");
             try {
                 require(!Bukkit.unloadWorld(extra, true) && Bukkit.getWorld("probe-extra") == extra
                         && extra.getChunkAtAsync(0, 0, false).join() != null, "Failed save detached the live world");
             } finally {
                 System.clearProperty("youer.probe.rejectExtraSave");
             }
-            // Do not touch the target chunk between rejection and retry.
+            // The second save can serialize, but an independent terrain write cannot reach disk.
+            var region = extra.getWorldFolder().toPath().resolve("region").resolve("r.40.40.mca");
+            try {
+                java.nio.file.Files.createDirectories(region.getParent());
+                java.nio.file.Files.createDirectory(region);
+                System.setProperty("youer.probe.rejectExtraSave", "disk");
+                try {
+                    require(!Bukkit.unloadWorld(extra, true) && Bukkit.getWorld("probe-extra") == extra
+                            && extra.getChunkAtAsync(-80, -89, false).join() != null, "I/O failure closed the scheduler");
+                } finally {
+                    System.clearProperty("youer.probe.rejectExtraSave");
+                    java.nio.file.Files.delete(region);
+                }
+            } catch (java.io.IOException ex) {
+                throw new AssertionError("Cannot prepare the isolated I/O fixture", ex);
+            }
+            // Retry without editing the inventory or resubmitting the rejected write.
             require(Bukkit.unloadWorld(extra, true), "Cannot save and unload a plugin world");
         } else {
             require(marker.getType() == Material.GOLD_BLOCK, "Lost secondary world marker on restart");

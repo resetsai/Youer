@@ -171,7 +171,7 @@ def boot(root, phase, port, releases, migrate=False):
             failures.append("Expected three saves deferred until activation")
         required |= {"READ", "DARK", "RELIT", "EDGE_RESTART", "COLD_EMITTER", "MERGED_EMITTER", "VALID_EMITTER"}
     print(f"NeoForge {phase}: {events} missing={sorted(required.difference(events))}")
-    # Only the two deliberately injected I/O errors on these exact coordinates are expected.
+    # Accept only errors at exact coordinates deliberately blocked by the test.
     errors = [line for line in output.splitlines() if "Failed to write chunk" in line or "Failed to read chunk" in line]
     if phase == "write":
         for operation, position in (("read", "(992,992)"), ("write", "(960,960)")):
@@ -236,20 +236,29 @@ def boot(root, phase, port, releases, migrate=False):
     incomplete = [line for line in output.splitlines() if "Incomplete chunk save" in line]
     save_errors = [line for line in output.splitlines() if "Failed to save chunk" in line]
     refusals = [line for line in output.splitlines() if "Refusing to unload world" in line]
+    region_errors = [line for line in output.splitlines() if "Incomplete region flush" in line]
     if phase == "write" and releases:
+        blocked = [line for line in errors if "Failed to write chunk data for task:" in line
+                   and " at (1280,1280) type: CHUNK_DATA," in line and "probe-extra" in line]
         if (events.count("REFUSE_SAVE") != 1 or "injected fixture save failure" not in output
                 or len(save_errors) != 1 or "Failed to save chunk data (0,0)" not in save_errors[0]
-                or len(refusals) != 1 or "Refusing to unload world probe-extra after an incomplete chunk save" not in refusals[0]
-                or len(incomplete) != 2 or "probe-extra" not in incomplete[0]):
-            errors.append(f"Unexpected rejection of an explicit world save: {save_errors} {refusals} {incomplete}")
+                or events.count("REFUSE_REGION") != 1 or len(blocked) != 2 or len(region_errors) != 1
+                or "probe-extra" not in region_errors[0] or "(CHUNK_DATA): 1 unsaved" not in region_errors[0]
+                or len(refusals) != 2 or any("Refusing to unload world probe-extra after an incomplete chunk save"
+                                              not in line for line in refusals)
+                or len(incomplete) != 3 or any("probe-extra" not in line for line in incomplete[:2])):
+            errors.append(f"Unexpected rejection of an explicit world save: {save_errors} {refusals} {incomplete} {region_errors}")
         else:
-            incomplete.pop(0)
-            print("CHUNK_PROBE rejected failed world save, kept the scheduler open and retried")
+            del incomplete[:2]
+            for line in blocked:
+                errors.remove(line)
+            print("CHUNK_PROBE rejected failed callback and region flush, kept the scheduler open and retried")
     else:
         errors.extend(save_errors)
+        errors.extend(region_errors)
         errors.extend(refusals)
-        if phase == "read" and releases and "CHUNK_PROBE RETRIED_SAVE" not in output:
-            errors.append("Missing persisted inventory after retry")
+        if phase == "read" and releases and ("CHUNK_PROBE RETRIED_SAVE" not in output or events.count("RETRIED_REGION") != 1):
+            errors.append("Missing persisted inventory or region after retry")
     if phase == "write":
         if (len(listener_failures) != 1 or "[23, 10]" not in listener_failures[0] or len(incomplete) != 1
                 or "injected fixture unload failure" not in output or "UNLIT" not in events):
@@ -282,7 +291,7 @@ def boot(root, phase, port, releases, migrate=False):
             or any(error in output for error in (
                 "CHUNK_PROBE FAIL", "Could not pass event", "Exception stopping the server",
                 "Failed to save level", "Exception in server tick loop",
-                "Could not save data", "Mixin apply failed", "Exception when flushing regions", "Incomplete region flush", "Failed to save entity data", "Failed to save poi data",
+                "Could not save data", "Mixin apply failed", "Exception when flushing regions", "Failed to save entity data", "Failed to save poi data",
             ))):
         print(output[:1500], output[-12000:])
         for marker in ('VerifyError:', 'Failed to set block via adapter', 'BukkitImplAdapter', '"Server thread"', 'CHUNK_PROBE FAIL', 'Failed to start the minecraft server', 'Exception in server tick loop'):
