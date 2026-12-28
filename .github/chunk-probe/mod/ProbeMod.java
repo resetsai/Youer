@@ -1843,6 +1843,50 @@ public final class ProbeMod {
                 + " state=" + expected + " actual=" + actual);
     }
 
+    private static int completedSquares(long bits) {
+        for (int radius = 0; radius <= 2; ++radius) {
+            for (int dz = -radius; dz <= radius; ++dz) {
+                for (int dx = -radius; dx <= radius; ++dx) {
+                    if ((bits & (1L << (12 + dx + 5 * dz))) == 0L) return radius;
+                }
+            }
+        }
+        return 3;
+    }
+
+    private static void verifyNeighbourTransitions() {
+        try {
+            var owner = ca.spottedleaf.moonrise.patches.chunk_system.scheduling.NewChunkHolder.class;
+            var test = owner.getDeclaredMethod("youer$completeSquare", long.class, int.class);
+            test.setAccessible(true);
+            var random = new java.util.Random(417109);
+            int[] order = java.util.stream.IntStream.range(0, 25).toArray();
+            for (int round = 0; round < 1024; ++round) {
+                long bits = 0L;
+                for (int dir = 0; dir < 2; ++dir) {
+                    int changes = 0;
+                    for (int i = 24; i >= 0; --i) {
+                        int n = random.nextInt(i + 1);
+                        int idx = order[n];
+                        order[n] = order[i];
+                        order[i] = idx;
+                        long after = bits ^ 1L << idx;
+                        boolean changed = (boolean)test.invoke(null, bits | after, idx);
+                        if (changed != (completedSquares(bits) != completedSquares(after))) {
+                            throw new AssertionError("Wrong neighbour transition " + bits + " bit " + idx);
+                        }
+                        if (changed) ++changes;
+                        bits = after;
+                    }
+                    if (changes < 1 || changes > 3) throw new AssertionError("Status changes " + changes);
+                }
+            }
+            mark("SQUARES");
+        } catch (ReflectiveOperationException e) {
+            throw new AssertionError(e);
+        }
+    }
+
     private static void verifyLoadStages(ServerLevel level) {
         final int x = 104, z = 82;
         if (WRITE) {
@@ -2808,6 +2852,7 @@ public final class ProbeMod {
             verifySnapshot(level, chunk);
             verifyPalette(level);
             tickSections(level);
+            verifyNeighbourTransitions();
             referenceLists();
             checkDetector();
             storage(level);

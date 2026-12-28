@@ -1187,16 +1187,18 @@ public final class NewChunkHolder {
     // must hold scheduling lock
     public final boolean setNeighbourFullLoaded(final int relativeX, final int relativeZ) {
         final int index = getFullNeighbourIndex(relativeX, relativeZ);
-        this.fullNeighbourChunksLoadedBitset |= (1L << index);
-        return this.updatePendingStatus();
+        final long before = this.fullNeighbourChunksLoadedBitset;
+        final long after = this.fullNeighbourChunksLoadedBitset = before | (1L << index);
+        return before != after && youer$completeSquare(after, index) && this.updatePendingStatus();
     }
 
     // returns true if this chunk changed pending full status
     // must hold scheduling lock
     public final boolean setNeighbourFullUnloaded(final int relativeX, final int relativeZ) {
         final int index = getFullNeighbourIndex(relativeX, relativeZ);
-        this.fullNeighbourChunksLoadedBitset &= ~(1L << index);
-        return this.updatePendingStatus();
+        final long before = this.fullNeighbourChunksLoadedBitset;
+        final long after = this.fullNeighbourChunksLoadedBitset = before & ~(1L << index);
+        return before != after && youer$completeSquare(before, index) && this.updatePendingStatus();
     }
 
     private static long getLoadedMask(final int radius) {
@@ -1213,6 +1215,23 @@ public final class NewChunkHolder {
     private static final long CHUNK_LOADED_MASK_RAD0 = getLoadedMask(0);
     private static final long CHUNK_LOADED_MASK_RAD1 = getLoadedMask(1);
     private static final long CHUNK_LOADED_MASK_RAD2 = getLoadedMask(2);
+
+    // Every larger square contains the smallest square that includes this
+    // neighbour. Only completing or breaking that square can change status.
+    // Ticket and generation changes still call updatePendingStatus directly.
+    private static final long[] YOUER_REQUIRED_SQUARE = new long[(NEIGHBOUR_RADIUS * 2 + 1) * (NEIGHBOUR_RADIUS * 2 + 1)];
+    static {
+        for (int z = -NEIGHBOUR_RADIUS; z <= NEIGHBOUR_RADIUS; ++z) {
+            for (int x = -NEIGHBOUR_RADIUS; x <= NEIGHBOUR_RADIUS; ++x) {
+                YOUER_REQUIRED_SQUARE[getFullNeighbourIndex(x, z)] = getLoadedMask(Math.max(Math.abs(x), Math.abs(z)));
+            }
+        }
+    }
+
+    private static boolean youer$completeSquare(final long loaded, final int index) {
+        final long required = YOUER_REQUIRED_SQUARE[index];
+        return (loaded & required) == required;
+    }
 
     // only updated while holding scheduling lock
     private FullChunkStatus pendingFullChunkStatus = FullChunkStatus.INACCESSIBLE;
