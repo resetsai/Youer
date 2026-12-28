@@ -153,6 +153,7 @@ def boot(root, phase, port, releases, migrate=False):
         required |= {"MODERNFIX", "LITHIUM", "FERRITECORE", "DENY_TRAVEL", "DENY_JOIN", "DISCARD_JOIN"}
         adapter = "com.sk89q.worldedit.bukkit.adapter.impl.v1_21.PaperweightAdapter"
         if (f"Using {adapter} as the Bukkit adapter" not in output
+                or "Unsupported WorldEdit property adapter layout" in output
                 or "Failed to set block via adapter" in output or "This WorldEdit version does not fully support" in output):
             failures.append("WorldEdit failed to use the 1.21 native adapter")
     if phase == "write":

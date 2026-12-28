@@ -475,8 +475,11 @@ public class ClassLoaderRemapper extends LenientJarRemapper {
 
         // Match Mojang descriptors after plugin remapping, including the anonymous
         // cache loader. Compute stack sizes before defining the transformed class.
-        if (node.name.startsWith("com/sk89q/worldedit/bukkit/adapter/impl/v1_21/PaperweightAdapter")) {
-            com.mohistmc.youer.bukkit.pluginfix.WorldEditAdapterFix.apply(node);
+        if (node.name.startsWith("com/sk89q/worldedit/bukkit/adapter/impl/v1_21/PaperweightAdapter")
+                && classLoader instanceof io.papermc.paper.plugin.provider.classloader.ConfiguredPluginClassLoader plugin
+                && "WorldEdit".equals(plugin.getConfiguration().getName())
+                && !com.mohistmc.youer.bukkit.pluginfix.WorldEditAdapterFix.apply(node)) {
+            LOGGER.warn("Unsupported WorldEdit property adapter layout in {}", node.name);
         }
         ClassWriter wr = new PluginClassWriter(ClassWriter.COMPUTE_MAXS);
         node.accept(wr);
