@@ -10,6 +10,7 @@ on:
         options:
           - build
           - acceptance
+          - integration
           - compatibility
           - benchmark
           - benchmark-reverse
@@ -52,9 +53,9 @@ jobs:
       id: select
       env:
         SUITE: >-
-          ${{ (github.event_name == 'push' && github.event.before == 'f020e1412d2b488a64128b603bae3b2b6419e26c' && contains(github.event.head_commit.message, 'Verify-Server: ephemeral')) && 'compatibility' || inputs.suite || 'build' }}
+          ${{ (github.event_name == 'push' && github.event.before == '1adf48b984baf4de9a0d92d59ca233915623dd35' && contains(github.event.head_commit.message, 'Verify-Server: ephemeral')) && 'integration' || inputs.suite || 'build' }}
         ACCEPT_EULA: >-
-          ${{ (github.event_name == 'push' && github.event.before == 'f020e1412d2b488a64128b603bae3b2b6419e26c' && contains(github.event.head_commit.message, 'Verify-Server: ephemeral')) || inputs.accept_eula }}
+          ${{ (github.event_name == 'push' && github.event.before == '1adf48b984baf4de9a0d92d59ca233915623dd35' && contains(github.event.head_commit.message, 'Verify-Server: ephemeral')) || inputs.accept_eula }}
       run: |
         python3 - <<'PY'
         import json
@@ -65,9 +66,10 @@ jobs:
                       "terrain", "biomes", "client", "stream", "soak"]
         if suite != "build" and os.environ["ACCEPT_EULA"] != "true":
             raise SystemExit("Server checks require explicit acceptance of https://aka.ms/MinecraftEULA")
-        if suite not in acceptance + ["build", "acceptance", "tickets", "wide-tickets", "profile", "tune"]:
+        if suite not in acceptance + ["build", "acceptance", "integration", "tickets", "wide-tickets", "profile", "tune"]:
             raise SystemExit("Unknown test suite")
-        selected = acceptance if suite == "acceptance" else [] if suite == "build" else [suite]
+        groups = {"build": [], "integration": ["compatibility", "client"], "acceptance": acceptance}
+        selected = groups.get(suite, [suite])
         jobs = [dict(suite=name,
                      original=name in {"compatibility", "benchmark", "players", "terrain", "biomes",
                                        "players-reverse", "benchmark-reverse"},

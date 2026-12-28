@@ -21,7 +21,9 @@ public final class ChunkClient {
     private static final BlockPos LIT = new BlockPos(0, -56, 0);
     private static final ResourceLocation FIR = ResourceLocation.parse("biomesoplenty:fir_log");
     private static final ResourceLocation BIOME = ResourceLocation.parse("biomesoplenty:scrubland");
-    private static final BlockPos PLAYER = new BlockPos(8, -60, 8);
+    private static final ResourceLocation BOAT = ResourceLocation.parse("biomesoplenty:boat");
+    private static final ResourceLocation PINE = ResourceLocation.parse("biomesoplenty:pine_boat");
+    private static final boolean CANCELLED = Boolean.parseBoolean(System.getenv("PROBE_CANCEL_MOUNT"));
     private boolean joined;
     private int age;
     private int stable;
@@ -61,11 +63,17 @@ public final class ChunkClient {
         var name = BuiltInRegistries.BLOCK.getKey(block.getBlock());
         var biome = world.getChunkAt(LOG).getNoiseBiome(-1, -14, -1).unwrapKey().orElseThrow().location();
         int light = world.getBrightness(LightLayer.BLOCK, LIT);
+        var vehicle = client.player.getVehicle();
+        boolean mounted = vehicle instanceof net.minecraft.world.entity.vehicle.Boat boat
+                && BOAT.equals(BuiltInRegistries.ENTITY_TYPE.getKey(boat.getType()))
+                && PINE.equals(BuiltInRegistries.ITEM.getKey(boat.getDropItem()));
         boolean matches = FIR.equals(name) && block.getValue(RotatedPillarBlock.AXIS) == Direction.Axis.X
-                && BIOME.equals(biome) && light == 14 && client.player.blockPosition().equals(PLAYER);
-        if (age % 200 == 0) System.out.println("NEOCLIENT SAMPLE " + client.player.blockPosition() + " " + block + " " + biome + " " + light);
+                && BIOME.equals(biome) && light == 14 && client.player.distanceToSqr(8.5, -60, 8.5) <= 4
+                && (CANCELLED ? vehicle == null : mounted);
+        if (age % 200 == 0) System.out.println("NEOCLIENT SAMPLE " + client.player.blockPosition() + " " + block + " " + biome + " " + light + " vehicle=" + vehicle);
         stable = matches ? stable + 1 : 0;
         if (stable == 20) {
+            System.out.println("NEOCLIENT SESSION " + client.player.getUUID() + " " + (vehicle == null ? "none" : vehicle.getUUID()));
             System.out.println("NEOCLIENT VERIFIED " + name + " " + biome + " light=" + light);
             client.stop();
         }

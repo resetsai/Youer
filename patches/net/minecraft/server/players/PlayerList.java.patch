@@ -196,7 +196,7 @@
          servergamepacketlistenerimpl.send(new ClientboundUpdateRecipesPacket(this.server.getRecipeManager().getOrderedRecipes()));
          this.sendPlayerPermissionLevel(p_11263_);
          p_11263_.getStats().markAllDirty();
-@@ -214,25 +_,98 @@
+@@ -214,57 +_,163 @@
              mutablecomponent = Component.translatable("multiplayer.player.joined.renamed", p_11263_.getDisplayName(), s);
          }
  
@@ -290,32 +290,40 @@
 +        this.sendLevelInfo(p_11263_, serverlevel1);
 +
          this.sendActivePlayerEffects(p_11263_);
-         if (optional1.isPresent() && optional1.get().contains("RootVehicle", 10)) {
-             CompoundTag compoundtag = optional1.get().getCompound("RootVehicle");
-+            net.minecraft.server.level.ServerLevel finalServerlevel = serverlevel1;
-             Entity entity = EntityType.loadEntityRecursive(
+-        if (optional1.isPresent() && optional1.get().contains("RootVehicle", 10)) {
+-            CompoundTag compoundtag = optional1.get().getCompound("RootVehicle");
+-            Entity entity = EntityType.loadEntityRecursive(
 -                compoundtag.getCompound("Entity"), serverlevel1, p_215603_ -> !serverlevel1.addWithUUID(p_215603_) ? null : p_215603_
-+                compoundtag.getCompound("Entity"), serverlevel1, p_215603_ -> {
-+                        p_215603_.spawnReason = org.bukkit.event.entity.CreatureSpawnEvent.SpawnReason.MOUNT; // Paper - Entity#getEntitySpawnReason
-+                        return !finalServerlevel.addWithUUID(p_215603_) ? null : p_215603_;
-+                    }
-             );
-             if (entity != null) {
-                 UUID uuid;
-@@ -255,16 +_,87 @@
- 
-                 if (!p_11263_.isPassenger()) {
-                     LOGGER.warn("Couldn't reattach entity to player");
+-            );
+-            if (entity != null) {
+-                UUID uuid;
+-                if (compoundtag.hasUUID("Attach")) {
+-                    uuid = compoundtag.getUUID("Attach");
+-                } else {
+-                    uuid = null;
+-                }
+-
+-                if (entity.getUUID().equals(uuid)) {
+-                    p_11263_.startRiding(entity, true);
+-                } else {
+-                    for (Entity entity1 : entity.getIndirectPassengers()) {
+-                        if (entity1.getUUID().equals(uuid)) {
+-                            p_11263_.startRiding(entity1, true);
+-                            break;
+-                        }
+-                    }
+-                }
+-
+-                if (!p_11263_.isPassenger()) {
+-                    LOGGER.warn("Couldn't reattach entity to player");
 -                    entity.discard();
-+                    entity.discard(null); // CraftBukkit - add Bukkit remove cause
- 
-                     for (Entity entity2 : entity.getIndirectPassengers()) {
+-
+-                    for (Entity entity2 : entity.getIndirectPassengers()) {
 -                        entity2.discard();
-+                        entity2.discard(null); // CraftBukkit - add Bukkit remove cause
-                     }
-                 }
-             }
-         }
+-                    }
+-                }
+-            }
+-        }
  
          p_11263_.initInventoryMenu();
 +        // Paper start - Configurable player collision; Add to collideRule team if needed
