@@ -45,3 +45,16 @@ def install_releases(root):
     download("https://cdn.modrinth.com/data/fALzjamp/versions/P3y2MXnd/Chunky-Bukkit-1.4.40.jar",
              root / "plugins/Chunky.jar",
              "2a5477fc80f71012e15ade1ce34dbeb836e17623b28db112492c0f1443c09721")
+
+
+def install_biomes(root):
+    base = "https://cdn.modrinth.com/data/"
+    for path, digest in (
+        ("kkmrDlKT/versions/6e8GCrLb/TerraBlender-neoforge-1.21.1-4.1.0.8.jar",
+         "0c49b5ef447a7f09100e9a210888a7347fbda0aa75322063991f6063b25fe3f9"),
+        ("s3dmwKy5/versions/S2TfWrZR/GlitchCore-neoforge-1.21.1-2.1.0.2.jar",
+         "59d2a3fb3d6877e43018fd6a2b199d526074a864276a5f49091409a1cdc62fae"),
+        ("HXF82T3G/versions/BtZKRp69/BiomesOPlenty-neoforge-1.21.1-21.1.0.14.jar",
+         "5f3c8d752c2e0464eca8c9527d8ffe498129fd37a2fe86a266b64c98371763b1"),
+    ):
+        download(base + path, root / "mods" / path.rsplit("/", 1)[1], digest)

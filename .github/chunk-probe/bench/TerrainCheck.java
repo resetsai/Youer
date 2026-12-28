@@ -41,7 +41,12 @@ import net.minecraft.world.level.block.entity.JigsawBlockEntity.JointType;
 
 /** Separate from the timed benchmark. Never touch a live save or tick the sampled terrain. */
 final class TerrainCheck {
-    private static final int[][] CENTERS = {
+    private final boolean withBiomes = Boolean.getBoolean("bench.biomes");
+    private final Set<String> biomeNames = new java.util.TreeSet<>();
+    private final Set<String> blockNames = new java.util.TreeSet<>();
+    private final List<String> lightRows = new ArrayList<>();
+    private boolean settled;
+    private final int[][] CENTERS = {
             {256, 256}, {-256, -256}, {96, -160}, {-32, 192}, {520, -33}, {-97, 4096}
     };
     private final String phase = System.getProperty("bench.phase");
@@ -57,7 +62,7 @@ final class TerrainCheck {
     private ChunkStatus stage;
 
     TerrainCheck() {
-        if (write) {
+        if (write && !withBiomes) {
             checkWrap();
             checkNoise();
             checkTraversal();
@@ -277,6 +282,25 @@ final class TerrainCheck {
         }
     }
 
+    private void selectBiomes(ServerLevel level) {
+        for (String id : List.of("terrablender", "glitchcore", "biomesoplenty")) {
+            if (!net.neoforged.fml.ModList.get().isLoaded(id)) throw new AssertionError("Missing " + id);
+        }
+        // Keep two vanilla coordinates. Search the same disjoint region boundaries
+        // in all JVMs and require four distinct modded surface biome keys.
+        Set<String> found = new HashSet<>();
+        for (int i = 0; i < 2048 && found.size() < 4; ++i) {
+            int x = (33 + i) * 32;
+            int z = -(34 + i % 23) * 32;
+            var key = level.getUncachedNoiseBiome(x * 4 + 2, 18, z * 4 + 2).unwrapKey().orElseThrow().location();
+            if ("biomesoplenty".equals(key.getNamespace()) && found.add(key.toString())) {
+                CENTERS[1 + found.size()] = new int[] {x, z};
+                System.out.println("TERRAIN modded center " + x + " " + z + " " + key);
+            }
+        }
+        if (found.size() != 4) throw new AssertionError("Unexpected modded biome sample " + found);
+    }
+
     private void group() {
         int[] center = CENTERS[index];
         feature = 0;
@@ -325,16 +349,32 @@ final class TerrainCheck {
                 if (index == CENTERS.length) {
                     done = true;
                     if (states != null) states.close();
+                    if (withBiomes) {
+                        if (biomeNames.size() < 4 || blockNames.isEmpty() || lightRows.size() != 150) {
+                            throw new AssertionError("Missing generated biome/block/light evidence");
+                        }
+                        Files.write(Path.of(phase + "-light.tsv"), lightRows, StandardCharsets.UTF_8);
+                        Files.write(Path.of(phase + "-biomes.txt"), biomeNames, StandardCharsets.UTF_8);
+                        Files.write(Path.of(phase + "-blocks.txt"), blockNames, StandardCharsets.UTF_8);
+                        System.out.println("TERRAIN MODS biomes=" + biomeNames.size() + " blocks=" + blockNames.size());
+                    }
                     Files.write(Path.of(phase + ".tsv"), rows, StandardCharsets.UTF_8);
                     System.out.println("TERRAIN PASS " + phase + " samples=" + rows.size());
                     level.getServer().halt(false);
                     return;
                 }
+                if (withBiomes && index == 0) selectBiomes(level);
+                settled = false;
                 group();
                 start(source, write ? ChunkStatus.SURFACE : ChunkStatus.FULL, future, publish);
                 return;
             }
             for (var task : pending) if (!task.isDone()) return;
+            if (withBiomes && stage == ChunkStatus.FULL && !settled) {
+                settled = true;
+                wait = 6;
+                return;
+            }
             for (int i = 0; i < targets.size(); ++i) {
                 ChunkPos pos = targets.get(i);
                 ChunkAccess chunk = pending.get(i).join().orElse(null);
@@ -354,7 +394,7 @@ final class TerrainCheck {
                 // a time and pin the support ring, including the neighbours required for lighting.
                 start(source, ordered && feature < decorated.size() ? ChunkStatus.FEATURES : ChunkStatus.FULL, future, publish);
             } else {
-                if (write && index == 0) checkDensity(level, pending.get(pending.size() / 2).join().orElse(null));
+                if (write && !withBiomes && index == 0) checkDensity(level, pending.get(pending.size() / 2).join().orElse(null));
                 System.out.println("TERRAIN group=" + index + " samples=" + rows.size());
                 tickets(source, full, ChunkStatus.FULL, false);
                 pending.clear();
@@ -395,6 +435,11 @@ final class TerrainCheck {
             for (int z = z0; z < z0 + 16; ++z) {
                 for (int x = x0; x < x0 + 16; ++x) {
                     var state = chunk.getBlockState(cursor.set(x, y, z));
+                    if (withBiomes && stage == ChunkStatus.FULL && state != previous) {
+                        var id = net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(state.getBlock());
+                        if ("biomesoplenty".equals(id.getNamespace())) blockNames.add(id.toString());
+                        if (!dump) previous = state;
+                    }
                     if (dump) {
                         if (state != previous) {
                             if (previous != null) emit(previous, count);
@@ -416,11 +461,27 @@ final class TerrainCheck {
             for (int z = z0 >> 2; z < (z0 >> 2) + 4; ++z) {
                 for (int x = x0 >> 2; x < (x0 >> 2) + 4; ++x) {
                     var key = chunk.getNoiseBiome(x, y, z).unwrapKey().orElseThrow().location();
+                    if (withBiomes && stage == ChunkStatus.FULL && "biomesoplenty".equals(key.getNamespace())) {
+                        biomeNames.add(key.toString());
+                    }
                     digest.update((key + "\n").getBytes(StandardCharsets.UTF_8));
                 }
             }
         }
         String biomes = hex(digest);
+        if (withBiomes && stage == ChunkStatus.FULL) {
+            if (!chunk.isLightCorrect()) throw new AssertionError("Incomplete light " + pos);
+            for (int y = chunk.getMinBuildHeight(); y < chunk.getMaxBuildHeight(); y += 4) {
+                for (int z = z0; z < z0 + 16; z += 4) {
+                    for (int x = x0; x < x0 + 16; x += 4) {
+                        cursor.set(x, y, z);
+                        digest.update((byte)level.getBrightness(net.minecraft.world.level.LightLayer.BLOCK, cursor));
+                        digest.update((byte)level.getBrightness(net.minecraft.world.level.LightLayer.SKY, cursor));
+                    }
+                }
+            }
+            lightRows.add(pos.x + "\t" + pos.z + "\t" + hex(digest));
+        }
         List<String> structures = new ArrayList<>();
         var registry = level.registryAccess().registryOrThrow(Registries.STRUCTURE);
         chunk.getAllStarts().forEach((type, start) -> {

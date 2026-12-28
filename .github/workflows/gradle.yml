@@ -93,6 +93,7 @@ jobs:
     - name: Fetch the unmodified Youer baseline (bd845b6c)
       if: >-
         inputs.players || (github.event_name == 'push' && contains(github.event.head_commit.message, 'Player-Server: ephemeral')) ||
+        (github.event_name == 'push' && contains(github.event.head_commit.message, 'Biome-Server: ephemeral')) ||
         inputs.terrain || (github.event_name == 'push' && contains(github.event.head_commit.message, 'Terrain-Server: ephemeral')) ||
         inputs.test_server || (github.event_name == 'push' && contains(github.event.head_commit.message, 'Test-Server: ephemeral')) ||
         inputs.benchmark || (github.event_name == 'push' && contains(github.event.head_commit.message, 'Benchmark-Server: ephemeral'))
@@ -249,27 +250,22 @@ jobs:
         name: chunk-terrain
         path: terrain-results
 
-    - name: Fetch the verified generation baseline
+    - name: Check TerraBlender and Biomes O' Plenty over two restarts
       if: >-
-        github.event_name == 'push' && contains(github.event.head_commit.message, 'Generation-Pair: ephemeral')
-      uses: actions/download-artifact@v5
-      with:
-        name: Youer-1.21.1-server
-        github-token: ${{ github.token }}
-        run-id: 52207181351
-        path: ${{ runner.temp }}/control
-
-    - name: Measure terrain generation in alternating JVM order
-      if: >-
-        github.event_name == 'push' && contains(github.event.head_commit.message, 'Generation-Pair: ephemeral')
-      env:
-        CONTROL_SHA: 8006d10504062e7c88d92f74439c0c0c0cedcc19
-      timeout-minutes: 65
+        inputs.terrain || (github.event_name == 'push' && contains(github.event.head_commit.message, 'Biome-Server: ephemeral'))
+      timeout-minutes: 45
       run: |
         ./gradlew --no-configuration-cache -I .github/chunk-probe/probe.gradle :youer:chunkBenchmarkJar
-        python3 -u .github/scripts/benchmark_chunks.py --accept-eula \
+        python3 -u .github/scripts/check_modded_terrain.py --accept-eula \
           --youer projects/youer/build/libs/*-server.jar --fixtures projects/youer/build/benchmark \
-          --control "$RUNNER_TEMP/control" --pairs 4 --drivers neo --servers youer --support --generation --side 10 --rounds 7
+          --original "$RUNNER_TEMP/original"
+
+    - name: Preserve modded terrain samples
+      if: always() && hashFiles('biome-results/*.tsv') != ''
+      uses: actions/upload-artifact@v6
+      with:
+        name: chunk-biomes
+        path: biome-results
 
     - name: Profile six-player tracking and chunk workloads with JFR
       if: >-
