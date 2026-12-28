@@ -2,7 +2,6 @@ package org.spigotmc;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.MinecraftServer;
-import net.minecraft.server.level.ServerChunkCache;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.ExperienceOrb;
 import net.minecraft.world.entity.FlyingMob;
@@ -50,8 +49,6 @@ public class ActivationRange
         ANIMAL,
         RAIDER,
         MISC;
-
-        AABB boundingBox = new AABB( 0, 0, 0, 0, 0, 0 );
     }
     // Paper start
 
@@ -99,7 +96,13 @@ public class ActivationRange
         return type == ALL_ENTITIES && predicate == ACCEPT_ALL;
     }
 
-    static AABB maxBB = new AABB( 0, 0, 0, 0, 0, 0 );
+    private static final ThreadLocal<ActivationPass> SCRATCH = ThreadLocal.withInitial(ActivationPass::new);
+
+    private static final class ActivationPass {
+        private final int[] ranges = new int[ActivationType.values().length];
+        private final java.util.ArrayList<Entity> nearby = new java.util.ArrayList<>(256);
+        private boolean borrowed;
+    }
 
     /**
      * Initializes an entities type on construction to specify what group this
@@ -187,7 +190,6 @@ public class ActivationRange
         world.wakeupInactiveRemainingVillagers = Math.min(world.wakeupInactiveRemainingVillagers + 1, world.spigotConfig.wakeUpInactiveVillagers);
         world.wakeupInactiveRemainingMonsters = Math.min(world.wakeupInactiveRemainingMonsters + 1, world.spigotConfig.wakeUpInactiveMonsters);
         world.wakeupInactiveRemainingFlying = Math.min(world.wakeupInactiveRemainingFlying + 1, world.spigotConfig.wakeUpInactiveFlying);
-        final ServerChunkCache chunkProvider = (ServerChunkCache) world.getChunkSource();
         // Paper end
 
         int maxRange = Math.max( monsterActivationRange, animalActivationRange );
@@ -200,66 +202,62 @@ public class ActivationRange
         // Paper end
         maxRange = Math.min( ( world.spigotConfig.simulationDistance << 4 ) - 8, maxRange );
 
-        // One scratch list per activation pass keeps nested world ticks independent.
-        java.util.ArrayList<Entity> entities = new java.util.ArrayList<>();
-        for ( Player player : world.players() )
-        {
-            player.activatedTick = MinecraftServer.currentTick;
-            if ( world.spigotConfig.ignoreSpectatorActivation && player.isSpectator() )
-            {
-                continue;
-            }
+        if (world.players().isEmpty()) return;
+        ActivationPass pass = SCRATCH.get();
+        if (pass.borrowed) pass = new ActivationPass();
+        pass.borrowed = true;
+        int largest = 0;
+        var entities = pass.nearby;
+        try {
+            int[] ranges = pass.ranges;
+            ranges[ActivationType.MISC.ordinal()] = miscActivationRange;
+            ranges[ActivationType.RAIDER.ordinal()] = raiderActivationRange;
+            ranges[ActivationType.ANIMAL.ordinal()] = animalActivationRange;
+            ranges[ActivationType.MONSTER.ordinal()] = monsterActivationRange;
+            ranges[ActivationType.WATER.ordinal()] = waterActivationRange;
+            ranges[ActivationType.FLYING_MONSTER.ordinal()] = flyingActivationRange;
+            ranges[ActivationType.VILLAGER.ordinal()] = villagerActivationRange;
 
-            if (!player.level().purpurConfig.idleTimeoutTickNearbyEntities && player.isAfk()) continue; // Purpur
+            for (Player player : world.players()) {
+                player.activatedTick = MinecraftServer.currentTick;
+                if (world.spigotConfig.ignoreSpectatorActivation && player.isSpectator()) continue;
+                if (!player.level().purpurConfig.idleTimeoutTickNearbyEntities && player.isAfk()) continue;
 
-            // Paper start
-            int worldHeight = world.getHeight();
-            ActivationRange.maxBB = player.getBoundingBox().inflate( maxRange, worldHeight, maxRange );
-            ActivationType.MISC.boundingBox = player.getBoundingBox().inflate( miscActivationRange, worldHeight, miscActivationRange );
-            ActivationType.RAIDER.boundingBox = player.getBoundingBox().inflate( raiderActivationRange, worldHeight, raiderActivationRange );
-            ActivationType.ANIMAL.boundingBox = player.getBoundingBox().inflate( animalActivationRange, worldHeight, animalActivationRange );
-            ActivationType.MONSTER.boundingBox = player.getBoundingBox().inflate( monsterActivationRange, worldHeight, monsterActivationRange );
-            ActivationType.WATER.boundingBox = player.getBoundingBox().inflate( waterActivationRange, worldHeight, waterActivationRange );
-            ActivationType.FLYING_MONSTER.boundingBox = player.getBoundingBox().inflate( flyingActivationRange, worldHeight, flyingActivationRange );
-            ActivationType.VILLAGER.boundingBox = player.getBoundingBox().inflate( villagerActivationRange, worldHeight, villagerActivationRange );
-            // Paper end
-
-            // Paper start
-            entities.clear();
-            world.getEntities(ALL_ENTITIES, ActivationRange.maxBB, ACCEPT_ALL, entities);
-            boolean tickMarkers = world.paperConfig().entities.markers.tick; // Paper - Configurable marker ticking
-            for (Entity entity : entities) {
-                // Paper start - Configurable marker ticking
-                if (!tickMarkers && entity instanceof net.minecraft.world.entity.Marker) {
-                    continue;
+                int height = world.getHeight();
+                AABB bounds = player.getBoundingBox();
+                entities.clear();
+                world.getEntities(ALL_ENTITIES, bounds.inflate(maxRange, height, maxRange), ACCEPT_ALL, entities);
+                largest = Math.max(largest, entities.size());
+                boolean tickMarkers = world.paperConfig().entities.markers.tick;
+                for (int i = 0; i < entities.size(); ++i) {
+                    Entity entity = entities.get(i);
+                    if (!tickMarkers && entity instanceof net.minecraft.world.entity.Marker) continue;
+                    activateEntity(entity, bounds, height, ranges);
                 }
-                // Paper end - Configurable marker ticking
-                ActivationRange.activateEntity(entity);
-
             }
-            // Paper end
+        } finally {
+            // No entity, world or oversized event buffer survives this pass.
+            if (Math.max(largest, entities.size()) > 16384 && SCRATCH.get() == pass) SCRATCH.remove();
+            entities.clear();
+            pass.borrowed = false;
         }
-        //MinecraftTimings.entityActivationCheckTimer.stopTiming(); // Purpur
     }
 
     /**
      * Checks for the activation state of all entities in this chunk.
      *
      */
-    private static void activateEntity(Entity entity)
-    {
-        if ( MinecraftServer.currentTick > entity.activatedTick )
-        {
-            if ( entity.defaultActivationState )
-            {
-                entity.activatedTick = MinecraftServer.currentTick;
-                return;
-            }
-            if ( entity.activationType.boundingBox.intersects( entity.getBoundingBox() ) )
-            {
-                entity.activatedTick = MinecraftServer.currentTick;
-            }
+    private static void activateEntity(Entity entity, AABB player, int height, int[] ranges) {
+        if (MinecraftServer.currentTick <= entity.activatedTick) return;
+        if (!entity.defaultActivationState) {
+            int r = ranges[entity.activationType.ordinal()];
+            AABB box = entity.getBoundingBox();
+            // The AABB constructor normalizes inverted bounds for negative configured ranges.
+            if (r < 0 ? !player.inflate(r, height, r).intersects(box)
+                    : !box.intersects(player.minX - r, player.minY - height, player.minZ - r,
+                                      player.maxX + r, player.maxY + height, player.maxZ + r)) return;
         }
+        entity.activatedTick = MinecraftServer.currentTick;
     }
 
     /**

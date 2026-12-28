@@ -216,6 +216,26 @@ jobs:
           --original "$RUNNER_TEMP/original" --fixed "$RUNNER_TEMP/fixed" \
           --servers youer paper purpur neoforge fixed original --original-neo-only --rounds 7 --side 10 --matched --direct --support --resident --reverse
 
+    - name: Fetch the verified tracking baseline
+      if: >-
+        github.event_name == 'push' && contains(github.event.head_commit.message, 'Pair-Server: ephemeral')
+      uses: actions/download-artifact@v5
+      with:
+        name: Youer-1.21.1-server
+        github-token: ${{ github.token }}
+        run-id: 52220840159
+        path: ${{ runner.temp }}/control
+
+    - name: Measure player paths in alternating JVM order
+      if: >-
+        github.event_name == 'push' && contains(github.event.head_commit.message, 'Pair-Server: ephemeral')
+      timeout-minutes: 65
+      run: |
+        ./gradlew --no-configuration-cache -I .github/chunk-probe/probe.gradle :youer:chunkBenchmarkJar
+        python3 -u .github/scripts/check_players.py --accept-eula \
+          --youer projects/youer/build/libs/*-server.jar --fixtures projects/youer/build/benchmark \
+          --control "$RUNNER_TEMP/control" --pairs 4 --drivers bukkit
+
     - name: Check entity tracking and tick cost with six loopback players
       if: >-
         inputs.players || (github.event_name == 'push' && contains(github.event.head_commit.message, 'Player-Server: ephemeral'))

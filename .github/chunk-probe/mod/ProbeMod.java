@@ -837,6 +837,14 @@ public final class ProbeMod {
             return;
         }
         if (!event.getPlayer().getGameProfile().getName().equals("ChunkCI")) return;
+        if (watchers.isEmpty()) {
+            var inv = event.getPlayer().getInventory();
+            int slot = 0;
+            for (var part : java.util.List.of(inv.items, inv.armor, inv.offhand)) {
+                for (var item : part) if (inv.getItem(slot++) != item) throw new AssertionError("Inventory slot " + slot);
+            }
+            if (!inv.getItem(slot).isEmpty()) throw new AssertionError("Out of range inventory");
+        }
         long key = event.getPos().toLong();
         if (!event.getLevel().getServer().isSameThread()) mark("FAIL watch thread");
         if (event instanceof net.neoforged.neoforge.event.level.ChunkWatchEvent.Watch) {
@@ -2191,7 +2199,36 @@ public final class ProbeMod {
             return;
         }
         if (alone.calls != 1 || !manager.shouldForceTicks(pos.toLong())) throw new AssertionError("Failed to wake idle actor");
-        alone.discard();
+        var lookup = ((ca.spottedleaf.moonrise.patches.chunk_system.level.ChunkSystemServerLevel)(Object)level)
+                .moonrise$getEntityLookup();
+        var before = lookup.getAll();
+        if (before != lookup.getAll()) throw new AssertionError("Rebuilt unchanged entity snapshot");
+        java.util.Arrays.fill(lookup.getAllCopy(), null);
+        TickActor replacement = new TickActor(level);
+        replacement.setPos(alone.position());
+        boolean found = false;
+        for (var entry : before) {
+            if (entry == null || entry == replacement) throw new AssertionError("Mutated snapshot");
+            if (entry == alone) {
+                found = true;
+                alone.discard();
+                if (!level.addFreshEntity(replacement)) throw new AssertionError("Could not replace idle actor");
+            }
+        }
+        var after = lookup.getAll();
+        if (!found || before == after || after != lookup.getAll()) throw new AssertionError("Snapshot replacement");
+        boolean oldActor = false, newActor = false;
+        for (var entry : before) {
+            if (entry == replacement) throw new AssertionError("Old iterator exposed replacement");
+            oldActor |= entry == alone;
+        }
+        for (var entry : after) {
+            if (entry == alone) throw new AssertionError("Removed actor remained accessible");
+            newActor |= entry == replacement;
+        }
+        if (!oldActor || !newActor) throw new AssertionError("Lost actor across snapshot invalidation");
+        replacement.discard();
+        if (lookup.getAll() == after) throw new AssertionError("Snapshot not invalidated on removal");
         alone = null;
         source.removeRegionTicket(force, pos, 2, -1401, true);
         source.removeRegionTicket(normal, pos, 2, BlockPos.ZERO, false);

@@ -29,7 +29,6 @@ import java.util.Arrays;
 import java.util.Iterator;
 import java.util.List;
 import java.util.NoSuchElementException;
-import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
@@ -52,6 +51,8 @@ public abstract class EntityLookup implements LevelEntityGetter<Entity> {
     protected final ConcurrentLong2ReferenceChainedHashTable<Entity> entityById = new ConcurrentLong2ReferenceChainedHashTable<>();
     protected final ConcurrentHashMap<UUID, Entity> entityByUUID = new ConcurrentHashMap<>();
     protected final EntityList accessibleEntities = new EntityList();
+    // Guarded by accessibleEntities. Existing iterators keep their old, private array on mutation.
+    private ArrayIterable<Entity> accessibleSnapshot;
 
     // Tracking callbacks can move observers, including observers in the very
     // slice whose entity array is being walked. Queue the existing tracker
@@ -202,12 +203,12 @@ public abstract class EntityLookup implements LevelEntityGetter<Entity> {
     @Override
     public Iterable<Entity> getAll() {
         synchronized (this.accessibleEntities) {
-            final int len = this.accessibleEntities.size();
-            final Entity[] cpy = Arrays.copyOf(this.accessibleEntities.getRawData(), len, Entity[].class);
-
-            Objects.checkFromToIndex(0, len, cpy.length);
-
-            return new ArrayIterable<>(cpy, 0, len);
+            if (this.accessibleSnapshot == null) {
+                final int size = this.accessibleEntities.size();
+                final Entity[] entities = Arrays.copyOf(this.accessibleEntities.getRawData(), size, Entity[].class);
+                this.accessibleSnapshot = new ArrayIterable<>(entities, 0, size);
+            }
+            return this.accessibleSnapshot;
         }
     }
 
@@ -303,6 +304,7 @@ public abstract class EntityLookup implements LevelEntityGetter<Entity> {
                             EntityLookup.this.entityStartLoaded(entity);
                             synchronized (this.accessibleEntities) {
                                 this.accessibleEntities.add(entity);
+                                this.accessibleSnapshot = null;
                             }
                             if (EntityLookup.this.worldCallback != null) {
                                 EntityLookup.this.worldCallback.onTrackingStart(entity);
@@ -328,6 +330,7 @@ public abstract class EntityLookup implements LevelEntityGetter<Entity> {
                             EntityLookup.this.entityEndLoaded(entity);
                             synchronized (this.accessibleEntities) {
                                 this.accessibleEntities.remove(entity);
+                                this.accessibleSnapshot = null;
                             }
                             if (EntityLookup.this.worldCallback != null) {
                                 EntityLookup.this.worldCallback.onTrackingEnd(entity);
