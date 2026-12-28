@@ -154,7 +154,7 @@ def main():
                 root = Path(directory) / "server"
                 launch, jar = install(root, flavor, "neo", args)
                 if label == "transform":
-                    shutil.copyfile(args.fixtures / "BukkitBenchmark.jar", root / "plugins/BukkitBenchmark.jar")
+                    shutil.copyfile(args.fixtures / "ShipwreckProbe.jar", root / "plugins/ShipwreckProbe.jar")
                 item = summary[label] = {"binary": jar, "settings": settings}
                 for phase in ("write", "read"):
                     rows = run(root, launch, flavor, phase, args, settings, terrain=True)
@@ -221,6 +221,8 @@ def main():
                             raise AssertionError("Unexpected post-processing difference " + label)
                         if label == "neoforge":
                             for candidate in ("youer", "worker1", "parallel", "transform"):
+                                if candidate not in values:
+                                    continue  # The failed trial already has an error of its own.
                                 delta = {k for k in values[label] if k.startswith("full/")
                                          and values[label][k][3] != values[candidate][k][3]}
                                 if delta:

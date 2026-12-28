@@ -242,11 +242,15 @@ public final class ProbeMod {
                         player.serverLevel()).moonrise$getPlayerChunkLoader();
                 // Advance the returned loader before the first Bukkit send event unwinds.
                 // Allow the normal per-player rate limiter to refill between attempts.
-                for (int i = 0; i < 40 && !loader.isChunkSent(player, 8, 8); ++i) {
-                    java.util.concurrent.locks.LockSupport.parkNanos(1_000_000L);
+                // The default 100 loads/s must admit the 3x3 neighbourhood
+                // (including earlier equal-distance entries), not only the center.
+                long until = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(1);
+                while (!loader.isChunkSent(player, 8, 8) && System.nanoTime() < until) {
+                    java.util.concurrent.locks.LockSupport.parkNanos(5_000_000L);
                     loader.tick();
                 }
-                if (!loader.isChunkSent(player, 8, 8)) mark("FAIL missing nested delivery");
+                if (!loader.isChunkSent(player, 8, 8)) mark("FAIL missing nested delivery "
+                        + player.serverLevel().players().contains(player) + "/" + player.getBukkitEntity().getSentChunkKeys().size());
             }
             if (event.getEntity().getGameProfile().getName().equals("WarpCI")) {
                 mark(playerTransfers == 2 && event.getFrom().equals(Level.OVERWORLD)
