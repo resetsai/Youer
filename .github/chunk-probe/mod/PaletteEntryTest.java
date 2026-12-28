@@ -2,7 +2,11 @@ package ci.modprobe;
 
 import com.mohistmc.youer.chunk.SectionPalettes;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.NbtOps;
+import net.minecraft.nbt.NbtUtils;
+import net.minecraft.nbt.StringTag;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
@@ -31,7 +35,58 @@ final class PaletteEntryTest {
         }
     }
 
-    static void verify() {
+    // Independent disk oracle for the first-use ordering below. This does
+    // not call pack(), the block codec or SimpleBitStorage.
+    private static CompoundTag expected(ListTag entries, int size, int minimumBits) {
+        var result = new CompoundTag();
+        result.put("palette", entries);
+        int count = entries.size();
+        if (count > 1) {
+            int bits = Math.max(minimumBits, Integer.SIZE - Integer.numberOfLeadingZeros(count - 1));
+            int values = 64 / bits;
+            long[] words = new long[(size + values - 1) / values];
+            for (int i = 0; i < size; ++i) {
+                words[i / values] |= (long)(i % count) << ((i % values) * bits);
+            }
+            result.putLongArray("data", words);
+        }
+        return result;
+    }
+
+    private static void globalSections(ServerLevel level) {
+        var ids = Block.BLOCK_STATE_REGISTRY;
+        var blocks = new PalettedContainer<>(ids, Blocks.AIR.defaultBlockState(), PalettedContainer.Strategy.SECTION_STATES);
+        // Keep global storage after returning to a small local or single-value output.
+        for (int count : new int[]{4096, 257, 256, 2, 1}) {
+            var entries = new ListTag();
+            for (int i = 0; i < 4096; ++i) {
+                var state = ids.byId(ids.size() - 1 - i % count);
+                blocks.getAndSet(i & 15, i >>> 8, i >>> 4 & 15, state);
+                if (i < count) entries.add(NbtUtils.writeBlockState(state));
+            }
+            if (!expected(entries, 4096, 4).equals(SectionPalettes.writeBlocks(blocks))) {
+                throw new AssertionError("Global block section, distinct states " + count);
+            }
+        }
+        var registry = level.registryAccess().registryOrThrow(net.minecraft.core.registries.Registries.BIOME);
+        var holders = registry.asHolderIdMap();
+        var biomes = new PalettedContainer<>(holders, holders.byId(0), PalettedContainer.Strategy.SECTION_BIOMES);
+        for (int count : new int[]{Math.min(64, holders.size()), 9, 3, 1}) {
+            var entries = new ListTag();
+            for (int i = 0; i < 64; ++i) {
+                var holder = holders.byId(holders.size() - 1 - i % count);
+                biomes.getAndSet(i & 3, i >>> 4, i >>> 2 & 3, holder);
+                if (i < count) entries.add(StringTag.valueOf(holder.unwrapKey().orElseThrow().location().toString()));
+            }
+            if (!expected(entries, 64, 1).equals(SectionPalettes.writeBiomes(registry, biomes))) {
+                throw new AssertionError("Global biome section, distinct biomes " + count);
+            }
+        }
+        System.out.println("CHUNK_PROBE GLOBAL_PALETTE blocks=4096 biomes=" + Math.min(64, holders.size()));
+    }
+
+    static void verify(ServerLevel level) {
+        globalSections(level);
         check(Blocks.AIR.defaultBlockState(), true);
         check(Blocks.STONE.defaultBlockState(), true);
         // Both names map to the same primary slot. Exercise displacement and return.

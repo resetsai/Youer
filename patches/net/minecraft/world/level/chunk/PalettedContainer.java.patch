@@ -44,7 +44,7 @@
      private static <T> DataResult<PalettedContainer<T>> unpack(
          IdMap<T> p_188068_, PalettedContainer.Strategy p_188069_, PalettedContainerRO.PackedData<T> p_238258_
      ) {
-@@ -231,27 +_,85 @@
+@@ -231,27 +_,93 @@
      public PalettedContainerRO.PackedData<T> pack(IdMap<T> p_188065_, PalettedContainer.Strategy p_188066_) {
 +        var saved = this.youer$packForSave(p_188065_, p_188066_);
 +        return new PalettedContainerRO.PackedData<>(saved.entries(),
@@ -92,8 +92,11 @@
 +                var ordered = youer$orderedFour(current);
 +                if (ordered != null) return ordered;
 +            }
-+            HashMapPalette<T> hashmappalette = new HashMapPalette<>(p_188065_, bits, this.dummyPaletteResize);
              int i = p_188066_.size();
++            // The temporary palette addresses distinct positions in this section,
++            // even when the input uses the full global registry.
++            int temporaryBits = Math.min(bits, Integer.SIZE - Integer.numberOfLeadingZeros(i - 1));
++            HashMapPalette<T> hashmappalette = new HashMapPalette<>(p_188065_, temporaryBits, this.dummyPaletteResize);
 -            int[] aint = new int[i];
 -            this.data.storage.unpack(aint);
 -            swapPalette(aint, p_198178_ -> hashmappalette.idFor(this.data.palette.valueFor(p_198178_)));
@@ -137,7 +140,12 @@
 +            } else if (j != 0) {
 +                data = new SimpleBitStorage(j, i, aint).getRaw();
 +            }
-+            return new SavedPalette<>(hashmappalette.getEntries(), data);
++            // Temporary IDs are dense in first-use order. Skip the sparse
++            // hash table iterator and its intermediate list growth.
++            int size = hashmappalette.getSize();
++            var entries = new java.util.ArrayList<T>(size);
++            for (int id = 0; id < size; ++id) entries.add(hashmappalette.valueFor(id));
++            return new SavedPalette<>(entries, data);
          } finally {
 +            if (buffer != null) YOUER_SECTION_BUFFER.set(buffer);
              this.release();
