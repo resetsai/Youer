@@ -24,6 +24,33 @@ public final class PaletteCounts {
         return counts;
     }
 
+    /**
+     * Return the number of consecutive IDs in first-use order, or zero when
+     * the palette requires remapping. The first entry must be ID zero.
+     */
+    public static int orderedFour(long[] words, int size) {
+        if (words.length != 256 || size < 1 || size > 16 || (words[0] & 15L) != 0L) return 0;
+        int prefix = 1;
+        long check = -1L;
+        long bias = LOW * 7;
+        for (long word : words) {
+            while ((word & check) != 0L) {
+                // Add in the low three bits of each lane. The sum is at most
+                // 15 and cannot carry into its neighbour. Its high bit marks
+                // low >= (prefix & 7). The ID high bit supplies the other half.
+                long low = (word & (LOW * 7)) + bias;
+                long hits = (prefix < 8 ? word | low : word & low) & (LOW * 8);
+                if (hits == 0L) break;
+                int id = (int)(word >>> (Long.numberOfTrailingZeros(hits) - 3)) & 15;
+                if (id != prefix || prefix >= size) return 0;
+                if (++prefix == 16) return prefix;
+                check = (16L - Integer.highestOneBit(prefix)) * LOW;
+                bias = (8L - (prefix & 7)) * LOW;
+            }
+        }
+        return prefix;
+    }
+
     private static int[] countBlocks(long[] words) {
         int[] counts = new int[16];
         int common = 0, ones = 0, twos = 0, threes = 0;
