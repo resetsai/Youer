@@ -137,7 +137,7 @@
          } else {
              ProtoChunkTicks<Block> protochunkticks = ProtoChunkTicks.load(
                  p_188234_.getList("block_ticks", 10), p_258992_ -> BuiltInRegistries.BLOCK.getOptional(ResourceLocation.tryParse(p_258992_)), p_188233_
-@@ -209,17 +_,36 @@
+@@ -209,17 +_,39 @@
              }
          }
  
@@ -150,6 +150,9 @@
 +
 +        if (p_188234_.contains(net.neoforged.neoforge.attachment.AttachmentHolder.ATTACHMENTS_NBT_KEY, net.minecraft.nbt.Tag.TAG_COMPOUND))
 +            chunkaccess.readAttachmentsFromNBT(p_188231_.registryAccess(), p_188234_.getCompound(net.neoforged.neoforge.attachment.AttachmentHolder.ATTACHMENTS_NBT_KEY));
++        // A serializer has access to the actual chunk. Preserve changes it
++        // made to another attachment or to the Bukkit persistent data.
++        boolean editedDuringLoad = chunkaccess.isUnsaved();
          chunkaccess.setLightCorrect(flag);
 +        // Mod load listeners must observe the restored lighting, including a rejected old layout.
 +        ca.spottedleaf.moonrise.patches.starlight.util.SaveUtil.loadLightHook(p_188231_, p_188233_, p_188234_, chunkaccess);
@@ -180,9 +183,9 @@
          }
  
          if (chunktype == ChunkType.LEVELCHUNK) {
-+            // Restoring light data itself calls setUnsaved. Start observing real
-+            // edits before Load, retaining explicit upgrade and repair requests.
-+            chunkaccess.setUnsaved(!enumset.isEmpty() || p_188234_.getBoolean("shouldSave"));
++            // Restoring light marks even clean chunks dirty. Discard only that
++            // bookkeeping, retaining edits and explicit upgrade/repair requests.
++            chunkaccess.setUnsaved(editedDuringLoad || !enumset.isEmpty() || p_188234_.getBoolean("shouldSave"));
 +            net.neoforged.neoforge.common.NeoForge.EVENT_BUS.post(new net.neoforged.neoforge.event.level.ChunkDataEvent.Load(chunkaccess, p_188234_, chunktype));
              return new ImposterProtoChunk((LevelChunk)chunkaccess, false);
          } else {

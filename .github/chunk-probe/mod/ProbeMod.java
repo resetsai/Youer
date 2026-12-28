@@ -107,6 +107,13 @@ public final class ProbeMod {
                                 throw new IllegalStateException("injected fixture attachment decoder");
                             }
                             if (tag.getBoolean("null")) return null;
+                            if (WRITE && tag.getBoolean("editOnRead") && owner instanceof LevelChunk chunk) {
+                                if (chunk.getPos().x == 132) {
+                                    chunk.setData(TOKEN, 481);
+                                } else {
+                                    chunk.persistentDataContainer.set(COLD_KEY, org.bukkit.persistence.PersistentDataType.INTEGER, 573);
+                                }
+                            }
                             return tag;
                         }
                         public CompoundTag write(CompoundTag value, net.minecraft.core.HolderLookup.Provider provider) {
@@ -589,6 +596,21 @@ public final class ProbeMod {
     }
 
     private void coldFixtures(ServerLevel level) {
+        for (int x = 108; x <= 156; x += 24) {
+            var chunk = level.getChunk(x, COLD_Z);
+            if (WRITE) {
+                if (x != 108) {
+                    var editor = new CompoundTag();
+                    editor.putBoolean("editOnRead", true);
+                    chunk.setData(MUTABLE, editor);
+                }
+            } else if (x == 108 ? chunk.getInhabitedTime() != 7361L
+                    : x == 132 ? !Integer.valueOf(481).equals(chunk.getExistingDataOrNull(TOKEN))
+                    : !Integer.valueOf(573).equals(chunk.persistentDataContainer.get(COLD_KEY, org.bukkit.persistence.PersistentDataType.INTEGER))) {
+                throw new AssertionError("Cold metadata lost after restart " + x);
+            }
+        }
+        if (!WRITE) mark("COLD_METADATA_RESTORED");
         for (int x = 180; x <= 228; x += 24) {
             var lamp = coldLamp(x);
             var pos = new ChunkPos(lamp);
@@ -657,10 +679,31 @@ public final class ProbeMod {
         var scheduler = ((ca.spottedleaf.moonrise.patches.chunk_system.level.ChunkSystemServerLevel)(Object)level)
                 .moonrise$getChunkTaskScheduler();
         var manager = scheduler.chunkHolderManager;
-        for (int x = 180; x <= 228; x += 24) {
+        for (int x = 108; x <= 228; x += 24) {
             if (manager.getChunkHolder(x, COLD_Z) != null) return;
         }
         coldStage = 2;
+        for (int x = 108; x <= 156; x += 24) {
+            var view = scheduler.syncLoadNonFull(x, COLD_Z, ChunkStatus.EMPTY);
+            var holder = manager.getChunkHolder(x, COLD_Z);
+            var chunk = ((net.minecraft.world.level.chunk.ImposterProtoChunk)view).getWrapped();
+            if (x == 108) {
+                var api = chunk.youer$getBukkitChunk();
+                api.setInhabitedTime(api.getInhabitedTime());
+                if (chunk.isUnsaved()) throw new AssertionError("No-op inhabited time dirtied chunk");
+                api.setInhabitedTime(7361L);
+            }
+            if (!chunk.isUnsaved() || holder.isFullChunkReady() || (x != 108
+                    && holder.getLastChunkCompletion().genStatus() != ChunkStatus.EMPTY)) {
+                throw new AssertionError("Missed cold metadata edit " + x + " " + holder.getLastChunkCompletion());
+            }
+            // Let the PDC-only change save naturally on unload.
+            if (x != 156) {
+                var saved = holder.save(false);
+                if (saved == null || !saved.savedChunk()) throw new AssertionError("Skipped cold metadata " + x);
+            }
+        }
+        mark("COLD_METADATA");
         for (int x = 180; x <= 228; x += 24) {
             // LIGHT and FULL share a ticket level. INITIALIZE_LIGHT is
             // the last level that cannot itself request a FULL promotion.

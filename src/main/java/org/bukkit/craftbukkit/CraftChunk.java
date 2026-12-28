@@ -254,7 +254,11 @@ public class CraftChunk implements Chunk {
     public void setInhabitedTime(long ticks) {
         Preconditions.checkArgument(ticks >= 0, "ticks cannot be negative");
 
-        this.getHandle(ChunkStatus.STRUCTURE_STARTS).setInhabitedTime(ticks);
+        ChunkAccess chunk = this.getHandle(ChunkStatus.STRUCTURE_STARTS);
+        if (chunk.getInhabitedTime() != ticks) {
+            chunk.setInhabitedTime(ticks);
+            chunk.setUnsaved(true);
+        }
     }
 
     @Override
