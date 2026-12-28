@@ -144,6 +144,10 @@ public final class ProbeMod {
             if (source != expected || calls != count) throw new AssertionError("Valve source=" + source + " calls=" + calls);
         }
 
+        void visit(Level level, BlockPos center) {
+            getNewLiquid(level, center, level.getBlockState(center));
+        }
+
         void checkSpread(Level level, BlockPos center) {
             if (getSpread(level, center, level.getBlockState(center)).size() != 4) {
                 throw new AssertionError("Wide custom flow lost a direction");
@@ -1582,6 +1586,32 @@ public final class ProbeMod {
                 }
                 fluid.check(level, at, true, 2);
             }
+            var observed = new java.util.ArrayList<BlockPos>();
+            var expected = new java.util.ArrayList<BlockPos>();
+            for (var dir : net.minecraft.core.Direction.Plane.HORIZONTAL) {
+                if (dir.getStepX() != 0) expected.add(at.relative(dir));
+            }
+            java.util.function.Consumer<CreateFluidSourceEvent> changeNext = event -> {
+                if (!expected.contains(event.getPos())) return;
+                observed.add(event.getPos());
+                if (observed.size() == 1) {
+                    // Evict the same coordinate slots while the first callback
+                    // is still using its position and change the next shape.
+                    fluid.visit(level, at.offset(16, 0, 0));
+                    level.setBlock(expected.get(1).below(), stone, 18);
+                }
+            };
+            NeoForge.EVENT_BUS.addListener(changeNext);
+            try {
+                fluid.check(level, at, false, 1);
+                if (!observed.equals(expected.subList(0, 1)) || observed.getFirst().getClass() != BlockPos.class) {
+                    throw new AssertionError("Fluid event changed order or position " + observed);
+                }
+            } finally {
+                NeoForge.EVENT_BUS.unregister(changeNext);
+                level.setBlock(expected.get(1).below(), air, 18);
+            }
+            fluid.check(level, at, true, 2);
             level.setBlock(at.west(), air, 18);
             level.setBlock(at.east(), air, 18);
             level.setBlock(at, valve, 18);

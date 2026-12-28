@@ -165,13 +165,27 @@ jobs:
         mkdir -p "$RUNNER_TEMP/fixed"
         cp projects/youer/build/libs/*-server.jar "$RUNNER_TEMP/fixed/"
 
+    - name: Fetch the verified stream baseline
+      if: >-
+        github.event_name == 'push' && contains(github.event.head_commit.message, 'Stream-Server: ephemeral')
+      uses: actions/download-artifact@v5
+      with:
+        name: Youer-1.21.1-server
+        github-token: ${{ github.token }}
+        run-id: 52216943615
+        path: ${{ runner.temp }}/control
+
     - name: Compare sustained Bukkit reads on the same runner
       if: >-
         inputs.stream || (github.event_name == 'push' && contains(github.event.head_commit.message, 'Stream-Server: ephemeral'))
       timeout-minutes: 90
       run: |
         ./gradlew --no-configuration-cache -I .github/chunk-probe/probe.gradle :youer:chunkBenchmarkJar
-        python3 -u .github/scripts/stream_chunks.py --accept-eula --window 64 \
+        options=()
+        if [[ -d "$RUNNER_TEMP/control" ]]; then
+          options=(--pairs 4 --lifetime ticket --control "$RUNNER_TEMP/control")
+        fi
+        python3 -u .github/scripts/stream_chunks.py --accept-eula --window 64 "${options[@]}" \
           --youer projects/youer/build/libs/*-server.jar --fixtures projects/youer/build/benchmark
 
     - name: Preserve continuous read samples
