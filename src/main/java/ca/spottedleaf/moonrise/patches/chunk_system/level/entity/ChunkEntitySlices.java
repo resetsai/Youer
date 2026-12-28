@@ -29,6 +29,11 @@ import java.util.function.Predicate;
 
 public final class ChunkEntitySlices {
 
+    // Only the unbounded Spigot activation pass supplies this pure predicate.
+    // Generic predicates, including ones supplied by mods, still run after the box test.
+    public static final Predicate<Entity> YOUER_NEEDS_ACTIVATION =
+            entity -> entity.activatedTick < net.minecraft.server.MinecraftServer.currentTick;
+
     public final int minSection;
     public final int maxSection;
     public final int chunkX;
@@ -516,6 +521,18 @@ public final class ChunkEntitySlices {
                 }
 
                 final Entity[] storage = list.storage;
+
+                if (predicate == YOUER_NEEDS_ACTIVATION) {
+                    // Overlapping players often revisit the entire section. An
+                    // entity activated by an earlier player cannot be extended
+                    // by this pass, nor may we shorten a future immunity tick.
+                    for (int i = 0, len = Math.min(storage.length, list.size()); i < len; ++i) {
+                        final Entity entity = storage[i];
+                        if (entity != null && entity != except && YOUER_NEEDS_ACTIVATION.test(entity)
+                                && entity.getBoundingBox().intersects(box)) into.add(entity);
+                    }
+                    continue;
+                }
 
                 for (int i = 0, len = Math.min(storage.length, list.size()); i < len; ++i) {
                     final Entity entity = storage[i];

@@ -65,7 +65,42 @@ final class IndexTest {
         }
     }
 
+    private static void activation(ServerLevel level) {
+        var slices = empty(level);
+        long now = net.minecraft.server.MinecraftServer.currentTick;
+        var left = new ArmorStand(level, 2.5, 65, 3.5);
+        var right = new ArmorStand(level, 12.5, 65, 3.5);
+        var overlap = new ArmorStand(level, 8, 65, 3.5);
+        var immune = new ArmorStand(level, 9.5, 65, 3.5);
+        for (var stand : List.of(left, right, overlap, immune)) {
+            stand.activatedTick = now - 1;
+            slices.addEntity(stand, 4);
+        }
+        immune.activatedTick = now + 17;
+        var first = new AABB(1, 64, 0, 10, 70, 8);
+        var second = new AABB(6, 64, 0, 16, 70, 8);
+        var candidates = new ArrayList<Entity>();
+        slices.getEntitiesWithoutDragonParts(null, first, candidates, ChunkEntitySlices.YOUER_NEEDS_ACTIVATION);
+        if (!candidates.equals(List.of(left, overlap))) throw new AssertionError("First activation range");
+        for (var entity : candidates) entity.activatedTick = now;
+        candidates.clear();
+        slices.getEntitiesWithoutDragonParts(null, second, candidates, ChunkEntitySlices.YOUER_NEEDS_ACTIVATION);
+        if (!candidates.equals(List.of(right)) || immune.activatedTick != now + 17) {
+            throw new AssertionError("Overlapping activation ranges");
+        }
+        candidates.clear();
+        slices.getEntitiesWithoutDragonParts(null, second, candidates, entity -> {
+            if (entity == left) throw new AssertionError("Custom predicate before bounding box");
+            return true;
+        });
+        if (!candidates.equals(List.of(right, overlap, immune))) throw new AssertionError("Generic entity lookup");
+        candidates.clear();
+        slices.getEntitiesWithoutDragonParts(null, second, candidates, null, 2);
+        if (!candidates.equals(List.of(right, overlap))) throw new AssertionError("Limited entity lookup");
+    }
+
     static void verify(ServerLevel level) {
+        activation(level);
         var slices = empty(level);
         var stand = new ArmorStand(level, 5.5, 65.0, 3.5);
         query(slices, null);

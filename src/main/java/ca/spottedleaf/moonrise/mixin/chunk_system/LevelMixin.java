@@ -128,7 +128,8 @@ abstract class LevelMixin implements ChunkSystemLevel, ChunkSystemEntityGetter, 
             final boolean all = org.spigotmc.ActivationRange.youer$isActivationQuery(entityTypeTest, predicate);
             final Class<? extends Entity> base = all || entityTypeTest == null ? null : entityTypeTest.getBaseClass();
             final Predicate<Entity> filter;
-            if (all) filter = null;
+            if (all) filter = limited ? null :
+                    ca.spottedleaf.moonrise.patches.chunk_system.level.entity.ChunkEntitySlices.YOUER_NEEDS_ACTIVATION;
             else if (entityTypeTest == null) filter = (Predicate)predicate;
             else if (predicate == null) filter = obj -> entityTypeTest.tryCast(obj) != null;
             else filter = obj -> {

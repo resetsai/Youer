@@ -53,9 +53,9 @@ jobs:
       id: select
       env:
         SUITE: >-
-          ${{ (github.event_name == 'push' && github.event.before == '216878c4fd36cd88662b5be4b79b2e2c9ef4c1da' && contains(github.event.head_commit.message, 'Verify-Server: ephemeral')) && 'integration' || inputs.suite || 'build' }}
+          ${{ (github.event_name == 'push' && github.event.before == '74e36d3214a4befc0c6bc878c23a027a37563dea' && contains(github.event.head_commit.message, 'Verify-Server: ephemeral')) && 'integration' || inputs.suite || 'build' }}
         ACCEPT_EULA: >-
-          ${{ (github.event_name == 'push' && github.event.before == '216878c4fd36cd88662b5be4b79b2e2c9ef4c1da' && contains(github.event.head_commit.message, 'Verify-Server: ephemeral')) || inputs.accept_eula }}
+          ${{ (github.event_name == 'push' && github.event.before == '74e36d3214a4befc0c6bc878c23a027a37563dea' && contains(github.event.head_commit.message, 'Verify-Server: ephemeral')) || inputs.accept_eula }}
       run: |
         python3 - <<'PY'
         import json
@@ -71,7 +71,7 @@ jobs:
         groups = {"build": [], "integration": ["compatibility", "client"], "acceptance": acceptance}
         selected = groups.get(suite, [suite])
         if suite == "integration" and os.environ["GITHUB_EVENT_NAME"] == "push":
-            selected = ["compatibility","terrain","biomes","pair-generation"]
+            selected = ["compatibility","pair-players"]
         jobs = [dict(suite=name,
                      original=name in {"compatibility", "benchmark", "players", "terrain", "biomes",
                                        "players-reverse", "benchmark-reverse"},
@@ -106,6 +106,20 @@ jobs:
       run: |
         chmod +x ./gradlew
         ./gradlew setup
+
+    - name: Match source lines for the next patch set
+      run: |
+        python3 - <<'PY'
+        import pathlib, zipfile, zlib
+        ranges = {"world/level/biome/Climate":[140,265],"world/level/chunk/LevelChunkSection":[59,150],"world/entity/ai/attributes/AttributeMap":[18,62]}
+        for path in pathlib.Path('.').rglob('base-sources.jar'):
+            with zipfile.ZipFile(path) as archive:
+                for name, (start, end) in ranges.items():
+                    key = f'net/minecraft/{name}.java'
+                    if key not in archive.NameToInfo: continue
+                    rows = archive.read(key).splitlines()[start-1:end]
+                    print('LINES', name.split('/')[-1], start, ''.join(f'{zlib.crc32(line):08x}' for line in rows))
+        PY
 
     - name: Build with Gradle Wrapper
       run: ./gradlew youerJar
@@ -334,7 +348,7 @@ jobs:
           --tune --drivers bukkit neo --support --rounds 5 --side 10
 
     - name: Fetch pinned Youer control 216878c4
-      if: matrix.suite == 'pair-generation'
+      if: matrix.suite == 'pair-players'
       uses: actions/download-artifact@v5
       with:
         name: Youer-1.21.1-server
@@ -342,13 +356,13 @@ jobs:
         run-id: 52301858388
         path: ${{ runner.temp }}/control
 
-    - name: Compare generation on alternating JVMs
-      if: matrix.suite == 'pair-generation'
+    - name: Compare players on alternating JVMs
+      if: matrix.suite == 'pair-players'
       env:
         CONTROL_SHA: 216878c4fd36cd88662b5be4b79b2e2c9ef4c1da
       timeout-minutes: 115
       run: |
-        python3 -u .github/scripts/benchmark_chunks.py --drivers neo --servers youer --support --generation --side 10 --rounds 7 --accept-eula \
+        python3 -u .github/scripts/check_players.py --drivers bukkit --accept-eula \
           --youer projects/youer/build/libs/*-server.jar --fixtures projects/youer/build/benchmark \
           --control "$RUNNER_TEMP/control" --pairs 6
 
