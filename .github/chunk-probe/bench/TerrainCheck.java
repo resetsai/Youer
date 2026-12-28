@@ -45,6 +45,7 @@ final class TerrainCheck {
     private final Set<String> biomeNames = new java.util.TreeSet<>();
     private final Set<String> blockNames = new java.util.TreeSet<>();
     private final List<String> lightRows = new ArrayList<>();
+    private java.io.DataOutputStream lightBytes;
     private boolean settled;
     private final int[][] CENTERS = {
             {256, 256}, {-256, -256}, {96, -160}, {-32, 192}, {520, -33}, {-97, 4096}
@@ -411,6 +412,7 @@ final class TerrainCheck {
                 if (index == CENTERS.length) {
                     done = true;
                     if (states != null) states.close();
+                    if (lightBytes != null) lightBytes.close();
                     if (withBiomes) {
                         if (biomeNames.size() < 4 || blockNames.isEmpty() || lightRows.size() != 150) {
                             throw new AssertionError("Missing generated biome/block/light evidence");
@@ -534,15 +536,27 @@ final class TerrainCheck {
         String biomes = hex(digest);
         if (withBiomes && stage == ChunkStatus.FULL) {
             if (!chunk.isLightCorrect()) throw new AssertionError("Incomplete light " + pos);
-            for (int y = chunk.getMinBuildHeight(); y < chunk.getMaxBuildHeight(); y += 4) {
-                for (int z = z0; z < z0 + 16; z += 4) {
-                    for (int x = x0; x < x0 + 16; x += 4) {
+            if (lightBytes == null) lightBytes = new java.io.DataOutputStream(
+                    new java.util.zip.GZIPOutputStream(Files.newOutputStream(Path.of(phase + "-light.bin.gz"))));
+            byte[] light = new byte[256 * (chunk.getMaxBuildHeight() - chunk.getMinBuildHeight())];
+            int next = 0;
+            for (int y = chunk.getMinBuildHeight(); y < chunk.getMaxBuildHeight(); ++y) {
+                for (int z = z0; z < z0 + 16; ++z) {
+                    for (int x = x0; x < x0 + 16; ++x) {
                         cursor.set(x, y, z);
-                        digest.update((byte)level.getBrightness(net.minecraft.world.level.LightLayer.BLOCK, cursor));
-                        digest.update((byte)level.getBrightness(net.minecraft.world.level.LightLayer.SKY, cursor));
+                        int block = level.getBrightness(net.minecraft.world.level.LightLayer.BLOCK, cursor);
+                        int sky = level.getBrightness(net.minecraft.world.level.LightLayer.SKY, cursor);
+                        if (((block | sky) & ~15) != 0) throw new AssertionError("Invalid light " + cursor);
+                        light[next++] = (byte)(sky << 4 | block);
                     }
                 }
             }
+            lightBytes.writeInt(pos.x);
+            lightBytes.writeInt(pos.z);
+            lightBytes.writeInt(chunk.getMinBuildHeight());
+            lightBytes.writeInt(light.length);
+            lightBytes.write(light);
+            digest.update(light);
             lightRows.add(pos.x + "\t" + pos.z + "\t" + hex(digest));
         }
         List<String> structures = new ArrayList<>();
