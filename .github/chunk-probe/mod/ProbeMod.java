@@ -848,6 +848,7 @@ public final class ProbeMod {
     }
 
     private void save(ChunkDataEvent.Save event) {
+        IncrementalSaveTest.saving(event);
         if (WRITE && event.getChunk().getPos().x == 0 && event.getChunk().getPos().z == 0
                 && event.getLevel() instanceof ServerLevel level && "probe-extra".equals(level.getWorld().getName())) {
             String cause = System.getProperty("youer.probe.rejectExtraSave");
@@ -3193,7 +3194,10 @@ public final class ProbeMod {
             restorePairingRange.run();
             restorePairingRange = null;
         }
-        if (WRITE && event.getLevel() instanceof ServerLevel visible) probeActivationDistance(visible);
+        if (WRITE && event.getLevel() instanceof ServerLevel visible) {
+            probeActivationDistance(visible);
+            IncrementalSaveTest.tick(visible, ProbeMod::mark);
+        }
         if (WRITE && emptyTicks >= 0 && event.getLevel() instanceof ServerLevel idle
                 && "probe-warp".equals(idle.getWorld().getName())) emptyWorld(idle);
         if (coldStage == 1 && event.getLevel() == probedLevel) coldReload(probedLevel);

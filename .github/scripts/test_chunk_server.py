@@ -277,7 +277,8 @@ def boot(root, phase, port, releases, migrate=False):
             or (releases and output.count(f"CHUNK_PROBE WORLDEDIT {phase}") != 1)
             or (releases and output.count(f"CHUNK_PROBE MOD_PROPERTIES {phase}") != 1)
             or (releases and "CHUNK_PROBE TRANSITIONS" not in output)
-            or (releases and phase == "write" and "CHUNK_PROBE GUARDED_COMMANDS" not in output)
+            or (releases and phase == "write" and ("CHUNK_PROBE GUARDED_COMMANDS" not in output
+                                                   or "CHUNK_PROBE MOD INCREMENTAL_SAVE" not in output))
             or (releases and "CHUNK_PROBE COMPOSE" not in output)
             or (releases and "CHUNK_PROBE ENTITY_TASKS" not in output)
             or (releases and "CHUNK_PROBE STALE_TRANSFER" not in output)
@@ -420,6 +421,9 @@ spawn-animals=false
               "youer:\n  lang: en_US\n  show_logo: false\n  check_update: false\n")
         write(root, "youer-config/commands.yml", "worlds:\n  enable: true\n")
         write(root, "bukkit.yml", "settings:\n  allow-end: false\n")
+        if args.releases:
+            write(root, "probe-guard/paper-world.yml",
+                  "_version: 31\nchunks:\n  auto-save-interval: 3\n  max-auto-save-chunks-per-tick: 1\n")
         write(root, "spigot.yml", "world-settings:\n  default:\n    seed-mineshaft: 1919\n    seed-buriedtreasure: 4111\n")
         if args.legacy:
             original = args.legacy

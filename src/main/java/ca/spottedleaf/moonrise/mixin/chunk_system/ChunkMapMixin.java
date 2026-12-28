@@ -240,7 +240,7 @@ abstract class ChunkMapMixin extends ChunkStorage implements ChunkSystemChunkMap
     @Overwrite
     public void processUnloads(final BooleanSupplier shouldKeepTicking) {
         ((ChunkSystemServerLevel)this.level).moonrise$getChunkTaskScheduler().chunkHolderManager.processUnloads();
-        if (!this.level.noSave && !this.level.youerNoSave && this.level.getServer().autosavePeriod > 0) {
+        if (!this.level.noSave && !this.level.youerNoSave && this.level.getServer().youer$canSaveIncrementally()) {
             ((ChunkSystemServerLevel)this.level).moonrise$getChunkTaskScheduler().chunkHolderManager.autoSave();
         }
     }

@@ -211,14 +211,16 @@ public final class NeoForgeHooks implements PlatformHooks {
         return GlobalConfiguration.get().chunkLoadingAdvanced.playerMaxConcurrentChunkGenerates;
     }
 
+    private static final Integer AUTO_SAVE_LIMIT = Integer.getInteger("youer.maxAutoSaveChunksPerTick");
+
     @Override
-    public long configAutoSaveInterval() {
-        return Math.max(1L, net.minecraft.server.MinecraftServer.getServer().autosavePeriod);
+    public long configAutoSaveInterval(final ServerLevel world) {
+        return world.paperConfig().chunks.autoSaveInterval.value();
     }
 
     @Override
-    public int configMaxAutoSavePerTick() {
-        return Integer.getInteger("youer.maxAutoSaveChunksPerTick", 12);
+    public int configMaxAutoSavePerTick(final ServerLevel world) {
+        return AUTO_SAVE_LIMIT == null ? world.paperConfig().chunks.maxAutoSaveChunksPerTick : AUTO_SAVE_LIMIT;
     }
 
     @Override

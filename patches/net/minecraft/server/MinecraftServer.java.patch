@@ -581,8 +581,14 @@
      }
  
      public GameType getDefaultGameType() {
-@@ -539,9 +_,22 @@
+@@ -539,9 +_,28 @@
 +    private boolean youer$savingLevels;
++
++    // tickServer decrements this countdown after the worlds tick. The full
++    // save still owns level metadata, non-FULL holders, players and events.
++    public boolean youer$canSaveIncrementally() {
++        return this.autosavePeriod > 0 && this.ticksUntilAutosave > 1;
++    }
 +
 +    private boolean youer$insideLevelSave() {
 +        if (this.youer$savingLevels) return true;

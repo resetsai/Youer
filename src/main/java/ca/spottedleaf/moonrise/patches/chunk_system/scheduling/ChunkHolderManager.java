@@ -266,11 +266,15 @@ public final class ChunkHolderManager {
     }
 
     public void autoSave() {
-        if (this.world.youer$saveStage != ServerLevel.SaveStage.IDLE) return;
-        final List<NewChunkHolder> reschedule = new ArrayList<>();
+        if (this.world.youer$saveStage != ServerLevel.SaveStage.IDLE || this.autoSaveQueue.isEmpty()) return;
+        final long interval = PlatformHooks.get().configAutoSaveInterval(this.world);
+        if (interval <= 0L) return;
         final long currentTick = this.currentTick;
-        final long maxSaveTime = currentTick - Math.max(1L, PlatformHooks.get().configAutoSaveInterval());
-        final int maxToSave = PlatformHooks.get().configMaxAutoSavePerTick();
+        final long maxSaveTime = currentTick - interval;
+        if (this.autoSaveQueue.first().lastAutoSave > maxSaveTime) return;
+        final int maxToSave = PlatformHooks.get().configMaxAutoSavePerTick(this.world);
+        if (maxToSave <= 0) return;
+        final List<NewChunkHolder> reschedule = new ArrayList<>(Math.min(32, maxToSave));
         for (int autoSaved = 0; autoSaved < maxToSave && !this.autoSaveQueue.isEmpty();) {
             final NewChunkHolder holder = this.autoSaveQueue.first();
 
