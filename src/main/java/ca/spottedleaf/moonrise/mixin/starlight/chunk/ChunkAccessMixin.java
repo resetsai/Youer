@@ -4,24 +4,27 @@ package ca.spottedleaf.moonrise.mixin.starlight.chunk;
 import ca.spottedleaf.moonrise.patches.starlight.chunk.StarlightChunk;
 import ca.spottedleaf.moonrise.patches.starlight.light.SWMRNibbleArray;
 import ca.spottedleaf.moonrise.patches.starlight.light.StarLightEngine;
-import net.minecraft.core.Registry;
-import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.LevelHeightAccessor;
 import net.minecraft.world.level.chunk.ChunkAccess;
-import net.minecraft.world.level.chunk.ImposterProtoChunk;
-import net.minecraft.world.level.chunk.LevelChunkSection;
-import net.minecraft.world.level.chunk.UpgradeData;
-import net.minecraft.world.level.levelgen.blending.BlendingData;
 import net.minecraft.world.level.lighting.ChunkSkyLightSources;
+import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
-import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.Redirect;
-import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 @Mixin(ChunkAccess.class)
 abstract class ChunkAccessMixin implements StarlightChunk {
+
+    @Shadow
+    @Final
+    protected LevelHeightAccessor levelHeightAccessor;
+
+    // A promoted chunk or a restored layer normally receives its final array before
+    // the first read. Do not populate a throwaway array in the base constructor.
+    @Unique
+    private final Object youer$lightInit = new Object();
 
     @Unique
     private volatile SWMRNibbleArray[] blockNibbles;
@@ -35,24 +38,49 @@ abstract class ChunkAccessMixin implements StarlightChunk {
     @Unique
     private volatile boolean[] blockEmptinessMap;
 
+    @Unique
+    private SWMRNibbleArray[] youer$emptyLayer(final boolean sky) {
+        synchronized (this.youer$lightInit) {
+            SWMRNibbleArray[] current = sky ? this.skyNibbles : this.blockNibbles;
+            if (current == null) {
+                current = StarLightEngine.getFilledEmptyLight(this.levelHeightAccessor);
+                if (sky) this.skyNibbles = current;
+                else this.blockNibbles = current;
+            }
+            return current;
+        }
+    }
+
+    @Override
+    public SWMRNibbleArray[] youer$copyForLightLoad(final boolean sky, final int count) {
+        final SWMRNibbleArray[] current = sky ? this.skyNibbles : this.blockNibbles;
+        return current == null ? new SWMRNibbleArray[count] : current.clone();
+    }
+
     @Override
     public SWMRNibbleArray[] starlight$getBlockNibbles() {
-        return this.blockNibbles;
+        final SWMRNibbleArray[] current = this.blockNibbles;
+        return current != null ? current : this.youer$emptyLayer(false);
     }
 
     @Override
     public void starlight$setBlockNibbles(final SWMRNibbleArray[] nibbles) {
-        this.blockNibbles = nibbles;
+        synchronized (this.youer$lightInit) {
+            this.blockNibbles = nibbles;
+        }
     }
 
     @Override
     public SWMRNibbleArray[] starlight$getSkyNibbles() {
-        return this.skyNibbles;
+        final SWMRNibbleArray[] current = this.skyNibbles;
+        return current != null ? current : this.youer$emptyLayer(true);
     }
 
     @Override
     public void starlight$setSkyNibbles(final SWMRNibbleArray[] nibbles) {
-        this.skyNibbles = nibbles;
+        synchronized (this.youer$lightInit) {
+            this.skyNibbles = nibbles;
+        }
     }
 
     @Override
@@ -73,25 +101,6 @@ abstract class ChunkAccessMixin implements StarlightChunk {
     @Override
     public void starlight$setBlockEmptinessMap(final boolean[] emptinessMap) {
         this.blockEmptinessMap = emptinessMap;
-    }
-
-    /**
-     * @reason Initialise Starlight nibble arrays.
-     * @author Spottedleaf
-     */
-    @Inject(
-            method = "<init>",
-            at = @At(
-                    value = "RETURN"
-            )
-    )
-    private void initialiseLayers(ChunkPos chunkPos, UpgradeData upgradeData, LevelHeightAccessor levelHeightAccessor,
-                             Registry registry, long l, LevelChunkSection[] levelChunkSections, BlendingData blendingData,
-                             CallbackInfo ci) {
-        if (!((Object)this instanceof ImposterProtoChunk)) {
-            this.starlight$setBlockNibbles(StarLightEngine.getFilledEmptyLight(levelHeightAccessor));
-            this.starlight$setSkyNibbles(StarLightEngine.getFilledEmptyLight(levelHeightAccessor));
-        }
     }
 
     /**

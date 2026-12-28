@@ -237,8 +237,8 @@
 +                && ((ca.spottedleaf.moonrise.patches.starlight.light.StarLightLightingProvider)(Object)levellightengine)
 +                        .starlight$getLightEngine().getServerLightQueue().youer$canSave(p_63456_);
 +        var observedLight = p_63456_.youer$seenLight;
-+        var blockLight = light.starlight$getBlockNibbles();
-+        var skyLight = light.starlight$getSkyNibbles();
++        var blockLight = lit ? light.starlight$getBlockNibbles() : null;
++        var skyLight = lit ? light.starlight$getSkyNibbles() : null;
 +        int first = levellightengine.getMinLightSection();
  
 -        for (int i = levellightengine.getMinLightSection(); i < levellightengine.getMaxLightSection(); i++) {

@@ -2692,6 +2692,25 @@ public final class ProbeMod {
         sections.add(tail);
         var sample = new LevelChunk(level, new ChunkPos(-930, 201));
         var view = (ca.spottedleaf.moonrise.patches.starlight.chunk.StarlightChunk)(Object)sample;
+        int count = ca.spottedleaf.moonrise.common.util.WorldUtil.getTotalLightSections(level);
+        if (java.util.Arrays.stream(view.youer$copyForLightLoad(false, count)).anyMatch(java.util.Objects::nonNull)
+                || java.util.Arrays.stream(view.youer$copyForLightLoad(true, count)).anyMatch(java.util.Objects::nonNull)) {
+            throw new AssertionError("Fresh chunk eagerly allocated light layers");
+        }
+        try (var readers = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
+            var start = new java.util.concurrent.CompletableFuture<Void>();
+            var reads = new java.util.ArrayList<java.util.concurrent.CompletableFuture<Object[]>>();
+            for (int i = 0; i < 16; ++i) {
+                reads.add(start.thenApplyAsync(unused -> new Object[] {
+                        view.starlight$getBlockNibbles(), view.starlight$getSkyNibbles()}, readers));
+            }
+            start.complete(null);
+            for (var read : reads) {
+                var layers = read.orTimeout(5, java.util.concurrent.TimeUnit.SECONDS).join();
+                if (layers[0] != view.starlight$getBlockNibbles() || layers[1] != view.starlight$getSkyNibbles()
+                        || layers[0] == layers[1]) throw new AssertionError("Racing first light read split layers");
+            }
+        }
         var empty = view.starlight$getBlockNibbles();
         int y = -ca.spottedleaf.moonrise.common.util.WorldUtil.getMinLightSection(level);
         var emptySky = view.starlight$getSkyNibbles();

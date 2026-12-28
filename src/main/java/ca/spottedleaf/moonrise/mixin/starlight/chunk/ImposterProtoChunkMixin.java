@@ -1,4 +1,4 @@
-// From Tuinity/Moonrise @ 2eae1b1f (GPL-3.0). See LICENCE/Moonrise.md.
+// Adapted for Youer on 2026-12-27 from Tuinity/Moonrise @ 2eae1b1f (GPL-3.0). See LICENCE/Moonrise.md.
 package ca.spottedleaf.moonrise.mixin.starlight.chunk;
 
 import ca.spottedleaf.moonrise.patches.starlight.chunk.StarlightChunk;
@@ -21,6 +21,11 @@ abstract class ImposterProtoChunkMixin extends ProtoChunk implements StarlightCh
 
     public ImposterProtoChunkMixin(final LevelChunk levelChunk, final boolean bl) {
         super(levelChunk.getPos(), UpgradeData.EMPTY, levelChunk, levelChunk.getLevel().registryAccess().registryOrThrow(Registries.BIOME), levelChunk.getBlendingData());
+    }
+
+    @Override
+    public SWMRNibbleArray[] youer$copyForLightLoad(final boolean sky, final int count) {
+        return ((StarlightChunk)this.wrapped).youer$copyForLightLoad(sky, count);
     }
 
     @Override

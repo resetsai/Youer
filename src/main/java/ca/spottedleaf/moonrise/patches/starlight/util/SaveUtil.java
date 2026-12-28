@@ -77,7 +77,7 @@ public final class SaveUtil {
             return;
         }
         // Called once from ChunkSerializer, before publishing a fresh chunk.
-        // On untrusted or corrupt input keep the constructor's empty layers.
+        // Untrusted or corrupt input must leave both current layers untouched.
         into.setLightCorrect(false);
         into.youer$lightRevision = tag.getLong(REVISION);
         into.youer$seenLight = null;
@@ -96,10 +96,11 @@ public final class SaveUtil {
         final StarlightChunk target = (StarlightChunk)into;
         final int minSection = WorldUtil.getMinLightSection(world);
         final boolean canReadSky = world.dimensionType().hasSkyLight();
-        // Copy only the reference arrays. Never mutate the original entries,
-        // so a malformed final section cannot expose a partially restored chunk.
-        final SWMRNibbleArray[] block = target.starlight$getBlockNibbles().clone();
-        final SWMRNibbleArray[] sky = canReadSky ? target.starlight$getSkyNibbles().clone() : null;
+        // Decode into private arrays. A malformed final section must not publish
+        // earlier entries or force allocation of a full set of empty layers.
+        final int count = WorldUtil.getTotalLightSections(world);
+        final SWMRNibbleArray[] block = target.youer$copyForLightLoad(false, count);
+        final SWMRNibbleArray[] sky = canReadSky ? target.youer$copyForLightLoad(true, count) : null;
         // Use a single register for ordinary dimensions. Modded dimensions
         // wider than 64 sections still need exact duplicate detection.
         long visited = 0L;
@@ -120,6 +121,10 @@ public final class SaveUtil {
                     || (canReadSky && !loadLayer(section, SKYLIGHT_STATE_TAG, "SkyLight", sky, index))) return;
         }
 
+        for (int i = 0; i < count; ++i) {
+            if (block[i] == null) block[i] = new SWMRNibbleArray(null, true);
+            if (canReadSky && sky[i] == null) sky[i] = new SWMRNibbleArray(null, true);
+        }
         target.starlight$setBlockNibbles(block);
         if (canReadSky) target.starlight$setSkyNibbles(sky);
         if (seen != null) into.youer$seenLight = seen.clone();
