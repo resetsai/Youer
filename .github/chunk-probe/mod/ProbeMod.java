@@ -1367,7 +1367,13 @@ public final class ProbeMod {
                 var decoded = SectionPalettes.blocks(other);
                 var seen = new java.util.IdentityHashMap<BlockState, Integer>();
                 decoded.count(seen::put);
-                if (seen.size() != size || !seen.containsValue(4097 - size)) throw new AssertionError("Nested counts " + size);
+                if (seen.size() != size) throw new AssertionError("Nested palette size " + seen.size() + " != " + size);
+                for (int i = 0; i < size; ++i) {
+                    var actual = seen.get(Block.BLOCK_STATE_REGISTRY.byId(i));
+                    if (actual == null || actual != (i == 0 ? 4097 - size : 1)) {
+                        throw new AssertionError("Nested counts size=" + size + " index=" + i + " actual=" + actual);
+                    }
+                }
             }
             int[] counted = SectionPalettes.frequencies(owned, bits, 4096);
             if (counted[0] != 4097 - size || java.util.Arrays.stream(counted).sum() != 4096) {
@@ -1378,7 +1384,7 @@ public final class ProbeMod {
             var modified = SectionPalettes.blocks(second);
             var only = new java.util.IdentityHashMap<BlockState, Integer>();
             modified.count(only::put);
-            if (only.size() != 1 || !only.containsValue(4096)) throw new AssertionError("Stale prepared palette");
+            if (only.size() != 1 || !Integer.valueOf(4096).equals(only.get(Block.BLOCK_STATE_REGISTRY.byId(0)))) throw new AssertionError("Stale prepared palette");
             var third = list.getCompound(2).getCompound("block_states");
             var loaded = SectionPalettes.blocks(third);
             loaded.getAndSet(0, 0, 0, Block.BLOCK_STATE_REGISTRY.byId(1));
