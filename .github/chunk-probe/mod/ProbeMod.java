@@ -410,8 +410,120 @@ public final class ProbeMod {
         mark("CLOSED_LOADS");
     }
 
+    private static final int COLD_Z = 222;
+    private static final org.bukkit.NamespacedKey COLD_KEY = new org.bukkit.NamespacedKey("youer_probe", "cold");
+    private int coldStage;
+
+    private static boolean cold(ChunkPos pos) {
+        return pos.z == COLD_Z && (pos.x == 180 || pos.x == 204 || pos.x == 228);
+    }
+
+    private static BlockPos coldLamp(int x) {
+        return new BlockPos((x << 4) + 15, 128, (COLD_Z << 4) + 7);
+    }
+
+    private void coldFixtures(ServerLevel level) {
+        for (int x = 180; x <= 228; x += 24) {
+            var lamp = coldLamp(x);
+            var pos = new ChunkPos(lamp);
+            var box = lamp.west(4);
+            var chunk = level.getChunk(x, COLD_Z);
+            if (WRITE) {
+                level.setBlockAndUpdate(box, net.minecraft.world.level.block.Blocks.CHEST.defaultBlockState());
+                var chest = (net.minecraft.world.level.block.entity.ChestBlockEntity)level.getBlockEntity(box);
+                chest.setItem(7, new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.EMERALD, 17));
+                chest.setChanged();
+                level.setBlockAndUpdate(lamp, LAMP.get().defaultBlockState());
+                chunk.getAuxLightManager(pos).setLightAt(lamp, 11);
+                chunk.setData(TOKEN, 91);
+            } else {
+                var chest = (net.minecraft.world.level.block.entity.ChestBlockEntity)level.getBlockEntity(box);
+                boolean clean = x == 228;
+                Integer pdc = chunk.persistentDataContainer.get(COLD_KEY, org.bukkit.persistence.PersistentDataType.INTEGER);
+                if (chest == null || !chest.getItem(7).is(net.minecraft.world.item.Items.EMERALD)
+                        || chest.getItem(7).getCount() != 17 || chunk.getAuxLightManager(pos).getLightAt(lamp) != (clean ? 11 : 0)
+                        || !Integer.valueOf(clean ? 91 : 92).equals(chunk.getExistingDataOrNull(TOKEN))
+                        || !(clean ? pdc == null : Integer.valueOf(x).equals(pdc))) {
+                    throw new AssertionError("Cold contents on restart " + x);
+                }
+                level.getChunk(x + 1, COLD_Z);
+                if (level.getBrightness(LightLayer.BLOCK, lamp.east()) != (clean ? 10 : 0)) {
+                    throw new AssertionError("Cold light on restart " + x);
+                }
+            }
+        }
+        if (WRITE) coldStage = 1;
+        else mark("COLD_RESTART");
+    }
+
+    private void coldReload(ServerLevel level) {
+        var scheduler = ((ca.spottedleaf.moonrise.patches.chunk_system.level.ChunkSystemServerLevel)(Object)level)
+                .moonrise$getChunkTaskScheduler();
+        var manager = scheduler.chunkHolderManager;
+        for (int x = 180; x <= 228; x += 24) {
+            if (manager.getChunkHolder(x, COLD_Z) != null) return;
+        }
+        coldStage = 2;
+        for (int x = 180; x <= 228; x += 24) {
+            var status = x == 204 ? ChunkStatus.LIGHT : ChunkStatus.EMPTY;
+            var view = scheduler.syncLoadNonFull(x, COLD_Z, status);
+            var holder = manager.getChunkHolder(x, COLD_Z);
+            if (!(view instanceof net.minecraft.world.level.chunk.ImposterProtoChunk proxy)
+                    || holder.getLastChunkCompletion().genStatus() != status || holder.isFullChunkReady()
+                    || !proxy.getWrapped().blockEntities.isEmpty() || proxy.getWrapped().isUnsaved() != (x != 228)) {
+                throw new AssertionError("Unexpected cold state " + x + " " + holder.getLastChunkCompletion());
+            }
+            if (x != 204) {
+                var saved = holder.save(false);
+                if ((saved != null && saved.savedChunk()) != (x == 180)) throw new AssertionError("Wrong dirty state " + x);
+            }
+        }
+        mark("COLD_PARTIAL");
+    }
+
+    private void coldRead(LevelChunk chunk) {
+        int x = chunk.getPos().x;
+        var pos = coldLamp(x);
+        if (!Integer.valueOf(91).equals(chunk.getExistingDataOrNull(TOKEN))
+                || chunk.getAuxLightManager(chunk.getPos()).getLightAt(pos) != 11 || !chunk.blockEntities.isEmpty()) {
+            throw new AssertionError("Cold fixture did not load " + x);
+        }
+        if (x == 228) return;
+        chunk.setData(TOKEN, 92);
+        chunk.persistentDataContainer.set(COLD_KEY, org.bukkit.persistence.PersistentDataType.INTEGER, x);
+        chunk.getAuxLightManager(chunk.getPos()).removeLightAt(pos);
+        mark("COLD_EDIT");
+    }
+
+    private void coldSave(ChunkDataEvent.Save event) {
+        int x = event.getChunk().getPos().x;
+        var nbt = event.getData();
+        if (coldStage == 1) {
+            // Old FULL saves can still carry legacy entities in the terrain payload.
+            var lamp = coldLamp(x);
+            var legacy = new net.minecraft.world.entity.decoration.ArmorStand(probedLevel,
+                    lamp.getX() - 3.5, 130.0, lamp.getZ() + 0.5);
+            legacy.setNoGravity(true);
+            var data = new CompoundTag();
+            if (!legacy.save(data)) throw new AssertionError("Legacy entity NBT");
+            var list = new net.minecraft.nbt.ListTag();
+            list.add(data);
+            nbt.put("entities", list);
+        } else if (coldStage == 2) {
+            if (!(event.getChunk() instanceof LevelChunk chunk) || x == 228 || !chunk.blockEntities.isEmpty()
+                    || nbt.getList("entities", 10).size() != 1 || nbt.getList("block_entities", 10).size() != 1
+                    || nbt.getCompound("neoforge:attachments").getInt("youer_probe:token") != 92
+                    || nbt.getCompound("ChunkBukkitValues").getInt("youer_probe:cold") != x) {
+                throw new AssertionError("Incorrect cold save " + x);
+            }
+            mark("COLD_SAVE");
+        }
+    }
+
     private boolean migrated;
     private void read(ChunkDataEvent.Load event) {
+        if (coldStage == 2 && event.getLevel() == probedLevel && event.getChunk() instanceof LevelChunk chunk
+                && cold(chunk.getPos())) coldRead(chunk);
         if (!migrated && Boolean.getBoolean("youer.probe.migrate") && event.getChunk() instanceof LevelChunk
                 && event.getChunk().getPos().x == 95 && event.getChunk().getPos().z == 96
                 && event.getLevel() instanceof ServerLevel level && level.dimension().equals(Level.OVERWORLD)) {
@@ -432,6 +544,7 @@ public final class ProbeMod {
     }
 
     private void save(ChunkDataEvent.Save event) {
+        if (coldStage != 0 && event.getLevel() == probedLevel && cold(event.getChunk().getPos())) coldSave(event);
         if (saveStage != 0 && event.getLevel() == probedLevel && event.getChunk() instanceof LevelChunk chunk
                 && chunk.getPos().equals(ISOLATED_CHUNK)) {
             var nbt = event.getData();
@@ -1521,6 +1634,7 @@ public final class ProbeMod {
     }
 
     private void tick(LevelTickEvent.Post event) {
+        if (coldStage == 1 && event.getLevel() == probedLevel) coldReload(probedLevel);
         if (retainedTag != null) {
             retainedTag.putInt("youer_probe:save_tag", 0);
             retainedTag = null;
@@ -1624,6 +1738,7 @@ public final class ProbeMod {
             referenceLists();
             checkDetector();
             storage(level);
+            coldFixtures(level);
             checkLightSave(level);
             checkFluids(level);
             checkEntityListeners(level);

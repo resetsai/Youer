@@ -13,7 +13,7 @@ import tempfile
 import time
 import zipfile
 
-from check_regions import check_transfer, check_world_transfer, check_stale_edge
+from check_regions import check_transfer, check_world_transfer, check_stale_edge, check_cold_saves
 from chunk_client import walk, warp, watch_transfer, tracking_transfer, rejected_login, respawn, persist_death
 from server_artifacts import install_releases
 
@@ -135,9 +135,11 @@ def boot(root, phase, port, releases, migrate=False):
         required |= {"MODERNFIX", "LITHIUM", "DENY_TRAVEL", "DENY_JOIN", "DISCARD_JOIN"}
     if phase == "write":
         required |= {"WATCH", "UNLIT", "CLOSED_LOADS", "REPAIR", "CANCEL", "NATIVE_LIGHT", "DRAIN_REPAIRS", "EDITED", "LOGIN_DENY", "LOGIN_ALLOW", "PLAYER_DENY", "PLAYER_ALLOW", "PLAYER_CHANGED"}
-        required.add("EDGE_SEEDED")
+        required |= {"EDGE_SEEDED", "COLD_PARTIAL"}
+        if events.count("COLD_EDIT") != 2 or events.count("COLD_SAVE") != 2:
+            raise AssertionError("Unexpected cold read/write callbacks")
     if phase == "read":
-        required.add("LOAD_STAGES")
+        required |= {"LOAD_STAGES", "COLD_RESTART"}
         required |= {"READ", "DARK", "RELIT", "EDGE_RESTART"}
     print(f"NeoForge {phase}: {events} missing={sorted(required.difference(events))}")
     # Only the two deliberately injected I/O errors on these exact coordinates are expected.
@@ -372,6 +374,7 @@ spawn-animals=false
             stream.write(broken)
         stored_uuid = boot(root, "write", port, args.releases, bool(args.legacy))
         check_stale_edge(regions)
+        check_cold_saves(regions)
         if (regions / "r.31.31.mca").read_bytes() != broken:
             raise SystemExit("Corrupt chunk was overwritten")
         for region in ("r.1.2.mca", "r.2.2.mca"):

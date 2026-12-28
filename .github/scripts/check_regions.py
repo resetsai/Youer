@@ -191,3 +191,20 @@ def check_stale_edge(regions):
     if seen[7] == stamp or value != 4:
         raise AssertionError(f"Stale diagonal not reproduced before restart, brightness={value}")
     print("CHUNK_PROBE STALE_EDGE (38,29) brightness=4 source=(39,30) relit")
+
+
+def check_cold_saves(regions):
+    for x in (180, 204, 228):
+        raw = chunk(regions, x, 222)
+        chest, = raw["block_entities"]
+        item, = chest["Items"]
+        stand, = raw["entities"]
+        clean = x == 228
+        if (raw["Status"] != "minecraft:full" or chest["id"] != "minecraft:chest"
+                or (item["Slot"], item["id"], item["count"]) != (7, "minecraft:emerald", 17)
+                or stand["id"] != "minecraft:armor_stand"
+                or raw["neoforge:attachments"]["youer_probe:token"] != (91 if clean else 92)
+                or raw.get("ChunkBukkitValues", {}).get("youer_probe:cold") != (None if clean else x)
+                or bool(raw.get("neoforge:aux_lights")) != clean):
+            raise AssertionError(f"Incorrect partial save at {x},222")
+    print("CHUNK_PROBE COLD_DISK verified EMPTY, LIGHT and clean control")

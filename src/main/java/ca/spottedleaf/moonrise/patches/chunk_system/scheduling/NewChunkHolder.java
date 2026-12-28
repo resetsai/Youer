@@ -902,12 +902,20 @@ public final class NewChunkHolder {
         }
     }
 
+    private static ChunkAccess saveOwner(final ChunkAccess chunk) {
+        // A stored FULL chunk loaded only as a neighbour is exposed as an
+        // ImposterProtoChunk. Its isUnsaved() always returns false, even when
+        // ChunkDataEvent.Load modified the underlying level chunk.
+        return chunk instanceof ImposterProtoChunk view ? view.getWrapped() : chunk;
+    }
+
     private void finishUnload(final UnloadState state) {
         final ChunkAccess chunk = state.chunk();
         final ChunkEntitySlices entityChunk = state.entityChunk();
         final PoiChunk poiChunk = state.poiChunk();
 
-        final boolean shouldLevelChunkNotSave = this.world.youerNoSave || ChunkSystemFeatures.forceNoSave(chunk);
+        final ChunkAccess owner = saveOwner(chunk);
+        final boolean shouldLevelChunkNotSave = this.world.youerNoSave || ChunkSystemFeatures.forceNoSave(owner);
 
         // unload chunk data
         if (chunk != null) {
@@ -922,7 +930,7 @@ public final class NewChunkHolder {
             }
 
             if (!shouldLevelChunkNotSave) {
-                this.saveChunk(chunk, true, true);
+                this.saveChunk(owner, true, true);
             } else {
                 this.completeAsyncUnloadDataSave(MoonriseRegionFileIO.RegionFileType.CHUNK_DATA, null);
             }
@@ -1748,6 +1756,7 @@ public final class NewChunkHolder {
             entities = this.entityUnloadCommitted ? null : this.unloadState.entityChunk();
         }
 
+        chunk = saveOwner(chunk);
         final boolean saveBlocks = !this.world.youerNoSave && !ChunkSystemFeatures.forceNoSave(chunk);
         final SaveResult blocks = saveBlocks && chunk != null && (shutdown || chunk instanceof LevelChunk)
                 ? this.saveChunk(chunk, false, shutdown) : SaveResult.SKIPPED;
