@@ -78,6 +78,19 @@ final class TerrainCheck {
 
     // The brute-force minimum may choose a different equal-distance leaf.
     // Compare the entire sequence, including the previous winner, with the original JVM.
+    private static void checkShipwreck(ServerLevel level) {
+        for (BlockPos pos : java.util.List.of(new BlockPos(-4091, 52, -4072),
+                new BlockPos(-4093, 51, -4056), new BlockPos(-4090, 52, -4061))) {
+            if (!(level.getBlockEntity(pos) instanceof net.minecraft.world.level.block.entity.ChestBlockEntity chest)
+                    || chest.getLootTable() == null || chest.getCustomName() == null
+                    || !chest.getCustomName().getString().equals("wreck-" + pos.getX() + "-" + pos.getZ())
+                    || !level.getBlockState(pos).getValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.WATERLOGGED)) {
+                throw new AssertionError("Lost transformed shipwreck chest, loot or fluid at " + pos);
+            }
+        }
+        System.out.println("TERRAIN SHIPWRECK waterlogged=3 loot=3 names=3");
+    }
+
     private static void checkClimate() {
         int[] widths = {1, 2, 6, 7, 18, 37, 240, 513};
         int samples = 1 << 17;
@@ -395,6 +408,7 @@ final class TerrainCheck {
                 start(source, ordered && feature < decorated.size() ? ChunkStatus.FEATURES : ChunkStatus.FULL, future, publish);
             } else {
                 if (write && !withBiomes && index == 0) checkDensity(level, pending.get(pending.size() / 2).join().orElse(null));
+                if (index == 1 && Boolean.getBoolean("bench.transform")) checkShipwreck(level);
                 System.out.println("TERRAIN group=" + index + " samples=" + rows.size());
                 tickets(source, full, ChunkStatus.FULL, false);
                 pending.clear();

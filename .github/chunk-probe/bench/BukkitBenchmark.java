@@ -8,7 +8,31 @@ import org.bukkit.plugin.java.JavaPlugin;
 
 /** Compiled once, same bytecode on the original fork, Youer, Paper and Purpur. */
 public final class BukkitBenchmark extends JavaPlugin {
+    private static final class StructureListener implements org.bukkit.event.Listener {
+        private final org.bukkit.NamespacedKey key;
+
+        StructureListener(JavaPlugin plugin) {
+            key = new org.bukkit.NamespacedKey(plugin, "wreck");
+        }
+
+        @org.bukkit.event.EventHandler
+        public void generate(org.bukkit.event.world.AsyncStructureGenerateEvent event) {
+            if (event.getChunkX() != -256 || (event.getChunkZ() != -255 && event.getChunkZ() != -254)) return;
+            event.setBlockTransformer(key, (region, x, y, z, current, previous) -> {
+                if (current instanceof org.bukkit.block.Chest chest && chest.getLootTable() != null
+                        && chest.getBlockData() instanceof org.bukkit.block.data.Waterlogged fluid && fluid.isWaterlogged()) {
+                    chest.setCustomName("wreck-" + x + "-" + z);
+                }
+                return current;
+            });
+        }
+    }
+
     @Override public void onEnable() {
+        if (Boolean.getBoolean("bench.transform")) {
+            Bukkit.getPluginManager().registerEvents(new StructureListener(this), this);
+            return;
+        }
         World world = Bukkit.getWorlds().get(0);
         if ("stream".equals(System.getProperty("bench.phase"))) {
             StreamWorkload workload = new StreamWorkload(this, world);

@@ -29,13 +29,16 @@ public class FixplaceInChunk {
     }
 
     public static void discard() {
+        discard(null);
+    }
+
+    public static void discard(TransformerGeneratorAccess previous) {
         TransformerGeneratorAccess access = CURRENT_ACCESS.get();
-        if (access != null) {
-            CraftStructureTransformer transformer = access.getStructureTransformer();
-            if (transformer != null) {
-                transformer.discard();
-            }
-            CURRENT_ACCESS.remove();
+        try {
+            if (access != null && access.getStructureTransformer() != null) access.getStructureTransformer().discard();
+        } finally {
+            if (previous == null) CURRENT_ACCESS.remove();
+            else CURRENT_ACCESS.set(previous);
         }
     }
     // Youer end

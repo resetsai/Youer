@@ -44,15 +44,15 @@
                  }
  
                  p_73435_.setBlock(blockpos, p_73436_, 2);
-+                // CraftBukkit start - fluid handling is already done if we have a transformer generator access
-+                if (p_73435_ instanceof TransformerGeneratorAccess) {
++                // Only an active block transformer has scheduled the fluid and shape updates.
++                if (p_73435_ instanceof TransformerGeneratorAccess access && access.canTransformBlocks()) {
 +                    return;
 +                }
 +                // CraftBukkit end
                  FluidState fluidstate = p_73435_.getFluidState(blockpos);
                  if (!fluidstate.isEmpty()) {
                      p_73435_.scheduleTick(blockpos, fluidstate.getType(), 0);
-@@ -212,6 +_,38 @@
+@@ -212,6 +_,42 @@
          }
      }
  
@@ -81,8 +81,12 @@
 +        BlockEntity tileEntity = worldAccess.getBlockEntity(position);
 +        if (tileEntity instanceof net.minecraft.world.level.block.entity.RandomizableContainerBlockEntity tileEntityLootable) {
 +            tileEntityLootable.setLootTable(loottableKey, randomSource.nextLong());
-+            if (worldAccess instanceof TransformerGeneratorAccess transformerAccess) {
-+                transformerAccess.setCraftBlock(position, (CraftBlockState) CraftBlockStates.getBlockState(worldAccess, position, tileEntity.getBlockState(), tileEntityLootable.saveWithFullMetadata(worldAccess.registryAccess())), 3);
++            if (worldAccess instanceof TransformerGeneratorAccess access && access.canTransformBlocks()) {
++                // A template can waterlog an existing chest without changing its block entity.
++                // The region contains the current state, the entity may still cache the dry one.
++                var placed = worldAccess.getBlockState(position);
++                var state = CraftBlockStates.getBlockState(worldAccess, position, placed, tileEntityLootable.saveWithFullMetadata(worldAccess.registryAccess()));
++                access.setCraftBlock(position, (CraftBlockState) state, 3);
 +            }
 +        }
 +    }

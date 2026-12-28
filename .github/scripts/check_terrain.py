@@ -16,6 +16,7 @@ ENVIRONMENTS = (
     ("youer", "youer", ()),
     ("worker1", "youer", ("-DMoonrise.WorkerThreadCount=1", "-Dyouer.parallelPopulation=false")),
     ("parallel", "youer", ("-DMoonrise.WorkerThreadCount=4", "-Dyouer.parallelPopulation=true")),
+    ("transform", "youer", ("-Dbench.transform=true",)),
     ("neoforge", "neoforge", ()),
 )
 FIELDS = ("blocks", "biomes", "structures", "postprocessing", "structure_entries")
@@ -55,8 +56,13 @@ def positions(path, keys):
 
 
 # Vanilla and Biomes O' Plenty contain the same three waterlogged chests on
-# pure NeoForge. Both Youer baselines have historically stored them dry.
+# pure NeoForge. The legacy Youer baseline stored them dry. Its independent
+# post-processing difference was observed at exactly twelve coordinates.
 REFERENCE_CHESTS = {(-4091, 52, -4072), (-4093, 51, -4056), (-4090, 52, -4061)}
+REFERENCE_POSTPROCESSING = {
+    "full/-33/192", "full/-33/193", "full/-33/194", "full/-34/190", "full/-34/191", "full/-34/192",
+    "full/-34/193", "full/-34/194", "full/-95/4098", "full/-96/4098", "full/-99/4098", "full/520/-35"
+}
 AIR = "Block{minecraft:air}"
 NEST = "Block{minecraft:bee_nest}[facing=south,honey_level=0]"
 
@@ -147,6 +153,8 @@ def main():
             with tempfile.TemporaryDirectory(prefix="youer-terrain-") as directory:
                 root = Path(directory) / "server"
                 launch, jar = install(root, flavor, "neo", args)
+                if label == "transform":
+                    shutil.copyfile(args.fixtures / "BukkitBenchmark.jar", root / "plugins/BukkitBenchmark.jar")
                 item = summary[label] = {"binary": jar, "settings": settings}
                 for phase in ("write", "read"):
                     rows = run(root, launch, flavor, phase, args, settings, terrain=True)
@@ -200,22 +208,23 @@ def main():
                     pending = set(differences)
                     if stage == "full" and "blocks" in differences:
                         item["changes"] = diagnose(out / "original-states.gz", out / f"{label}-states.gz",
-                                                   differences["blocks"], label == "neoforge")
+                                                   differences["blocks"], label != "repeat")
                         print("TERRAIN VERIFIED", label, item["changes"], flush=True)
                         pending.remove("blocks")
-                    if stage == "full" and label == "neoforge":
-                        # Check each fork against original Youer first. The official control
-                        # has different postprocessing. Its entire delta must be unchanged.
+                    if stage == "full" and label != "repeat":
                         changes = item.get("changes", {})
                         if set(changes.get("waterlogged_chests", [])) != REFERENCE_CHESTS:
-                            raise AssertionError("Unexpected NeoForge shipwreck comparison")
-                        reference = set(differences.get("postprocessing", []))
-                        for candidate in ("repeat", "youer", "worker1", "parallel"):
-                            actual = {k for k in values[label] if k.startswith("full/")
-                                      and values[label][k][3] != values[candidate][k][3]}
-                            if actual != reference:
-                                raise AssertionError("New difference from NeoForge in " + candidate)
-                        print("TERRAIN REFERENCE unchanged NeoForge postprocessing delta", sorted(reference), flush=True)
+                            raise AssertionError("Unexpected shipwreck comparison " + label)
+                        actual = set(differences.get("postprocessing", []))
+                        print("TERRAIN POSTPROCESSING", label, sorted(actual), flush=True)
+                        if actual != REFERENCE_POSTPROCESSING:
+                            raise AssertionError("Unexpected post-processing difference " + label)
+                        if label == "neoforge":
+                            for candidate in ("youer", "worker1", "parallel", "transform"):
+                                delta = {k for k in values[label] if k.startswith("full/")
+                                         and values[label][k][3] != values[candidate][k][3]}
+                                if delta:
+                                    raise AssertionError(f"Different post-processing on {candidate}: {sorted(delta)}")
                         pending.discard("postprocessing")
                     if pending:
                         failures.append(label + "/original/" + stage)

@@ -93,15 +93,15 @@ def main():
                 errors.append(f"{flavor} divergent terrain, structure or light data")
             if biomes != other_biomes or blocks != other_blocks:
                 errors.append(f"{flavor} divergent mod registry entries")
-            if flavor == "neoforge" and not difference["blocks"]:
-                errors.append("Pure NeoForge chest baseline changed")
+            if flavor == "original" and not difference["blocks"]:
+                errors.append("Original chest baseline changed")
             if difference["blocks"]:
                 changed = [key for key, row in full.items() if row[0] != other[key][0]]
                 try:
-                    details = diagnose(out / "youer-states.gz", out / (flavor + "-states.gz"),
-                                       changed, flavor == "neoforge")
+                    left, right = out / (flavor + "-states.gz"), out / "youer-states.gz"
+                    details = diagnose(left, right, changed, flavor == "original")
                     print("MODDED BLOCK DETAILS", flavor, details, flush=True)
-                    if set(details["waterlogged_chests"]) != (REFERENCE_CHESTS if flavor == "neoforge" else set()):
+                    if set(details["waterlogged_chests"]) != (REFERENCE_CHESTS if flavor == "original" else set()):
                         errors.append(f"{flavor} unexpected chest positions {details['waterlogged_chests']}")
                     if flavor == "original" and details["nests"]:
                         print("MODDED VERIFIED nest relocation", details["nests"], flush=True)

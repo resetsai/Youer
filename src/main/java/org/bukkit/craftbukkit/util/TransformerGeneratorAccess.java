@@ -26,6 +26,10 @@ public class TransformerGeneratorAccess extends DelegatedGeneratorAccess {
         return this.structureTransformer;
     }
 
+    public boolean canTransformBlocks() {
+        return this.structureTransformer != null && this.structureTransformer.canTransformBlocks();
+    }
+
     @Override
     public boolean addFreshEntity(Entity entity) {
         if (this.structureTransformer != null && !this.structureTransformer.transformEntity(entity)) {
@@ -88,7 +92,7 @@ public class TransformerGeneratorAccess extends DelegatedGeneratorAccess {
 
     @Override
     public boolean setBlock(BlockPos pos, BlockState state, int flags, int maxUpdateDepth) {
-        if (this.structureTransformer == null || !this.structureTransformer.canTransformBlocks()) {
+        if (!this.canTransformBlocks()) {
             return super.setBlock(pos, state, flags, maxUpdateDepth);
         }
         return this.setCraftBlock(pos, (CraftBlockState) CraftBlockStates.getBlockState(this, pos, state, null), flags, maxUpdateDepth);

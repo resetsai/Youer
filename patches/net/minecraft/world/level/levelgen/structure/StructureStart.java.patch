@@ -7,13 +7,12 @@
  import com.mojang.logging.LogUtils;
  import java.util.List;
  import javax.annotation.Nullable;
-@@ -17,6 +_,10 @@
+@@ -17,6 +_,9 @@
  import net.minecraft.world.level.levelgen.structure.pieces.PiecesContainer;
  import net.minecraft.world.level.levelgen.structure.pieces.StructurePieceSerializationContext;
  import net.minecraft.world.level.levelgen.structure.structures.OceanMonumentStructure;
 +import org.bukkit.craftbukkit.persistence.CraftPersistentDataTypeRegistry;
 +import org.bukkit.craftbukkit.persistence.DirtyCraftPersistentDataContainer;
-+import org.bukkit.craftbukkit.util.CraftStructureTransformer;
 +import org.bukkit.craftbukkit.util.TransformerGeneratorAccess;
  import org.slf4j.Logger;
  
@@ -31,23 +30,30 @@
      public StructureStart(Structure p_226846_, ChunkPos p_226847_, int p_226848_, PiecesContainer p_226849_) {
          this.structure = p_226846_;
          this.chunkPos = p_226847_;
-@@ -87,10 +_,16 @@
+@@ -87,10 +_,23 @@
              BlockPos blockpos = boundingbox.getCenter();
              BlockPos blockpos1 = new BlockPos(blockpos.getX(), boundingbox.minY(), blockpos.getZ());
  
 -            for (StructurePiece structurepiece : list) {
 -                if (structurepiece.getBoundingBox().intersects(p_226855_)) {
 -                    structurepiece.postProcess(p_226851_, p_226852_, p_226853_, p_226854_, p_226855_, p_226856_, blockpos1);
-+            FixplaceInChunk.init(p_226851_, p_226852_, structure, p_226855_, p_226856_, generationEventCause);
++            // The common case needs neither a Bukkit region nor a per-piece lookup.
++            boolean observe = org.bukkit.event.world.AsyncStructureGenerateEvent.getHandlerList().getRegisteredListeners().length != 0;
++            TransformerGeneratorAccess previous = null;
++            WorldGenLevel region = p_226851_;
++            if (observe) {
++                previous = FixplaceInChunk.getCurrentTransformerAccess();
++                FixplaceInChunk.init(p_226851_, p_226852_, structure, p_226855_, p_226856_, generationEventCause);
++                region = FixplaceInChunk.getCurrentTransformerAccess();
++            }
 +            try {
 +                for (StructurePiece structurepiece : list) {
 +                    if (structurepiece.getBoundingBox().intersects(p_226855_)) {
-+                        structurepiece.postProcess(FixplaceInChunk.getCurrentTransformerAccess(), p_226852_, p_226853_, p_226854_, p_226855_, p_226856_, blockpos1);
++                        structurepiece.postProcess(region, p_226852_, p_226853_, p_226854_, p_226855_, p_226856_, blockpos1);
 +                    }
                  }
-+                FixplaceInChunk.discard();
 +            } finally {
-+                FixplaceInChunk.discard(); // idempotent: no-op if already discarded, clears thread-local on exception
++                if (observe) FixplaceInChunk.discard(previous);
              }
  
              this.structure.afterPlace(p_226851_, p_226852_, p_226853_, p_226854_, p_226855_, p_226856_, this.pieceContainer);
