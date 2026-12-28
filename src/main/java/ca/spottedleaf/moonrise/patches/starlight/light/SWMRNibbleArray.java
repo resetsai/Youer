@@ -343,6 +343,13 @@ public final class SWMRNibbleArray {
         return true;
     }
 
+    // A snapshot represents visible brightness. Even hidden, non-network
+    // nibbles contribute to getVisible, while a null sky section inherits.
+    final synchronized byte[] youer$copyVisible(final byte[] dark) {
+        if (this.stateVisible == INIT_STATE_NULL) return null;
+        return this.storageVisible == null ? dark : this.storageVisible.clone();
+    }
+
     // operation type: visible
     public DataLayer toVanillaNibble() {
         synchronized (this) {

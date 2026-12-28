@@ -306,6 +306,68 @@ public final class StarLightInterface {
         return 15;
     }
 
+    /**
+     * Copy the visible light used by the point readers without packet conversions.
+     * Each implicit sky section below the surface inherits the bottom plane of the
+     * next explicit layer. Consecutive implicit sections share an immutable copy.
+     */
+    public void youer$copySnapshotLight(final ChunkAccess chunk, final byte[][] sky, final byte[][] block,
+                                        final byte[] dark, final byte[] full) {
+        final StarlightChunk owner = (StarlightChunk)chunk;
+        final int first = this.minSection - this.minLightSection;
+        if (this.hasBlockLight) {
+            final SWMRNibbleArray[] layers = owner.starlight$getBlockNibbles();
+            for (int i = 0; i < block.length; ++i) {
+                final byte[] copy = layers[first + i].youer$copyVisible(dark);
+                block[i] = copy == null ? dark : copy;
+            }
+        } else {
+            java.util.Arrays.fill(block, dark);
+        }
+        if (!this.hasSkyLight) {
+            java.util.Arrays.fill(sky, dark);
+            return;
+        }
+        if ((!this.isClientSide && (com.mohistmc.youer.YouerConfig.SkyLight15 || !chunk.isLightCorrect()))
+                || !chunk.getPersistedStatus().isOrAfter(ChunkStatus.LIGHT)) {
+            java.util.Arrays.fill(sky, full);
+            return;
+        }
+
+        final SWMRNibbleArray[] layers = owner.starlight$getSkyNibbles();
+        final boolean[] empty = owner.starlight$getSkyEmptinessMap();
+        int highest = empty == null ? -1 : sky.length - 1;
+        while (highest >= 0 && empty[highest]) --highest;
+        byte[] source = null;
+        byte[] inherited = null;
+        for (int i = sky.length - 1; i >= 0; --i) {
+            final byte[] copy = layers[first + i].youer$copyVisible(dark);
+            if (copy != null) {
+                sky[i] = source = copy;
+                inherited = null;
+            } else if (i > highest) {
+                sky[i] = full;
+            } else {
+                if (inherited == null) {
+                    if (source == null) source = layers[first + sky.length].youer$copyVisible(dark);
+                    inherited = source == null ? full : repeatBottomPlane(source, dark, full);
+                }
+                sky[i] = inherited;
+            }
+        }
+    }
+
+    private static byte[] repeatBottomPlane(final byte[] layer, final byte[] dark, final byte[] full) {
+        if (java.util.Arrays.equals(layer, 0, 128, dark, 0, 128)) return dark;
+        if (java.util.Arrays.equals(layer, 0, 128, full, 0, 128)) return full;
+        final byte[] result = new byte[SWMRNibbleArray.ARRAY_SIZE];
+        System.arraycopy(layer, 0, result, 0, 128);
+        for (int bytes = 128; bytes < result.length; bytes <<= 1) {
+            System.arraycopy(result, 0, result, bytes, bytes);
+        }
+        return result;
+    }
+
     public int getBlockLightValue(final BlockPos blockPos, final ChunkAccess chunk) {
         if (!this.hasBlockLight) {
             return 0;

@@ -11,17 +11,14 @@ import java.util.function.Predicate;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
 import net.minecraft.core.Registry;
-import net.minecraft.core.SectionPos;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.nbt.NbtOps;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.util.thread.ProcessorMailbox;
 import net.minecraft.world.level.ChunkPos;
-import net.minecraft.world.level.LightLayer;
 import net.minecraft.world.level.biome.Biomes;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.chunk.ChunkAccess;
-import net.minecraft.world.level.chunk.DataLayer;
 import net.minecraft.world.level.chunk.ImposterProtoChunk;
 import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.minecraft.world.level.chunk.PalettedContainer;
@@ -31,7 +28,6 @@ import net.minecraft.world.level.chunk.storage.ChunkSerializer;
 import net.minecraft.world.level.chunk.storage.EntityStorage;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.levelgen.WorldgenRandom;
-import net.minecraft.world.level.lighting.LevelLightEngine;
 import org.bukkit.Chunk;
 import org.bukkit.ChunkSnapshot;
 import org.bukkit.World;
@@ -317,6 +313,11 @@ public class CraftChunk implements Chunk {
 
         Registry<net.minecraft.world.level.biome.Biome> iregistry = this.worldServer.registryAccess().registryOrThrow(Registries.BIOME);
 
+        if (includeLightData) {
+            ((ca.spottedleaf.moonrise.patches.starlight.light.StarLightLightingProvider) (Object) this.worldServer.getLightEngine())
+                    .starlight$getLightEngine().youer$copySnapshotLight(chunk, sectionSkyLights, sectionEmitLights, EMPTY_LIGHT, FULL_LIGHT);
+        }
+
         for (int i = 0; i < cs.length; i++) {
 
             // Paper start - Fix ChunkSnapshot#isSectionEmpty(int); and remove codec usage
@@ -327,24 +328,6 @@ public class CraftChunk implements Chunk {
                 sectionBlockIDs[i] = CraftChunk.emptyBlockIDs; // use cached instance for empty block sections
             }
             // Paper end - Fix ChunkSnapshot#isSectionEmpty(int)
-
-            if (includeLightData) { // Paper - Add getChunkSnapshot includeLightData parameter
-                LevelLightEngine lightengine = this.worldServer.getLightEngine();
-                DataLayer skyLightArray = lightengine.getLayerListener(LightLayer.SKY).getDataLayerData(SectionPos.of(this.x, chunk.getSectionYFromSectionIndex(i), this.z)); // SPIGOT-7498: Convert section index
-                if (skyLightArray == null) {
-                    sectionSkyLights[i] = this.worldServer.dimensionType().hasSkyLight() ? CraftChunk.FULL_LIGHT : CraftChunk.EMPTY_LIGHT;
-                } else {
-                    sectionSkyLights[i] = new byte[2048];
-                    System.arraycopy(skyLightArray.getData(), 0, sectionSkyLights[i], 0, 2048);
-                }
-                DataLayer emitLightArray = lightengine.getLayerListener(LightLayer.BLOCK).getDataLayerData(SectionPos.of(this.x, chunk.getSectionYFromSectionIndex(i), this.z)); // SPIGOT-7498: Convert section index
-                if (emitLightArray == null) {
-                    sectionEmitLights[i] = CraftChunk.EMPTY_LIGHT;
-                } else {
-                    sectionEmitLights[i] = new byte[2048];
-                    System.arraycopy(emitLightArray.getData(), 0, sectionEmitLights[i], 0, 2048);
-                }
-            } // Paper - Add getChunkSnapshot includeLightData parameter
 
             if (biome != null) {
                 biome[i] = ((PalettedContainer<Holder<net.minecraft.world.level.biome.Biome>>) cs[i].getBiomes()).copy(); // Paper - Perf: use copy instead of round tripping with codecs

@@ -1187,6 +1187,8 @@ public final class ProbeMod {
         }
         var chunk = level.getChunk(TARGET.x, TARGET.z);
         SkyLightTest.sources(level, chunk);
+        SkyLightTest.snapshots(level);
+        mark("SNAPSHOT_LIGHT");
         mark("SKY_SOURCES");
         ProxySectionTest.verify(chunk);
         mark("PROXY");
