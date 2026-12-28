@@ -919,6 +919,11 @@ public abstract class StarLightEngine {
 
     public final void relightChunks(final LightChunkGetter lightAccess, final Set<ChunkPos> chunks,
                                     final Consumer<ChunkPos> chunkLightCallback, final IntConsumer onComplete) {
+        this.relightChunks(lightAccess, chunks, chunkLightCallback, onComplete, true);
+    }
+
+    public final void relightChunks(final LightChunkGetter lightAccess, final Set<ChunkPos> chunks,
+                                    final Consumer<ChunkPos> chunkLightCallback, final IntConsumer onComplete, final boolean notifySections) {
         // it's recommended for maximum performance that the set is ordered according to a BFS from the center of
         // the region of chunks to relight
         // it's required that tickets are added for each chunk to keep them loaded
@@ -1021,8 +1026,10 @@ public abstract class StarLightEngine {
 
             this.setNibbles(chunk, nibbles);
 
-            for (int y = this.minLightSection; y <= this.maxLightSection; ++y) {
-                lightAccess.onLightUpdate(this.skylightPropagator ? LightLayer.SKY : LightLayer.BLOCK, SectionPos.of(chunkX, y, chunkZ));
+            if (notifySections) {
+                for (int y = this.minLightSection; y <= this.maxLightSection; ++y) {
+                    lightAccess.onLightUpdate(this.skylightPropagator ? LightLayer.SKY : LightLayer.BLOCK, SectionPos.of(chunkX, y, chunkZ));
+                }
             }
 
             // now do callback

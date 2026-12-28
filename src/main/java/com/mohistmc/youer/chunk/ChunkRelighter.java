@@ -276,7 +276,17 @@ public final class ChunkRelighter {
                 }
             } else {
                 var provider = (StarLightLightingProvider)(Object)level.getChunkSource().getLightEngine();
-                provider.starlight$getLightEngine().relightChunks(group, null, null);
+                provider.starlight$getLightEngine().relightChunks(group, null, null, false);
+                // Overlapping light tasks can run as soon as we release this
+                // radius, before the server thread delivers the repair. They
+                // must see the completed pair or they can skip a new update.
+                // Keep saves blocked until the main thread verifies ownership.
+                for (Held entry : held) {
+                    var pos = entry.pos();
+                    var view = level.getChunkSource().getChunkForLighting(pos.x, pos.z);
+                    if (view instanceof ImposterProtoChunk imposter) view = imposter.getWrapped();
+                    if (view == entry.chunk()) entry.chunk().setLightCorrect(true);
+                }
             }
             scheduler.scheduleChunkTask(anchor.x, anchor.z, () -> publish(group));
         } catch (Throwable failure) {
@@ -292,9 +302,9 @@ public final class ChunkRelighter {
                 Held entry = held.get(i);
                 ChunkAccess current = ready(entry.pos());
                 if (current == null) throw new IllegalStateException("Lost pinned light target " + entry.pos());
-                if (current == entry.chunk()) continue;
-                // A LIGHT proto can be promoted between the sky and block
-                // passes. Repeat against the final object before any packets.
+                if (current == entry.chunk() && (diagnostic || current.isLightCorrect())) continue;
+                // Repeat on promotion between layers or invalidation after
+                // releasing the radius. Never certify a different object here.
                 current.youer$deferLightSave = true;
                 current.setUnsaved(true);
                 held.set(i, new Held(entry.pos(), current, entry.ticketLevel()));
@@ -310,7 +320,6 @@ public final class ChunkRelighter {
                 ChunkPos pos = entry.pos();
                 ChunkAccess chunk = entry.chunk();
                 chunk.youer$deferLightSave = diagnostic;
-                if (!diagnostic) chunk.setLightCorrect(true);
                 chunk.setUnsaved(true);
                 if (published != null) published.add(pos);
                 ++repaired;

@@ -194,22 +194,22 @@ def walk(port):
                     if (31, 5) not in loaded:
                         raise AssertionError("Light packet without its chunk")
                     if checking_light:
+                        light_packets += 1
                         value = marker_light(position)
                         if value is not None:
                             observed.append(value)
-                            light_packets += 1
             elif kind == 0x6C and b"CHUNK_PROBE_BEGIN_DARK" in payload:
                 checking_light = True
                 observed.clear()
             elif kind == 0x6C and b"CHUNK_PROBE_BEGIN_RELIGHT" in payload:
-                if not observed or observed[-1] != 0:
+                if light_packets != 1 or observed != [0]:
                     raise AssertionError(f"Missing dark update {observed}")
                 observed.clear()
             elif kind == 0x6C and b"CHUNK_PROBE_REPAIR_FAILED" in payload:
                 raise AssertionError("Light repair failed on server")
             elif kind == 0x6C and b"CHUNK_PROBE_REPAIRED" in payload:
-                if light_packets < 2 or not observed or observed[-1] != 15:
-                    raise AssertionError(f"Missing restored light update {observed}")
+                if light_packets != 2 or observed != [15]:
+                    raise AssertionError(f"Expected one packet per repair, got {light_packets} and {observed}")
                 checking_light = False
                 print(f"CHUNK_CLIENT repair delivered packets={light_packets} light=0,15", flush=True)
                 repaired = True

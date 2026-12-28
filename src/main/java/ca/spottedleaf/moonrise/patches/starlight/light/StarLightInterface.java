@@ -517,16 +517,22 @@ public final class StarLightInterface {
 
     public void relightChunks(final Set<ChunkPos> chunks, final Consumer<ChunkPos> chunkLightCallback,
                               final IntConsumer onComplete) {
+        this.relightChunks(chunks, chunkLightCallback, onComplete, true);
+    }
+
+    /** Explicit repairs deliver a single full packet after both passes and owner validation. */
+    public void relightChunks(final Set<ChunkPos> chunks, final Consumer<ChunkPos> chunkLightCallback,
+                              final IntConsumer onComplete, final boolean notifySections) {
         final SkyStarLightEngine skyEngine = this.getSkyLightEngine();
         final BlockStarLightEngine blockEngine = this.getBlockLightEngine();
 
         try {
             if (skyEngine != null) {
                 skyEngine.relightChunks(this.lightAccess, chunks, blockEngine == null ? chunkLightCallback : null,
-                        blockEngine == null ? onComplete : null);
+                        blockEngine == null ? onComplete : null, notifySections);
             }
             if (blockEngine != null) {
-                blockEngine.relightChunks(this.lightAccess, chunks, chunkLightCallback, onComplete);
+                blockEngine.relightChunks(this.lightAccess, chunks, chunkLightCallback, onComplete, notifySections);
             }
         } finally {
             this.releaseSkyLightEngine(skyEngine);

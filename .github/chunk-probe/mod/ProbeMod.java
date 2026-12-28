@@ -795,8 +795,48 @@ public final class ProbeMod {
         }
     }
 
+    private net.minecraft.server.level.ServerPlayer lightViewer;
+    private int lightDelay;
+
     private boolean cancelledLight;
     private java.util.concurrent.CompletableFuture<Void> closingRequest;
+
+    private void crossLightRadius(ServerLevel level) {
+        var scheduler = ((ca.spottedleaf.moonrise.patches.chunk_system.level.ChunkSystemServerLevel)(Object)level)
+                .moonrise$getChunkTaskScheduler();
+        // Wait for the worker without pumping the server queue. The repair's
+        // main-thread publication must stay pending through the next change.
+        var barrier = new java.util.concurrent.CompletableFuture<Void>();
+        scheduler.radiusAwareScheduler.queueTask(LATE_CHUNK.x, LATE_CHUNK.z, 2, () -> barrier.complete(null));
+        barrier.orTimeout(10, java.util.concurrent.TimeUnit.SECONDS).join();
+    }
+
+    private void verifyRepairGap(ServerLevel level) {
+        var owner = level.getChunk(LATE_CHUNK.x, LATE_CHUNK.z);
+        var aux = owner.getAuxLightManager(LATE_CHUNK);
+        var timeout = java.util.concurrent.TimeUnit.SECONDS;
+        owner.setLightCorrect(false);
+        var repair = ChunkRelighter.run(level, java.util.List.of(LATE_CHUNK), false);
+        crossLightRadius(level);
+        if (!owner.isLightCorrect() || !owner.youer$deferLightSave || repair.isDone()) {
+            throw new AssertionError("Invalid worker publication barrier");
+        }
+        aux.setLightAt(LATE, 6);
+        crossLightRadius(level);
+        if (repair.isDone() || level.getBrightness(LightLayer.BLOCK, LATE.west()) != 5
+                || level.getBrightness(LightLayer.BLOCK, LATE.east()) != 5
+                || ChunkSerializer.write(level, owner).contains("starlight.light_version")) {
+            throw new AssertionError("Lost a light update before delivery");
+        }
+        repair.orTimeout(10, timeout).join();
+        aux.setLightAt(LATE, 11);
+        level.getChunkSource().getLightEngine().waitForPendingTasks(LATE_CHUNK.x, LATE_CHUNK.z)
+                .orTimeout(10, timeout).join();
+        if (owner.youer$deferLightSave || level.getBrightness(LightLayer.BLOCK, LATE.east()) != 10) {
+            throw new AssertionError("Light updates did not resume after delivery");
+        }
+        mark("REPAIR_GAP");
+    }
 
     private void verifyNativeRepair(ServerLevel level) {
         var engine = level.getChunkSource().getLightEngine();
@@ -893,7 +933,8 @@ public final class ProbeMod {
                 mark("REPAIR");
                 cancelledLight = ChunkRelighter.run(level, java.util.List.of(LATE_CHUNK), false).cancel(false);
                 if (!cancelledLight) mark("FAIL relight cancellation");
-                player.sendSystemMessage(net.minecraft.network.chat.Component.literal("CHUNK_PROBE_REPAIRED"));
+                lightViewer = player;
+                lightDelay = 8;
             } else {
                 mark("FAIL light repair " + error + " " + result);
                 if (error != null) error.printStackTrace();
@@ -1928,6 +1969,10 @@ public final class ProbeMod {
                     && probedLevel.getBrightness(LightLayer.BLOCK, ISOLATED.east()) == 0
                     ? "DETACHED" : "FAIL light after ordinary unload");
         }
+        if (lightViewer != null && event.getLevel() == probedLevel && --lightDelay == 0) {
+            lightViewer.sendSystemMessage(net.minecraft.network.chat.Component.literal("CHUNK_PROBE_REPAIRED"));
+            lightViewer = null;
+        }
         if (cancelledLight && event.getLevel() == probedLevel
                 && !probedLevel.getChunk(LATE_CHUNK.x, LATE_CHUNK.z).youer$deferLightSave) {
             cancelledLight = false;
@@ -1939,6 +1984,7 @@ public final class ProbeMod {
                         t.getType() == ca.spottedleaf.moonrise.patches.chunk_system.scheduling.ChunkTaskScheduler.CHUNK_RELIGHT);
                 mark(error == null && !leaked && result.chunks() == 1 ? "CANCEL" : "FAIL light cleanup " + error);
                 try {
+                    verifyRepairGap(probedLevel);
                     verifyNativeRepair(probedLevel);
                 } catch (Throwable problem) {
                     problem.printStackTrace();
