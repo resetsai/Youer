@@ -352,7 +352,7 @@
          return compoundtag;
      }
  
-@@ -407,27 +_,81 @@
+@@ -407,27 +_,94 @@
      private static LevelChunk.PostLoadProcessor postLoadChunk(ServerLevel p_196891_, CompoundTag p_196892_) {
          ListTag listtag = getListOfCompoundsOrNull(p_196892_, "entities");
          ListTag listtag1 = getListOfCompoundsOrNull(p_196892_, "block_entities");
@@ -402,6 +402,19 @@
 +            if (edited == null) edited = new java.util.HashSet<>();
 +            edited.add(pos.immutable());
 +            return true;
++        }
++
++        // A ChunkDataEvent.Load listener may ask for an immediate block entity
++        // before any of these records have been installed. Do not construct an
++        // empty replacement over its inventory. No index on ordinary loads.
++        public boolean hasRecord(BlockPos pos) {
++            if (blocks == null || edited(pos)) return false;
++            for (int i = 0; i < blocks.size(); ++i) {
++                CompoundTag entry = blocks.getCompound(i);
++                if (pos.getX() == entry.getInt("x") && pos.getZ() == entry.getInt("z")
++                        && pos.getY() == entry.getInt("y")) return true;
++            }
++            return false;
 +        }
 +
 +        public boolean edited(BlockPos pos) {

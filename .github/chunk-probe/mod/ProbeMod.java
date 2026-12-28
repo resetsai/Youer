@@ -660,6 +660,15 @@ public final class ProbeMod {
         mark("COLD_PARTIAL");
     }
 
+    private void deferredQuery(LevelChunk chunk) {
+        final int x = chunk.getPos().x;
+        var mode = LevelChunk.EntityCreationType.IMMEDIATE;
+        boolean dirty = chunk.isUnsaved();
+        if (chunk.getBlockEntity(coldLamp(x).west(4), mode) != null || dirty != chunk.isUnsaved() || !chunk.blockEntities.isEmpty()) {
+            throw new AssertionError("Immediate lookup replaced a deferred chest " + x);
+        }
+    }
+
     private void coldRead(LevelChunk chunk) {
         int x = chunk.getPos().x;
         var pos = coldLamp(x);
@@ -735,6 +744,7 @@ public final class ProbeMod {
     private boolean migrated;
     private void read(ChunkDataEvent.Load event) {
         if (event.getLevel() == probedLevel && event.getChunk() instanceof LevelChunk chunk && cold(chunk.getPos())) {
+            if (coldStage == 2 || !WRITE) deferredQuery(chunk);
             if (coldStage == 2) coldRead(chunk);
             if (coldStage == 2 || !WRITE) editRawMachines(chunk, event.getData(), !WRITE);
         }

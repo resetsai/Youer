@@ -36,7 +36,7 @@
  import org.slf4j.Logger;
  
  public class LevelChunk extends ChunkAccess implements net.neoforged.neoforge.attachment.IAttachmentHolder {
-@@ -82,6 +_,114 @@
+@@ -82,6 +_,116 @@
      private final Int2ObjectMap<GameEventListenerRegistry> gameEventListenerRegistrySections;
      private final LevelChunkTicks<Block> blockTicks;
      private final LevelChunkTicks<Fluid> fluidTicks;
@@ -99,8 +99,10 @@
 +        this.setUnsaved(true);
 +    }
 +
-+    private boolean youer$unread(BlockPos pos) {
-+        return this.youer$unreadBlockEntities != null && this.youer$unreadBlockEntities.containsKey(pos);
++    private boolean youer$hasStoredEntity(BlockPos pos) {
++        return this.youer$unreadBlockEntities != null && this.youer$unreadBlockEntities.containsKey(pos)
++                || this.postLoad instanceof net.minecraft.world.level.chunk.storage.ChunkSerializer.PendingContents pending
++                && pending.hasRecord(pos);
 +    }
 +
 +    private void youer$discardUnread(BlockPos pos) {
@@ -268,7 +270,7 @@
 @@ -292,4 +_,4 @@
                          if (blockentity == null) {
 -                            blockentity = ((EntityBlock)block).newBlockEntity(p_62865_, p_62866_);
-+                            blockentity = this.youer$unread(p_62865_) ? null : ((EntityBlock)block).newBlockEntity(p_62865_, p_62866_);
++                            blockentity = this.youer$hasStoredEntity(p_62865_) ? null : ((EntityBlock)block).newBlockEntity(p_62865_, p_62866_);
                              if (blockentity != null) {
                                  this.addAndRegisterBlockEntity(blockentity);
 @@ -327,6 +_,10 @@
@@ -285,7 +287,7 @@
 @@ -340,4 +_,4 @@
          if (blockentity == null) {
 -            if (p_62869_ == LevelChunk.EntityCreationType.IMMEDIATE) {
-+            if (p_62869_ == LevelChunk.EntityCreationType.IMMEDIATE && !this.youer$unread(p_62868_)) {
++            if (p_62869_ == LevelChunk.EntityCreationType.IMMEDIATE && !this.youer$hasStoredEntity(p_62868_)) {
                  blockentity = this.createBlockEntity(p_62868_);
                  if (blockentity != null) {
 @@ -344,9 +_,6 @@
