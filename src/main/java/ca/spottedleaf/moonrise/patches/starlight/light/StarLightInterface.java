@@ -40,6 +40,14 @@ import java.util.function.IntConsumer;
 
 public final class StarLightInterface {
 
+    // Only the two readers below return a private snapshot on every call.
+    // Other implementations may return their live layer and must be copied.
+    private interface SnapshotReader extends LayerLightEventListener {}
+
+    public static byte[] youer$packetBytes(final LayerLightEventListener reader, final DataLayer layer) {
+        return reader instanceof SnapshotReader ? layer.getData() : layer.copy().getData();
+    }
+
     public static final TicketType<Long> CHUNK_WORK_TICKET = TicketType.create("starlight:chunk_work_ticket", Long::compareTo);
     public static final int LIGHT_TICKET_LEVEL = ChunkLevel.byStatus(ChunkStatus.LIGHT);
     // ticket level = ChunkLevel.byStatus(FullChunkStatus.FULL) - input
@@ -98,7 +106,7 @@ public final class StarLightInterface {
         this.lightEngine = lightEngine;
         this.hasBlockLight = hasBlockLight;
         this.hasSkyLight = hasSkyLight;
-        this.skyReader = !hasSkyLight ? LayerLightEventListener.DummyLightLayerEventListener.INSTANCE : new LayerLightEventListener() {
+        this.skyReader = !hasSkyLight ? LayerLightEventListener.DummyLightLayerEventListener.INSTANCE : new SnapshotReader() {
             @Override
             public void checkBlock(final BlockPos blockPos) {
                 StarLightInterface.this.lightEngine.checkBlock(blockPos.immutable());
@@ -155,7 +163,7 @@ public final class StarLightInterface {
                 StarLightInterface.this.sectionChange(pos, notReady);
             }
         };
-        this.blockReader = !hasBlockLight ? LayerLightEventListener.DummyLightLayerEventListener.INSTANCE : new LayerLightEventListener() {
+        this.blockReader = !hasBlockLight ? LayerLightEventListener.DummyLightLayerEventListener.INSTANCE : new SnapshotReader() {
             @Override
             public void checkBlock(final BlockPos blockPos) {
                 StarLightInterface.this.lightEngine.checkBlock(blockPos.immutable());

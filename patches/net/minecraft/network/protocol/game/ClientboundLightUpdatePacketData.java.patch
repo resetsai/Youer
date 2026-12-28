@@ -1,0 +1,17 @@
+--- a/net/minecraft/network/protocol/game/ClientboundLightUpdatePacketData.java
++++ b/net/minecraft/network/protocol/game/ClientboundLightUpdatePacketData.java
+@@ -64,5 +_,6 @@
+         ChunkPos p_195742_, LevelLightEngine p_195743_, LightLayer p_195744_, int p_195745_, BitSet p_195746_, BitSet p_195747_, List<byte[]> p_195748_
+     ) {
+-        DataLayer datalayer = p_195743_.getLayerListener(p_195744_).getDataLayerData(SectionPos.of(p_195742_, p_195743_.getMinLightSection() + p_195745_));
++        var reader = p_195743_.getLayerListener(p_195744_);
++        DataLayer datalayer = reader.getDataLayerData(SectionPos.of(p_195742_, p_195743_.getMinLightSection() + p_195745_));
+         if (datalayer != null) {
+             if (datalayer.isEmpty()) {
+@@ -70,5 +_,5 @@
+             } else {
+                 p_195746_.set(p_195745_);
+-                p_195748_.add(datalayer.copy().getData());
++                p_195748_.add(ca.spottedleaf.moonrise.patches.starlight.light.StarLightInterface.youer$packetBytes(reader, datalayer));
+             }
+         }

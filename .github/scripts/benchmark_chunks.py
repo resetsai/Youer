@@ -196,6 +196,8 @@ def profile(path, require_worker=True, stream=None):
                 categories[group + "_stack"][" <- ".join(methods[:3])] += 1
             if group == "main" and any("ChunkEntitySlices$EntityCollectionBySection.getEntities" in m for m in methods[:3]):
                 categories["main_entity_predicate"][" <- ".join(methods[:10])] += 1
+            if group == "main" and any(".attributes.Attribute" in m for m in methods[:4]):
+                categories["main_attribute"][" <- ".join(methods[:14])] += 1
             categories[group + "_inclusive"].update(set(methods))
             if len(methods) > 1:
                 categories[group + "_caller"][methods[1] + " -> " + methods[0]] += 1
@@ -241,6 +243,8 @@ def run(root, launch, flavor, phase, args, settings=(), terrain=False, clients=N
            "-Duser.language=en", "-Duser.country=US",
            *settings, "-Dbench.terrain=" + str(terrain).lower(), "-Dbench.profile=" + str(args.profile).lower(), "-Dbench.phase=" + phase, f"-Dbench.rounds={args.rounds}", f"-Dbench.side={args.side}",
            "-Djdk.net.hosts.file=" + str(root / "hosts"), *launch, "nogui"]
+    if args.profile:
+        cmd[1:1] = ["-XX:+UnlockDiagnosticVMOptions", "-XX:+DebugNonSafepoints"]
     if budget["pinned"]:
         cmd = ["taskset", "--cpu-list", ",".join(map(str, budget["pinned"])), *cmd]
     before = throttling()

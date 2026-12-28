@@ -10,6 +10,8 @@ import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
+import net.minecraft.core.Holder;
+import net.minecraft.core.IdMap;
 import net.minecraft.core.Registry;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
@@ -31,6 +33,15 @@ public abstract class BaseMappedRegistry<T> implements Registry<T> {
 
     private int maxId = Integer.MAX_VALUE - 1;
     private boolean sync;
+
+    // The vanilla view delegates every operation to this registry. Holding
+    // the view preserves rebinding without retaining a snapshot of its IDs.
+    private final IdMap<Holder<T>> youer$holderIds = Registry.super.asHolderIdMap();
+
+    @Override
+    public IdMap<Holder<T>> asHolderIdMap() {
+        return this.youer$holderIds;
+    }
 
     void setSync(boolean sync) {
         this.sync = sync;

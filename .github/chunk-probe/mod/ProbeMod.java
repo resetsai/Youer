@@ -1543,6 +1543,12 @@ public final class ProbeMod {
             throw new AssertionError("Reordered or aliased block section");
         }
         var registry = level.registryAccess().registryOrThrow(net.minecraft.core.registries.Registries.BIOME);
+        var idsView = registry.asHolderIdMap();
+        if (registry.asHolderIdMap() != idsView || idsView.size() != registry.size()) throw new AssertionError("Registry ID view");
+        for (var holder : idsView) {
+            int id = idsView.getId(holder);
+            if (id != registry.getId(holder.value()) || idsView.byId(id) != holder) throw new AssertionError("Biome registry round trip");
+        }
         var names = new net.minecraft.nbt.ListTag();
         names.add(net.minecraft.nbt.StringTag.valueOf("minecraft:plains"));
         var biomes = new CompoundTag();
@@ -2450,6 +2456,36 @@ public final class ProbeMod {
         var restored = view.starlight$getBlockNibbles();
         if (!sample.isLightCorrect() || restored[y].getVisible(42) != 13 || empty[y] == restored[y]
                 || empty[y + 1] != restored[y + 1]) throw new AssertionError("Invalid light ownership");
+        // A live packet can be retained or edited by a plugin. Check isolation
+        // from the active lamp, other packets and a non-Starlight reader.
+        var engine = level.getChunkSource().getLightEngine();
+        var lamp = coldLamp(COLD_LIGHT_X);
+        int index = (lamp.getY() >> 4) - engine.getMinLightSection();
+        var mask = new java.util.BitSet();
+        mask.set(index);
+        var position = new ChunkPos(lamp);
+        var firstPacket = new net.minecraft.network.protocol.game.ClientboundLightUpdatePacketData(
+                position, engine, new java.util.BitSet(), mask);
+        if (!firstPacket.getBlockYMask().equals(mask) || !firstPacket.getSkyUpdates().isEmpty()) {
+            throw new AssertionError("Unexpected packet masks");
+        }
+        byte[] bytes = firstPacket.getBlockUpdates().get(0);
+        int offset = (lamp.getY() & 15) << 8 | (lamp.getZ() & 15) << 4 | (lamp.getX() & 15);
+        int expected = WRITE ? 11 : 6;
+        int original = bytes[offset >> 1];
+        if (((original >> ((offset & 1) * 4)) & 15) != expected) throw new AssertionError("Packet omitted lamp");
+        java.util.Arrays.fill(bytes, (byte)0);
+        var secondPacket = new net.minecraft.network.protocol.game.ClientboundLightUpdatePacketData(
+                position, engine, new java.util.BitSet(), mask);
+        if (secondPacket.getBlockUpdates().get(0)[offset >> 1] != original || level.getBrightness(LightLayer.BLOCK, lamp) != expected) {
+            throw new AssertionError("Packet data escaped into a live section");
+        }
+        var vanilla = new net.minecraft.world.level.chunk.DataLayer();
+        vanilla.getData()[0] = 91;
+        var copy = ca.spottedleaf.moonrise.patches.starlight.light.StarLightInterface.youer$packetBytes(
+                net.minecraft.world.level.lighting.LayerLightEventListener.DummyLightLayerEventListener.INSTANCE, vanilla);
+        copy[0] = 0;
+        if (vanilla.getData()[0] != 91) throw new AssertionError("Foreign reader leaked a live layer");
         mark("LIGHT_COPIES");
     }
 
