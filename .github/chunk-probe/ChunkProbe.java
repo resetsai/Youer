@@ -413,6 +413,18 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
         }
     }
 
+    private int virtualClicks;
+
+    private void openVirtual(org.bukkit.entity.Player player) {
+        var gui = new com.mohistmc.youer.api.gui.GUI(com.mohistmc.youer.api.gui.GUIType.ONEBYNINE, "ProbeWindow");
+        gui.setClickHandler(click -> {
+            require(++virtualClicks == 1 && click.player == player && click.slot == 4 && click.button == 0
+                    && click.viewSize == 9 && click.clickType.name().equals("LEFT") && Bukkit.isPrimaryThread(),
+                    "Incorrect virtual click or stale replay");
+        });
+        gui.openGUI(player);
+    }
+
     @EventHandler public void join(org.bukkit.event.player.PlayerJoinEvent event) {
         if (event.getPlayer().getName().equals("PersistCI")) {
             var player = event.getPlayer();
@@ -471,6 +483,7 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
         }
         if (!event.getPlayer().getName().equals("ChunkCI")) return;
         joined = true;
+        later(3, () -> openVirtual(event.getPlayer()));
         Chunk origin = world.getChunkAt(31, 5);
         long before = origin.getInhabitedTime();
         later(25, () -> {
@@ -492,8 +505,17 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
         if (event.getPlayer().getName().equals("RespawnCI") && event.getTo() != null) movedAlive(event.getPlayer(), event.getTo());
         if (event.getPlayer().getName().equals("WarpCI") && event.getTo() != null) moveWarp(event.getPlayer(), event.getTo());
         if (event.getPlayer().getName().equals("ChunkCI") && event.getTo() != null) {
-            if (event.getTo().getBlockX() >= 512 && burst == null) startBurst();
-            if (event.getTo().getBlockX() >= 624) reached = true;
+            if (event.getTo().getBlockX() >= 512 && burst == null) {
+                require(virtualClicks == 1 && !com.mohistmc.youer.api.gui.VirtualGuiManager.isOpen(event.getPlayer(), 4),
+                        "Virtual close did not reach the server");
+                getLogger().info("CHUNK_PROBE VIRTUAL_GUI");
+                startBurst();
+            }
+            if (!reached && event.getTo().getBlockX() >= 624) {
+                reached = true;
+                // Leave a second virtual window open across the disconnect.
+                openVirtual(event.getPlayer());
+            }
         }
     }
 
@@ -651,6 +673,7 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
         }
         if (!event.getPlayer().getName().equals("ChunkCI")) return;
         later(10, () -> {
+            require(!com.mohistmc.youer.api.gui.VirtualGuiManager.isOpen(event.getPlayer(), 4), "Stale window on quit");
             require(joined && reached && firstSent && lastSent && firstDropped,
                     "Player lifecycle join=" + joined + " reached=" + reached + " packets=" + firstSent + "/" + lastSent + "/" + firstDropped);
             require(sawSpawnCheck && ticking, "Cancelled spawning incorrectly stopped inhabited-time updates");

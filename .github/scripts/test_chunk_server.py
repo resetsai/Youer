@@ -158,13 +158,13 @@ def boot(root, phase, port, releases, migrate=False):
             failures.append("WorldEdit failed to use the 1.21 native adapter")
     if phase == "write":
         required |= {"WATCH", "UNLIT", "CLOSED_LOADS", "REPAIR", "CANCEL", "NATIVE_LIGHT", "COMBINED_LIGHT", "REPAIR_GAP", "DRAIN_REPAIRS", "EDITED", "LOGIN_DENY", "LOGIN_ALLOW", "PLAYER_DENY", "PLAYER_ALLOW", "PLAYER_CHANGED"}
-        required |= {"EDGE_SEEDED", "COLD_EMITTER_SEEDED", "EDGE_VALUES", "COLD_PARTIAL", "COLD_METADATA", "LIGHT_ATTACH", "EMPTY_FORCE", "ACTIVATION_DISTANCE"}
+        required |= {"EDGE_SEEDED", "COLD_EMITTER_SEEDED", "EDGE_VALUES", "COLD_PARTIAL", "BORDER_OVERRIDE", "COLD_METADATA", "LIGHT_ATTACH", "EMPTY_FORCE", "ACTIVATION_DISTANCE"}
         if any(events.count(f"UNLOAD_REMOVAL_{i}") != 1 for i in range(2)):
             failures.append("Expected block entity removals at unload and shutdown")
         if events.count("COLD_EDIT") != 2 or events.count("COLD_SAVE") != 2:
             failures.append("Unexpected cold read/write callbacks")
     if phase == "read":
-        required |= {"LOAD_STAGES", "COLD_RESTART", "COLD_METADATA_RESTORED", "DEFER_ENTITY_SAVE"}
+        required |= {"LOAD_STAGES", "COLD_RESTART", "BORDER_RESET", "COLD_METADATA_RESTORED", "DEFER_ENTITY_SAVE"}
         if events.count("DEFER_FULL_SAVE") != 3:
             failures.append("Expected three saves deferred until activation")
         required |= {"READ", "DARK", "RELIT", "EDGE_RESTART", "COLD_EMITTER", "MERGED_EMITTER", "VALID_EMITTER"}
@@ -255,6 +255,7 @@ def boot(root, phase, port, releases, migrate=False):
             or (phase == "read" and "CHUNK_PROBE COLD_ENTITIES" not in output)
             or (phase != "legacy" and ("CHUNK_PROBE QUEUE" not in output or "CHUNK_PROBE BURST" not in output))
             or (phase == "write" and "CHUNK_PROBE TRACKING" not in output)
+            or (phase == "write" and output.count("CHUNK_PROBE VIRTUAL_GUI") != 1)
             or required.difference(events) or any(event.startswith("FAIL") for event in events)
             or (phase != "legacy" and "Moonrise chunk scheduler, region I/O and Starlight enabled" not in output)
             or (migrate and f"CHUNK_PROBE MIGRATION {phase}" not in output)
@@ -366,6 +367,7 @@ def main():
             port = sock.getsockname()[1]
         write(root, "server.properties", """server-ip=127.0.0.1
 server-port=%d
+max-world-size=20000000
 network-compression-threshold=-1
 online-mode=false
 enforce-secure-profile=false

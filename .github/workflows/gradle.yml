@@ -88,6 +88,21 @@ jobs:
         chmod +x ./gradlew
         ./gradlew setup
 
+    - name: Identify mismatched attribute patch context
+      if: failure()
+      run: |
+        python3 - <<'PY'
+        import pathlib, zipfile, zlib
+        for archive in pathlib.Path('projects').rglob('base-sources.jar'):
+            with zipfile.ZipFile(archive) as base:
+                for name in ('AttributeMap', 'AttributeInstance'):
+                    path = 'net/minecraft/world/entity/ai/attributes/' + name + '.java'
+                    if path not in base.namelist():
+                        continue
+                    lines = base.read(path).splitlines()
+                    print('LINES', name, 1, ''.join(f'{zlib.crc32(line):08x}' for line in lines))
+        PY
+
     - name: Build with Gradle Wrapper
       run: ./gradlew youerJar
 
@@ -239,26 +254,6 @@ jobs:
         python3 -u .github/scripts/check_players.py --accept-eula --soak-minutes 2 \
           --youer projects/youer/build/libs/*-server.jar --fixtures projects/youer/build/benchmark \
           --layout spread --servers youer --drivers bukkit
-
-    - name: Fetch the verified tracking baseline
-      if: >-
-        github.event_name == 'push' && contains(github.event.head_commit.message, 'Pair-Server: ephemeral')
-      uses: actions/download-artifact@v5
-      with:
-        name: Youer-1.21.1-server
-        github-token: ${{ github.token }}
-        run-id: 52264014006
-        path: ${{ runner.temp }}/control
-
-    - name: Measure player paths in alternating JVM order
-      if: >-
-        github.event_name == 'push' && contains(github.event.head_commit.message, 'Pair-Server: ephemeral')
-      timeout-minutes: 90
-      run: |
-        ./gradlew --no-configuration-cache -I .github/chunk-probe/probe.gradle :youer:chunkBenchmarkJar
-        python3 -u .github/scripts/check_players.py --accept-eula \
-          --youer projects/youer/build/libs/*-server.jar --fixtures projects/youer/build/benchmark \
-          --control "$RUNNER_TEMP/control" --pairs 6 --drivers bukkit
 
     - name: Preserve player samples
       if: always() && hashFiles('players-results.json') != ''

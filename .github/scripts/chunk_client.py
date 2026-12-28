@@ -137,15 +137,23 @@ def walk(port):
         light_packets = 0
         observed = []
         checking_light = False
+        gui = None
+        states = []
+        stale_at = None
+        closed = False
         repaired = False
         while time.monotonic() < deadline:
             now = time.monotonic()
+            if stale_at is not None and now >= stale_at:
+                # Replay the first window revision after the completed redraw.
+                send(0x0E, bytes([gui]) + varint(states[0]) + struct.pack(">hb", 4, 0) + b"\x00\x00\x00")
+                stale_at = None
             if location is not None and now >= next_move:
                 x, y, z = location
                 if x >= 625.5 and (39, 5) in centers and (39, 5) in loaded and (31, 5) in unloaded:
                     print(f"CHUNK_CLIENT PASS moves={steps} loaded={len(loaded)} centers={len(centers)} unloaded={len(unloaded)}", flush=True)
                     return
-                if repaired and pairs == 1 and x < 625.5 and (31, 5) in (loaded | unloaded) and (int(x + 1) >> 4, 5) in loaded:
+                if closed and repaired and pairs == 1 and x < 625.5 and (31, 5) in (loaded | unloaded) and (int(x + 1) >> 4, 5) in loaded:
                     x += 1
                     steps += 1
                     send(0x1A, struct.pack(">ddd?", x, y, z, True))
@@ -154,7 +162,27 @@ def walk(port):
             if not select.select([client], [], [], 0.025)[0]:
                 continue
             kind, payload = receive()
-            if kind == 0x40:
+            if kind == 0x33 and b"ProbeWindow" in payload:
+                gui = read_int(BytesIO(payload))
+                if not 101 <= gui <= 127:
+                    raise AssertionError(f"Bad virtual container {gui}")
+            elif kind == 0x13 and gui is not None and payload[0] == gui and not closed:
+                content = BytesIO(payload[1:])
+                states.append(read_int(content))
+                if states != list(range(1, len(states) + 1)) or read_int(content) != 45:
+                    raise AssertionError(f"Invalid virtual content {states}")
+                if len(states) == 1:
+                    send(0x0E, bytes([gui]) + varint(states[0]) + struct.pack(">hb", 4, 0) + b"\x00\x00\x00")
+                elif len(states) == 2:
+                    stale_at = time.monotonic() + 0.15
+                elif len(states) == 3:
+                    send(0x0F, bytes([gui]))
+            elif kind == 0x12 and gui is not None and payload == bytes([gui]):
+                if states != [1, 2, 3]:
+                    raise AssertionError(f"Early virtual close {states}")
+                closed = True
+                print(f"CHUNK_CLIENT virtual click, stale revision, close {states}", flush=True)
+            elif kind == 0x40:
                 location = struct.unpack_from(">ddd", payload)
                 print("CHUNK_CLIENT spawn", location, flush=True)
                 if location != (511.5, -60.0, 80.5):

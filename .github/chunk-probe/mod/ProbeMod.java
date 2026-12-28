@@ -1143,6 +1143,32 @@ public final class ProbeMod {
         mark("COMBINED_LIGHT");
     }
 
+    private void checkWorldBorder(ServerLevel level) {
+        var world = level.getWorld();
+        var border = level.getWorldBorder();
+        int cap = level.getServer().getAbsoluteMaxWorldSize();
+        String command = "worlds border " + world.getName() + " ";
+        if (cap != 20_000_000) throw new AssertionError("Wrong border fixture cap " + cap);
+        if (WRITE) {
+            border.setCenter(-80.0D, 10.0D);
+            org.bukkit.Bukkit.dispatchCommand(org.bukkit.Bukkit.getConsoleSender(), command + "40000120");
+        }
+        if (border.getSize() != 40_000_120.0D || border.getCenterX() != -80.0D || border.getCenterZ() != 10.0D
+                || border.getAbsoluteMaxSize() != cap + 140
+                || !com.mohistmc.youer.feature.world.WorldConfig.isBorderIgnoreMax(world.getName())) {
+            throw new AssertionError("Missing world border override " + border.getSize() + " "
+                    + border.getCenterX() + " " + border.getCenterZ() + " " + border.getAbsoluteMaxSize());
+        }
+        if (!WRITE) {
+            org.bukkit.Bukkit.dispatchCommand(org.bukkit.Bukkit.getConsoleSender(), command + "reset");
+            if (border.getAbsoluteMaxSize() != cap || border.getSize() != 40_000_120.0D
+                    || com.mohistmc.youer.feature.world.WorldConfig.isBorderIgnoreMax(world.getName())) {
+                throw new AssertionError("Reset did not restore the world limit");
+            }
+        }
+        mark(WRITE ? "BORDER_OVERRIDE" : "BORDER_RESET");
+    }
+
     private void verifyNativeRepair(ServerLevel level) {
         var engine = level.getChunkSource().getLightEngine();
         var api = (ca.spottedleaf.moonrise.patches.starlight.light.StarLightLightingProvider)(Object)engine;
@@ -3116,6 +3142,7 @@ public final class ProbeMod {
                 mark(net.neoforged.fml.ModList.get().isLoaded("modernfix") ? "MODERNFIX" : "FAIL ModernFix missing");
                 mark(net.neoforged.fml.ModList.get().isLoaded("lithium") ? "LITHIUM" : "FAIL Lithium missing");
             }
+            checkWorldBorder(level);
             verifyStructureSeeds(level);
             verifySnapshot(level, chunk);
             TypedTags.verify();
