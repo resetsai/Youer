@@ -683,16 +683,21 @@ public final class ChunkHolderManager {
     }
 
     <T> boolean addTicketAtLevel(final TicketType<T> type, final long chunk, final int level, final T identifier, final boolean lock) {
-        return this.addTicketAtLevel(type, chunk, level, identifier, lock, false);
+        // Scheduler leases use Moonrise's countdown convention.
+        final long delay = type.timeout <= 0 ? NO_TIMEOUT_MARKER : type.timeout;
+        return this.addTicketAtLevel(type, chunk, level, identifier, lock, false, delay);
     }
 
     public <T> boolean youer$addTicket(final TicketType<T> type, final long chunk, final int level, final T identifier, final boolean forceTicks) {
-        return this.addTicketAtLevel(type, chunk, level, identifier, true, forceTicks);
+        // DistanceManager tickets use Ticket.timedOut: age > timeout.
+        // Refreshing one restarts the full lifetime, including its final tick.
+        final long timeout = type.timeout();
+        final long delay = timeout == 0L || timeout == Long.MAX_VALUE ? NO_TIMEOUT_MARKER : Math.max(1L, timeout + 1L);
+        return this.addTicketAtLevel(type, chunk, level, identifier, true, forceTicks, delay);
     }
 
     private <T> boolean addTicketAtLevel(final TicketType<T> type, final long chunk, final int level,
-                                        final T identifier, final boolean lock, final boolean forceTicks) {
-        final long removeDelay = type.timeout <= 0 ? NO_TIMEOUT_MARKER : type.timeout;
+                                        final T identifier, final boolean lock, final boolean forceTicks, final long removeDelay) {
         if (level > MAX_TICKET_LEVEL) {
             return false;
         }

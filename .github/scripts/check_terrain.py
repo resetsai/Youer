@@ -269,9 +269,15 @@ def main():
                 "natural": True, "piglin_safe": False, "respawn_anchor_works": False, "ultrawarm": False,
             }
             (definitions / "overworld.json").write_text(json.dumps(dimension))
+            traces = {}
             for phase in ("height-write", "height-read"):
                 if run(root, launch, flavor, phase, args, terrain=True) != ["-128 384 32"]:
                     raise AssertionError(f"Height test failed on {flavor} {phase}")
+                trace = (root / f"{phase}-tickets.txt").read_text()
+                if len(trace) != 9 or not trace.startswith("111111") or (flavor == "youer" and trace != "111111000"):
+                    raise AssertionError(f"Wrong force index on {flavor} {phase}: {trace}")
+                traces[phase] = trace
+            summary[flavor]["ticket_expiry"] = dict(last_active_age=[5, 5, 7, 1], force_index=traces)
             summary[flavor]["height_restart"] = dict(min_y=-128, height=512, sections=32)
             (out / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
 

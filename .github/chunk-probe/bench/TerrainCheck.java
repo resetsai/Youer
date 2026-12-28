@@ -407,6 +407,49 @@ final class TerrainCheck {
         }
     }
 
+    private static final TicketType<Integer> ANCHOR = TicketType.create("probe_anchor", Integer::compare);
+    private static final TicketType<Integer> TIMED = TicketType.create("probe_timed", Integer::compare, 5);
+    private static final TicketType<Integer> SHORT = TicketType.create("probe_short", Integer::compare, 1);
+    private static final ChunkPos[] TICKET_POSITIONS = {
+        new ChunkPos(1024, -1024), new ChunkPos(1028, -1024), new ChunkPos(1032, -1024), new ChunkPos(1036, -1024)
+    };
+    private final StringBuilder forcedIndex = new StringBuilder();
+    private int age;
+
+    // Run the same mod on stock NeoForge and Youer. A permanent level 33 ticket
+    // keeps the holder visible while each level 32 ticket expires independently.
+    private boolean checkExpiry(ServerChunkCache source, Runnable publish) throws Exception {
+        var manager = source.chunkMap.getDistanceManager();
+        var positions = TICKET_POSITIONS;
+        if (age == 0) {
+            for (int i = 0; i < positions.length; ++i) source.addRegionTicket(ANCHOR, positions[i], 0, i);
+            source.addRegionTicket(TIMED, positions[0], 1, 0);
+            source.addRegionTicket(TIMED, positions[1], 1, 1, true);
+            source.addRegionTicket(TIMED, positions[2], 1, 2);
+            manager.addTicket(SHORT, positions[3], 32, 3);
+            publish.run();
+        } else if (age == 2) {
+            source.addRegionTicket(TIMED, positions[2], 1, 2);
+        }
+        for (int i = 0; i < positions.length; ++i) {
+            var holder = source.chunkMap.getVisibleChunkIfPresent(positions[i].toLong());
+            int actual = holder == null ? -1 : holder.getTicketLevel();
+            int last = i == 3 ? 1 : i == 2 ? 7 : 5;
+            if (actual != (age <= last ? 32 : 33)) {
+                throw new AssertionError("Wrong ticket lifetime " + i + " age=" + age + " level=" + actual);
+            }
+        }
+        // The force index may remain populated after a ticket expires. Record
+        // this separately so a stale index cannot pass the level checks above.
+        forcedIndex.append(manager.shouldForceTicks(positions[1].toLong()) ? '1' : '0');
+        if (++age <= 8) return false;
+        source.removeRegionTicket(TIMED, positions[1], 1, 1, true);
+        for (int i = 0; i < positions.length; ++i) source.removeRegionTicket(ANCHOR, positions[i], 0, i);
+        Files.writeString(Path.of(phase + "-tickets.txt"), forcedIndex);
+        System.out.println("TERRAIN TICKETS " + phase + " ages=0..8 last=5,5,7,1 forcedIndex=" + forcedIndex);
+        return true;
+    }
+
     private void checkHeight(ServerLevel level) throws Exception {
         final int min = -128, max = 384;
         if (level.dimensionType().minY() != min || level.dimensionType().height() != max - min
@@ -449,7 +492,7 @@ final class TerrainCheck {
         if (done || wait-- > 0) return;
         try {
             if (phase.startsWith("height-")) {
-                checkHeight(level);
+                if (checkExpiry(level.getChunkSource(), publish)) checkHeight(level);
                 return;
             }
             var source = level.getChunkSource();

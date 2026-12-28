@@ -28,12 +28,21 @@ public final class TickSnapshotTest implements Listener {
     private LevelChunk chunk;
     private long inhabited;
     private boolean monsters, animals;
-    private int spawns, blockTicks;
+    private int spawnPasses, blockTicks;
+
+    static void checkMembership(ServerLevel level, LevelChunk chunk, boolean expected) {
+        var ticking = ((ChunkTickServerLevel)(Object)level).moonrise$getPlayerTickingChunks();
+        int copies = 0;
+        for (int i = 0; i < ticking.size(); ++i) {
+            if (ticking.getUnchecked(i).chunk() == chunk) ++copies;
+        }
+        if (copies != (expected ? 1 : 0)) throw new AssertionError("Wrong snapshot membership " + chunk.getPos() + " copies=" + copies);
+    }
 
     public static void afterSpawn(LevelChunk chunk) {
         TickSnapshotTest test = active;
         if (test == null || test.chunk != chunk) return;
-        ++test.spawns;
+        ++test.spawnPasses;
         if (test.stage == Stage.DURING) test.demote();
     }
 
@@ -50,18 +59,15 @@ public final class TickSnapshotTest implements Listener {
                 manager.addTicketAtLevel(TYPE, TARGET, 33, 33);
                 promote();
                 stage = Stage.BEFORE;
+                active = this;
                 var plugins = org.bukkit.Bukkit.getPluginManager();
                 plugins.registerEvent(PlayerNaturallySpawnCreaturesEvent.class, this, EventPriority.HIGHEST, (ignored, raw) -> {
                     var event = (PlayerNaturallySpawnCreaturesEvent)raw;
                     if (!event.getPlayer().getName().equals("ChunkCI")) return;
                     if (stage == Stage.BEFORE) {
-                        var ticking = ((ChunkTickServerLevel)(Object)level).moonrise$getPlayerTickingChunks();
-                        boolean found = false;
-                        for (int i = 0; i < ticking.size(); ++i) {
-                            if (ticking.getUnchecked(i).chunk() == chunk) found = true;
-                        }
+                        checkMembership(level, chunk, true);
                         var map = level.getChunkSource().chunkMap;
-                        if (!found || holder.getTickingChunk() != chunk || !map.anyPlayerCloseEnoughForSpawning(TARGET)) {
+                        if (holder.getTickingChunk() != chunk || !map.anyPlayerCloseEnoughForSpawning(TARGET)) {
                             throw new AssertionError("Expected ticking target in player snapshot");
                         }
                         inhabited = chunk.getInhabitedTime();
@@ -76,19 +82,20 @@ public final class TickSnapshotTest implements Listener {
             }
             case BEFORE -> throw new AssertionError("Missing pre-spawn callback");
             case DEMOTED -> {
-                if (chunk.getInhabitedTime() != inhabited) throw new AssertionError("Demoted chunk ticked from stale snapshot");
+                if (spawnPasses != 0 || blockTicks != 0 || chunk.getInhabitedTime() != inhabited) {
+                    throw new AssertionError("Demoted chunk ticked from stale snapshot");
+                }
                 mark.accept("TICK_SNAPSHOT");
                 promote();
                 monsters = level.getWorld().getAllowMonsters();
                 animals = level.getWorld().getAllowAnimals();
                 level.getWorld().setSpawnFlags(false, true);
                 stage = Stage.CONTROL;
-                active = this;
             }
             case CONTROL -> {
                 check(1);
                 inhabited = chunk.getInhabitedTime();
-                spawns = blockTicks = 0;
+                spawnPasses = blockTicks = 0;
                 stage = Stage.DURING;
             }
             case DURING -> {
@@ -108,8 +115,8 @@ public final class TickSnapshotTest implements Listener {
     }
 
     private void check(int expected) {
-        if (spawns != 1 || blockTicks != expected || chunk.getInhabitedTime() <= inhabited) {
-            throw new AssertionError("Wrong tick order " + stage + " spawns=" + spawns + " blocks=" + blockTicks
+        if (spawnPasses != 1 || blockTicks != expected || chunk.getInhabitedTime() <= inhabited) {
+            throw new AssertionError("Wrong tick order " + stage + " spawnPasses=" + spawnPasses + " blocks=" + blockTicks
                     + " inhabited=" + (chunk.getInhabitedTime() - inhabited));
         }
     }

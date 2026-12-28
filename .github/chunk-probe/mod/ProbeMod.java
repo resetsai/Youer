@@ -3269,6 +3269,13 @@ public final class ProbeMod {
         LevelChunk chunk = level.getChunk(TARGET.x, TARGET.z);
         var source = level.getChunkSource();
         var forced = net.minecraft.server.level.TicketType.POST_TELEPORT;
+        if (forceTick == forced.timeout() || forceTick == forced.timeout() + 1) {
+            boolean expected = forceTick == forced.timeout();
+            TickSnapshotTest.checkMembership(level, chunk, expected);
+            if (source.chunkMap.distanceManager.shouldForceTicks(TARGET.toLong()) != expected) {
+                throw new AssertionError("Wrong force ticket lifetime at age " + forceTick);
+            }
+        }
         switch (forceTick++) {
             case 0 -> {
                 inhabited = chunk.getInhabitedTime();
@@ -3316,6 +3323,7 @@ public final class ProbeMod {
                 var scheduler = ((ca.spottedleaf.moonrise.patches.chunk_system.level.ChunkSystemServerLevel)(Object)level)
                         .moonrise$getChunkTaskScheduler();
                 var holder = scheduler.chunkHolderManager.getChunkHolder(TARGET.x, TARGET.z).vanillaChunkHolder;
+                TickSnapshotTest.checkMembership(level, chunk, false);
                 if (holder.getTickingChunk() != chunk || source.chunkMap.anyPlayerCloseEnoughForSpawning(TARGET)) {
                     throw new AssertionError("Missing isolated ticking chunk");
                 }
