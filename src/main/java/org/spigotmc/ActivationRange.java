@@ -100,6 +100,25 @@ public class ActivationRange
 
     private static final class ActivationPass {
         private final int[] ranges = new int[ActivationType.values().length];
+        private final AABB[] boxes = new AABB[ranges.length];
+
+        // Build one AABB per distinct radius, sharing the broad-phase box
+        // whenever possible. A nested activation pass owns separate storage.
+        private AABB prepare(AABB player, int height, int radius) {
+            AABB query = player.inflate(radius, height, radius);
+            for (int i = 0; i < ranges.length; ++i) {
+                int r = ranges[i];
+                if (r == radius) {
+                    boxes[i] = query;
+                    continue;
+                }
+                int j = 0;
+                while (j < i && ranges[j] != r) ++j;
+                boxes[i] = j == i ? player.inflate(r, height, r) : boxes[j];
+            }
+            return query;
+        }
+
         private final java.util.ArrayList<Entity> nearby = new java.util.ArrayList<>(256);
         private boolean borrowed;
     }
@@ -229,13 +248,13 @@ public class ActivationRange
                         ? ca.spottedleaf.moonrise.common.util.ChunkSystem.getTickViewDistance(serverPlayer)
                         : world.spigotConfig.simulationDistance;
                 int radius = Math.min((simulation << 4) - 8, maxRange);
-                world.getEntities(ALL_ENTITIES, bounds.inflate(radius, height, radius), ACCEPT_ALL, entities);
+                world.getEntities(ALL_ENTITIES, pass.prepare(bounds, height, radius), ACCEPT_ALL, entities);
                 largest = Math.max(largest, entities.size());
                 boolean tickMarkers = world.paperConfig().entities.markers.tick;
                 for (int i = 0; i < entities.size(); ++i) {
                     Entity entity = entities.get(i);
                     if (!tickMarkers && entity instanceof net.minecraft.world.entity.Marker) continue;
-                    activateEntity(entity, bounds, height, ranges);
+                    activateEntity(entity, pass.boxes);
                 }
             }
         } finally {
@@ -250,16 +269,9 @@ public class ActivationRange
      * Checks for the activation state of all entities in this chunk.
      *
      */
-    private static void activateEntity(Entity entity, AABB player, int height, int[] ranges) {
+    private static void activateEntity(Entity entity, AABB[] boxes) {
         if (MinecraftServer.currentTick <= entity.activatedTick) return;
-        if (!entity.defaultActivationState) {
-            int r = ranges[entity.activationType.ordinal()];
-            AABB box = entity.getBoundingBox();
-            // The AABB constructor normalizes inverted bounds for negative configured ranges.
-            if (r < 0 ? !player.inflate(r, height, r).intersects(box)
-                    : !box.intersects(player.minX - r, player.minY - height, player.minZ - r,
-                                      player.maxX + r, player.maxY + height, player.maxZ + r)) return;
-        }
+        if (!entity.defaultActivationState && !boxes[entity.activationType.ordinal()].intersects(entity.getBoundingBox())) return;
         entity.activatedTick = MinecraftServer.currentTick;
     }
 
