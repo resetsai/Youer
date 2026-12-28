@@ -44,6 +44,14 @@
                  this.spreadTo(p_255851_, blockpos, blockstate1, Direction.DOWN, fluidstate);
                  if (this.sourceNeighborCount(p_255851_, p_76012_) >= 3) {
                      this.spreadToSides(p_255851_, p_76012_, p_76013_, blockstate);
+@@ -143,4 +_,7 @@
+         if (i > 0) {
+             Map<Direction, FluidState> map = this.getSpread(p_256644_, p_76016_, p_76018_);
++            // Enclosed fluid still needs all four probes and any mod callbacks.
++            // Avoid EnumMap's entry set and iterator only after they have run.
++            if (map.getClass() == java.util.EnumMap.class && map.isEmpty()) return;
+ 
+             for (Entry<Direction, FluidState> entry : map.entrySet()) {
 @@ -149,6 +_,11 @@
                  BlockPos blockpos = p_76016_.relative(direction);
                  BlockState blockstate = p_256644_.getBlockState(blockpos);
