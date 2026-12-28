@@ -2041,6 +2041,10 @@ public final class ProbeMod {
 
     private void checkLightSave(ServerLevel level) {
         checkLightCopies(level);
+        if (WRITE) {
+            LightEdges.verify(level);
+            mark("EDGE_VALUES");
+        }
         int x = ISOLATED_CHUNK.x, z = ISOLATED_CHUNK.z;
         // The source was repaired and saved separately on the write boot.
         // Ask for the diagonal before either of the two intervening chunks.
