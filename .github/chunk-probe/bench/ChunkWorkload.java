@@ -173,7 +173,7 @@ public abstract class ChunkWorkload {
         long firstTick = -1, callbacks, releasedTick = -1, releaseEnd, releaseCpu, releaseMain;
         int loadedAtCallbacks;
         final long[] releaseAt = holdTicks > 0 ? new long[unique] : null;
-        int outstanding, removed;
+        int acquired, outstanding, removed;
         volatile long finish;
 
         void submit() {
@@ -201,6 +201,7 @@ public abstract class ChunkWorkload {
                     if (releaseAt != null && valid) {
                         if (Thread.currentThread().threadId() != serverThread) throw new AssertionError("Off-thread plugin ticket");
                         releaseAt[index] = tick + holdTicks;
+                        ++acquired;
                         ++outstanding;
                     }
                     latency[index] = time - start;
@@ -279,7 +280,8 @@ public abstract class ChunkWorkload {
             // Both Bukkit read groups verify markers in each callback. Only explicit
             // plugin tickets guarantee residency afterwards. Release grace tickets in both.
             if (releaseAt != null) {
-                releaseErrors = unique - removed;
+                releaseErrors = acquired - removed;
+                if (acquired != unique && callbackErrors == 0) throw new AssertionError("Missing ticket callbacks");
             } else if (!direct) {
                 for (int i = 0; i < unique; ++i) {
                     int x = x(round, i), z = z(i);

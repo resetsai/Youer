@@ -51,17 +51,29 @@ public final class BukkitBenchmark extends JavaPlugin {
                 world.getChunkAtAsync(x, z, true, urgent).whenComplete((chunk, error) -> {
                     boolean valid = error == null && chunk != null && chunk.getX() == x && chunk.getZ() == z
                             && Bukkit.isPrimaryThread();
+                    String rejection = valid ? null : "null=" + (chunk == null) + " primary=" + Bukkit.isPrimaryThread() + " cause=" + error;
                     try {
                         // Bukkit does not promise to keep a chunk resident after its callback returns.
                         if (valid && reading) {
-                            valid = chunk.isLoaded() && chunk.getBlock(markerX(x), markerY(x, z), markerZ(z)).getType() == Material.EMERALD_BLOCK;
+                            if (!chunk.isLoaded()) {
+                                valid = false;
+                                rejection = "not loaded";
+                            } else {
+                                Material actual = chunk.getBlock(markerX(x), markerY(x, z), markerZ(z)).getType();
+                                valid = actual == Material.EMERALD_BLOCK;
+                                if (!valid) rejection = "marker=" + actual;
+                            }
                         }
                         if (valid && !direct && !urgent) {
                             valid = world.addPluginChunkTicket(x, z, BukkitBenchmark.this);
+                            if (!valid) rejection = "duplicate ticket";
                         }
                     } catch (RuntimeException failure) {
                         valid = false;
+                        rejection = failure.toString();
                     }
+                    if (!valid) System.out.println("CHUNK_BENCH rejected phase=" + System.getProperty("bench.phase") + " x=" + x
+                            + " z=" + z + " urgent=" + urgent + " reason=" + rejection);
                     completion.accept(valid);
                 });
             }

@@ -487,7 +487,9 @@ def main():
                             result[phase]["profile"] = profile(root / (phase + ".jfr"))
                         if rows[-1]["errors"]:
                             failures.append(label + "/" + phase)
-                            break  # Never read a world that failed its write checks.
+                            # Read phases start from independent copies of the validated write.
+                            if phase == "write":
+                                break
             except Exception as error:
                 result["error"] = repr(error)
                 print("BENCH ERROR", label, repr(error), flush=True)
