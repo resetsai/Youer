@@ -110,7 +110,7 @@ def parse(output):
         if "CHUNK_BENCH " not in line:
             continue
         kind, *items = line.split("CHUNK_BENCH ", 1)[1].split()
-        if kind not in {"batch", "hot", "collision", "tick", "warmup", "coverage", "settle", "done"}:
+        if kind not in {"batch", "hot", "collision", "tick", "warmup", "coverage", "settle", "workers", "done"}:
             continue
         row = dict(kind=kind)
         for item in items:
@@ -273,7 +273,14 @@ def summarize(rows):
     if any(r["ticks"] != 12 for r in settle):
         raise AssertionError("Unequal post-release observation window")
     cost_floor = sum(max(r["cpu_ms"] / 4, r["main_ms"]) for r in batches)
-    return {"chunks_s": round(1000 * count / elapsed, 3), "median_chunks_s": median("batch", "rate"),
+    workers = [r for r in rows if r["kind"] == "workers"]
+    worker_summary = {}
+    if workers:
+        if len(workers) != len(batches):
+            raise AssertionError("Missing worker CPU readings")
+        worker_summary = {"worker_cpu_ms_chunk": round(sum(r["cpu_ms"] for r in workers) / count, 3),
+                          "worker_utilization": round(sum(r["cpu_ms"] / r["count"] for r in workers) / elapsed, 4)}
+    return {**worker_summary, "chunks_s": round(1000 * count / elapsed, 3), "median_chunks_s": median("batch", "rate"),
             "median_batch_p95_ms": median("batch", "p95_ms"), "median_gap95_ms": median("batch", "gap95_ms"),
             "tick_gap_max_ms": max(r["gapmax_ms"] for r in rows if r["kind"] == "batch"),
             "pinned_tick95_ms": median("tick", "p95_ms"), "hot_ns": median("hot", "ns_per_op"),
@@ -429,10 +436,10 @@ def main():
                     candidates.append((flavor, "/2-workers", ()))
         if args.tune:
             candidates = [("youer", "/default", ())]
-            for workers, parallel in ((1, False), (3, False), (3, True), (4, True)):
+            for workers, parallel in ((1, False), (3, False), (4, False), (2, True), (3, True), (4, True)):
                 settings = (f"-DMoonrise.WorkerThreadCount={workers}", f"-Dyouer.parallelPopulation={str(parallel).lower()}")
                 candidates.append(("youer", f"/{workers}-worker-parallel-{parallel}", settings))
-        if args.reverse:
+        if args.reverse != (args.tune and driver == "neo"):
             candidates.reverse()
         for flavor, suffix, settings in candidates:
             if (driver == "bukkit" and flavor == "neoforge") or (driver == "neo" and flavor in ("paper", "purpur")):
@@ -444,6 +451,8 @@ def main():
                 continue
             if args.support:
                 settings = (*settings, "-Dbench.support=true")
+            if args.tune:
+                settings = (*settings, "-Dbench.workerCpu=true")
             label = f"{driver}/{flavor}{suffix}"
             print("BENCH START", label, flush=True)
             result = results["results"][label] = {}
@@ -481,6 +490,12 @@ def main():
                         if (matched or (flavor == "youer" and not args.tune)) and (
                                 threads.get("workers") != 2 or threads.get("io") != 1):
                             raise AssertionError(f"Unverified worker settings {label}: {threads}")
+                        if args.tune:
+                            requested = next((int(s.split("=")[1]) for s in settings if s.startswith("-DMoonrise.WorkerThreadCount=")), 2)
+                            pools = [row for row in rows if row["kind"] == "workers"]
+                            if (threads.get("workers") != requested or threads.get("io") != 1
+                                    or len(pools) != args.rounds or any(row["count"] != requested for row in pools)):
+                                raise AssertionError(f"Unverified tuning pool {label}: {threads}")
                         result[phase] = {"summary": summarize(rows), "raw": rows, "threads": threads}
                         print("BENCH RESULT", label, phase, result[phase]["summary"], flush=True)
                         if args.profile:

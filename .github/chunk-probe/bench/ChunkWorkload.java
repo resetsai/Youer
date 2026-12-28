@@ -159,6 +159,18 @@ public abstract class ChunkWorkload {
         System.out.printf(Locale.ROOT, "CHUNK_BENCH " + format + "%n", args);
     }
 
+    private long[] workerIds;
+
+    // Discover the pool once, during warmup, outside a timed interval. Its
+    // threads are stable for the duration of a tuning JVM.
+    private long[] findWorkers() {
+        var info = THREADS.getThreadInfo(THREADS.getAllThreadIds(), 0);
+        long[] ids = Arrays.stream(info).filter(t -> t != null && t.getThreadName().startsWith("Moonrise Common Worker #"))
+                .mapToLong(java.lang.management.ThreadInfo::getThreadId).sorted().toArray();
+        if (ids.length == 0) throw new AssertionError("Missing Moonrise worker pool");
+        return ids;
+    }
+
     private final class Batch {
         final int unique = round < 0 ? 25 : COUNT;
         final int total = unique + (unique + 7) / 8;
@@ -172,11 +184,16 @@ public abstract class ChunkWorkload {
         long serverThread, cpuStart, mainStart, cpuUsed, mainUsed, allocatedStart, allocated;
         long firstTick = -1, callbacks, releasedTick = -1, releaseEnd, releaseCpu, releaseMain;
         int loadedAtCallbacks;
+        long[] workersStart, workersEnd;
         final long[] releaseAt = holdTicks > 0 ? new long[unique] : null;
         int acquired, outstanding, removed;
         volatile long finish;
 
         void submit() {
+            if (Boolean.getBoolean("bench.workerCpu")) {
+                if (workerIds == null) workerIds = findWorkers();
+                workersStart = THREADS.getThreadCpuTime(workerIds);
+            }
             beforeGC = gcMillis();
             serverThread = Thread.currentThread().threadId();
             allocatedStart = THREADS.getCurrentThreadAllocatedBytes();
@@ -220,6 +237,7 @@ public abstract class ChunkWorkload {
             cpuUsed = CPU.getProcessCpuTime() - cpuStart;
             mainUsed = THREADS.getThreadCpuTime(serverThread) - mainStart;
             allocated = THREADS.getThreadAllocatedBytes(serverThread) - allocatedStart;
+            if (workersStart != null) workersEnd = THREADS.getThreadCpuTime(workerIds);
             finish = end;
         }
 
@@ -305,6 +323,18 @@ public abstract class ChunkWorkload {
             if (round < 0) {
                 report("warmup errors=%d", bad);
                 return;
+            }
+            if (workersEnd != null) {
+                StringBuilder row = new StringBuilder("workers phase=").append(phase).append(" round=").append(round);
+                long totalCpu = 0;
+                for (int i = 0; i < workerIds.length; ++i) {
+                    if (workersStart[i] < 0 || workersEnd[i] < workersStart[i]) throw new AssertionError("Worker disappeared");
+                    long delta = workersEnd[i] - workersStart[i];
+                    row.append(" cpu_ns_").append(i).append('=').append(delta);
+                    totalCpu += delta;
+                }
+                report("%s count=%d cpu_ms=%.3f utilization=%.5f", row, workerIds.length, ms(totalCpu),
+                        (double)totalCpu / workerIds.length / (finish - start));
             }
             report("coverage phase=%s round=%d first_tick=%d release_tick=%d callbacks_ms=%.3f footprint_ms=%.3f before_release=%d at_callbacks=%d release_ms=%.3f tail_ms=%.3f",
                     phase, round, firstTick, tick, ms(callbacks - start),
