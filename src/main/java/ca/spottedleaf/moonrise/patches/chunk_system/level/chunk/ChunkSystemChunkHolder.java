@@ -24,6 +24,8 @@ public interface ChunkSystemChunkHolder {
 
     public void youer$refresh(final LevelChunk chunk);
 
+    public void youer$forgetReadyChunk();
+
     public LevelChunk moonrise$getFullChunk();
 
     public boolean moonrise$isMarkedDirtyForPlayers();

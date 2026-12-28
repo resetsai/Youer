@@ -920,6 +920,7 @@ public final class ProbeMod {
     }
 
     private void ticket(ChunkTicketLevelUpdatedEvent event) {
+        StatusViewTest.changed(event);
         if (!faultInjected && event.getChunkPos() == FAULT_POS.toLong() && event.getLevel().dimension().equals(Level.OVERWORLD)) {
             faultInjected = true;
             throw new IllegalStateException("injected fixture ticket failure");
@@ -3301,6 +3302,8 @@ public final class ProbeMod {
                 mark(net.neoforged.fml.ModList.get().isLoaded("lithium") ? "LITHIUM" : "FAIL Lithium missing");
             }
             verifyMailbox(level);
+            StatusViewTest.verify(level);
+            mark("STATUS_VIEWS");
             IndexTest.verify(level);
             mark("INDEX");
             verifyDiagnostics(level);

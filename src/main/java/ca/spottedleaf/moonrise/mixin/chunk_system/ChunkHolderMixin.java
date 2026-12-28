@@ -9,7 +9,6 @@ import ca.spottedleaf.moonrise.patches.chunk_system.player.ChunkSystemServerPlay
 import ca.spottedleaf.moonrise.patches.chunk_system.player.RegionizedPlayerChunkLoader.PlayerChunkLoaderData;
 import net.minecraft.server.network.PlayerChunkSender;
 import ca.spottedleaf.moonrise.patches.chunk_system.scheduling.ChunkHolderManager;
-import ca.spottedleaf.moonrise.patches.chunk_system.scheduling.ChunkTaskScheduler;
 import ca.spottedleaf.moonrise.patches.chunk_system.scheduling.NewChunkHolder;
 import net.minecraft.server.level.ChunkHolder;
 import net.minecraft.server.level.ChunkLevel;
@@ -141,34 +140,62 @@ abstract class ChunkHolderMixin extends GenerationChunkHolder implements ChunkSy
     @Unique
     private static final ServerPlayer[] EMPTY_PLAYER_ARRAY = new ServerPlayer[0];
 
-    /**
-     * @reason Chunk system is not built on futures anymore, use {@link ChunkTaskScheduler}
-     *         schedule methods to await for a chunk load
-     * @author Spottedleaf
-     */
-    @Overwrite
-    public CompletableFuture<ChunkResult<ChunkAccess>> getTickingChunkFuture() {
-        throw new UnsupportedOperationException();
+    @Shadow
+    @Final
+    private static CompletableFuture<ChunkResult<LevelChunk>> UNLOADED_LEVEL_CHUNK_FUTURE;
+
+    @Shadow
+    private volatile CompletableFuture<ChunkResult<LevelChunk>> fullChunkFuture;
+
+    @Override
+    public final void youer$forgetReadyChunk() {
+        this.fullChunkFuture = null;
+    }
+
+    @Unique
+    private CompletableFuture<ChunkResult<LevelChunk>> youer$observe(final FullChunkStatus status) {
+        final NewChunkHolder holder = this.newChunkHolder;
+        if (holder == null || !holder.youer$canObserve(status)) return UNLOADED_LEVEL_CHUNK_FUTURE;
+        final LevelChunk ready = holder.youer$readyChunk(status);
+        if (ready == null) return holder.youer$observePending(status);
+
+        // Pollers commonly use getNow once per tick. Cache the completed result
+        // alone, never the readiness decision or a mutable outstanding request.
+        final CompletableFuture<ChunkResult<LevelChunk>> cached = this.fullChunkFuture;
+        if (cached != null && !cached.isCompletedExceptionally()) {
+            final ChunkResult<LevelChunk> value = cached.getNow(null);
+            if (value != null && value.orElse(null) == ready) return cached;
+        }
+        final CompletableFuture<ChunkResult<LevelChunk>> result = CompletableFuture.completedFuture(ChunkResult.of(ready));
+        if (ca.spottedleaf.moonrise.common.util.TickThread.isTickThread()) this.fullChunkFuture = result;
+        return result;
     }
 
     /**
-     * @reason Chunk system is not built on futures anymore, use {@link ChunkTaskScheduler}
-     *         schedule methods to await for a chunk load
-     * @author Spottedleaf
+     * @author Youer
+     * @reason Expose BLOCK_TICKING status without scheduling a new load.
      */
     @Overwrite
-    public CompletableFuture<ChunkResult<ChunkAccess>> getEntityTickingChunkFuture() {
-        throw new UnsupportedOperationException();
+    public CompletableFuture<ChunkResult<LevelChunk>> getTickingChunkFuture() {
+        return this.youer$observe(FullChunkStatus.BLOCK_TICKING);
     }
 
     /**
-     * @reason Chunk system is not built on futures anymore, use {@link ChunkTaskScheduler}
-     *         schedule methods to await for a chunk load
-     * @author Spottedleaf
+     * @author Youer
+     * @reason Expose ENTITY_TICKING status without scheduling a new load.
      */
     @Overwrite
-    public CompletableFuture<ChunkResult<ChunkAccess>> getFullChunkFuture() {
-        throw new UnsupportedOperationException();
+    public CompletableFuture<ChunkResult<LevelChunk>> getEntityTickingChunkFuture() {
+        return this.youer$observe(FullChunkStatus.ENTITY_TICKING);
+    }
+
+    /**
+     * @author Youer
+     * @reason Expose FULL status without scheduling a new load.
+     */
+    @Overwrite
+    public CompletableFuture<ChunkResult<LevelChunk>> getFullChunkFuture() {
+        return this.youer$observe(FullChunkStatus.FULL);
     }
 
     /**

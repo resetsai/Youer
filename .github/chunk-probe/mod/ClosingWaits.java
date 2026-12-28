@@ -36,6 +36,7 @@ public final class ClosingWaits implements Listener {
         armed = false;
         var level = ((CraftWorld)event.getWorld()).getHandle();
         level.getChunk(0, 0);
+        StatusViewTest.closing(level, mark);
         var bridge = level.getChunkSource().youerRequests;
         var command = ChunkRelighter.run(level, List.of(new ChunkPos(0, 0)), false);
         var a = bridge.waitForRepair(0, 0);

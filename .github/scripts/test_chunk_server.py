@@ -134,7 +134,7 @@ def boot(root, phase, port, releases, migrate=False):
                 "lithium" in line.lower() and any(word in line for word in ("Loaded", "WARN", "ERROR", "disabled"))):
             print(line[:300])
     events = [line.split("CHUNK_PROBE MOD ")[1].strip() for line in markers if "CHUNK_PROBE MOD " in line]
-    required = {"INIT", "LOAD", "LIGHT", "TICKET", "SAVE", "UNLOAD", "PREGEN", "EXPIRE", "EARLY", "IO", "PALETTE", "SEEDS", "CLOSED", "RECOVERY", "LIST", "FORCE", "OWNERS", "EQUIPMENT", "SNAPSHOT", "LIGHT_COPIES", "PENDING_LIGHT", "DETACHED", "REENTRANT_SAVE", "TICKET_RECOVER", "CACHE_LIMIT", "SECTION_IO", "WORKER_IO", "CLOSE_IO", "MAILBOX", "INDEX", "DIAGNOSTICS", "SKY_SOURCES", "SNAPSHOT_LIGHT", "PROXY", "FLUID", "DYNAMIC_SHAPE", "DETECTOR", "TICK_DRAWS", "SQUARES", "HEIGHTS", "ENTITY_LISTENERS", "BURST_RELEASED", "RECOVER_ATTACHMENTS", "DECODE_EDITS", "MULTIPART"}
+    required = {"INIT", "LOAD", "LIGHT", "TICKET", "SAVE", "UNLOAD", "PREGEN", "EXPIRE", "EARLY", "IO", "PALETTE", "SEEDS", "CLOSED", "RECOVERY", "LIST", "FORCE", "OWNERS", "EQUIPMENT", "SNAPSHOT", "LIGHT_COPIES", "PENDING_LIGHT", "DETACHED", "REENTRANT_SAVE", "TICKET_RECOVER", "CACHE_LIMIT", "SECTION_IO", "WORKER_IO", "CLOSE_IO", "MAILBOX", "INDEX", "STATUS_VIEWS", "DIAGNOSTICS", "SKY_SOURCES", "SNAPSHOT_LIGHT", "PROXY", "FLUID", "DYNAMIC_SHAPE", "DETECTOR", "TICK_DRAWS", "SQUARES", "HEIGHTS", "ENTITY_LISTENERS", "BURST_RELEASED", "RECOVER_ATTACHMENTS", "DECODE_EDITS", "MULTIPART"}
     failures = []
     if phase != "legacy" and (events.count("MACHINE") != 1 or events.count("HOPPER") != 1
                               or events.count("HANDLERS") != 1
@@ -165,7 +165,7 @@ def boot(root, phase, port, releases, migrate=False):
             failures.append("Unexpected cold read/write callbacks")
     if phase == "read":
         if releases:
-            required |= {"SIBLING_WAITS", "DECODE_WORLD"}
+            required |= {"SIBLING_WAITS", "DECODE_WORLD", "CLOSED_STATUS"}
         required |= {"LOAD_STAGES", "COLD_RESTART", "BORDER_RESET", "COLD_METADATA_RESTORED", "DEFER_ENTITY_SAVE"}
         if events.count("DEFER_FULL_SAVE") != 3:
             failures.append("Expected three saves deferred until activation")
