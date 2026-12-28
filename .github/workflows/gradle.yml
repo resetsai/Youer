@@ -87,6 +87,20 @@ jobs:
     - name: Build with Gradle Wrapper
       run: ./gradlew youerJar
 
+    - name: Inspect generated parameter names for the enchantment tick patch
+      run: |
+        python3 - <<'PY'
+        import pathlib, re, zipfile
+        with zipfile.ZipFile(next(pathlib.Path(".").rglob("base-sources.jar"))) as jar:
+            for name in ("world/item/enchantment/EnchantmentHelper", "world/level/chunk/LevelChunk"):
+                lines = jar.read("net/minecraft/" + name + ".java").decode().splitlines()
+                for n, line in enumerate(lines, 1):
+                    if name.endswith("EnchantmentHelper") and 253 < n < 266:
+                        print("PARAMS", name, n, re.findall(r"p_[0-9]+_", line), "tick" if "tick" in line else "-")
+                    if name.endswith("LevelChunk") and ("pendingBlockEntities" in line or "createBlockEntity(" in line):
+                        print("PARAMS", name, n, re.findall(r"p_[0-9]+_", line))
+        PY
+
     - name: Check packaged server for reporting integrations
       run: python3 .github/scripts/check_server_reporting.py projects/youer/build/libs/*-server.jar
 

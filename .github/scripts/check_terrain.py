@@ -54,6 +54,9 @@ def positions(path, keys):
                 offset += int(value)
 
 
+# Vanilla and Biomes O' Plenty contain the same three waterlogged chests on
+# pure NeoForge. Both Youer baselines have historically stored them dry.
+REFERENCE_CHESTS = {(-4091, 52, -4072), (-4093, 51, -4056), (-4090, 52, -4061)}
 AIR = "Block{minecraft:air}"
 NEST = "Block{minecraft:bee_nest}[facing=south,honey_level=0]"
 
@@ -204,8 +207,7 @@ def main():
                         # Check each fork against original Youer first. The official control
                         # has different postprocessing. Its entire delta must be unchanged.
                         changes = item.get("changes", {})
-                        if set(changes.get("waterlogged_chests", [])) != {
-                                (-4091, 52, -4072), (-4093, 51, -4056), (-4090, 52, -4061)}:
+                        if set(changes.get("waterlogged_chests", [])) != REFERENCE_CHESTS:
                             raise AssertionError("Unexpected NeoForge shipwreck comparison")
                         reference = set(differences.get("postprocessing", []))
                         for candidate in ("repeat", "youer", "worker1", "parallel"):

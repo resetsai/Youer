@@ -6,7 +6,7 @@ import tempfile
 from pathlib import Path
 
 from benchmark_chunks import install, run
-from check_terrain import diagnose, read_rows
+from check_terrain import REFERENCE_CHESTS, diagnose, read_rows
 from server_artifacts import install_biomes
 
 
@@ -93,14 +93,18 @@ def main():
                 errors.append(f"{flavor} divergent terrain, structure or light data")
             if biomes != other_biomes or blocks != other_blocks:
                 errors.append(f"{flavor} divergent mod registry entries")
+            if flavor == "neoforge" and not difference["blocks"]:
+                errors.append("Pure NeoForge chest baseline changed")
             if difference["blocks"]:
                 changed = [key for key, row in full.items() if row[0] != other[key][0]]
                 try:
                     details = diagnose(out / "youer-states.gz", out / (flavor + "-states.gz"),
                                        changed, flavor == "neoforge")
                     print("MODDED BLOCK DETAILS", flavor, details, flush=True)
-                    if details["waterlogged_chests"]:
+                    if set(details["waterlogged_chests"]) != (REFERENCE_CHESTS if flavor == "neoforge" else set()):
                         errors.append(f"{flavor} unexpected chest positions {details['waterlogged_chests']}")
+                    if flavor == "original" and details["nests"]:
+                        print("MODDED VERIFIED nest relocation", details["nests"], flush=True)
                 except (AssertionError, ValueError) as exc:
                     errors.append(f"{flavor} {exc}")
     if errors:
