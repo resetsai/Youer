@@ -1163,6 +1163,12 @@ public final class ProbeMod {
                 .moonrise$getChunkTaskScheduler();
         var holder = scheduler.chunkHolderManager.getChunkHolder(TARGET.x, TARGET.z).vanillaChunkHolder;
         if (holder.getQueueLevel() != holder.getTicketLevel()) throw new AssertionError("Wrong mailbox priority");
+        var priority = source.chunkMap.getChunkQueueLevel(TARGET.toLong());
+        int max = net.minecraft.server.level.ChunkTaskPriorityQueue.PRIORITY_LEVEL_COUNT - 1;
+        if (priority.getAsInt() != Math.min(holder.getQueueLevel(), max)
+                || source.chunkMap.getChunkQueueLevel(ChunkPos.asLong(8192, 8192)).getAsInt() != max) {
+            throw new AssertionError("Wrong mailbox priority supplier");
+        }
         var chunk = level.getChunk(TARGET.x, TARGET.z);
         if (holder.getFullChunkNow() != chunk || holder.currentlyLoading != null || chunk.getSkyLightSources() != null) {
             throw new AssertionError("Wrong published holder or light owner");
@@ -1193,7 +1199,7 @@ public final class ProbeMod {
             map.scheduleOnMainThreadMailbox(net.minecraft.server.level.ChunkTaskPriorityQueueSorter.message(
                     holder, () -> check.accept(1)));
             map.scheduleOnMainThreadMailbox(net.minecraft.server.level.ChunkTaskPriorityQueueSorter.message(
-                    () -> check.accept(2), TARGET.toLong(), () -> 5));
+                    () -> check.accept(2), TARGET.toLong(), priority));
             map.scheduleOnMainThreadMailbox(net.minecraft.server.level.ChunkTaskPriorityQueueSorter.<Runnable>message(
                     holder, reply -> () -> {
                         check.accept(4);

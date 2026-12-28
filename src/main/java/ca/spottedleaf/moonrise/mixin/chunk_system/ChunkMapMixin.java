@@ -59,7 +59,6 @@ import java.util.Queue;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.BooleanSupplier;
 import java.util.function.IntFunction;
-import java.util.function.IntSupplier;
 
 @Mixin(ChunkMap.class)
 abstract class ChunkMapMixin extends ChunkStorage implements ChunkSystemChunkMap, ChunkHolder.PlayerProvider, GeneratingChunkMap {
@@ -165,15 +164,6 @@ abstract class ChunkMapMixin extends ChunkStorage implements ChunkSystemChunkMap
     public ChunkHolder getVisibleChunkIfPresent(final long pos) {
         final NewChunkHolder holder = ((ChunkSystemServerLevel)this.level).moonrise$getChunkTaskScheduler().chunkHolderManager.getChunkHolder(pos);
         return holder == null ? null : holder.vanillaChunkHolder;
-    }
-
-    /**
-     * @reason Destroy old chunk system hooks
-     * @author Spottedleaf
-     */
-    @Overwrite
-    public IntSupplier getChunkQueueLevel(final long pos) {
-        throw new UnsupportedOperationException();
     }
 
     /**
