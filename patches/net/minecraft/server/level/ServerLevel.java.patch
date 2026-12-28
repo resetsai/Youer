@@ -160,12 +160,13 @@
      private final SleepStatus sleepStatus;
      private int emptyTime;
      private final PortalForcer portalForcer;
-@@ -199,12 +_,84 @@
+@@ -199,12 +_,85 @@
      private final List<CustomSpawner> customSpawners;
      @Nullable
      private EndDragonFight dragonFight;
 -    final Int2ObjectMap<EnderDragonPart> dragonParts = new Int2ObjectOpenHashMap<>();
 +    final Int2ObjectMap<net.neoforged.neoforge.entity.PartEntity<?>> dragonParts = new Int2ObjectOpenHashMap<>();
++    private java.util.List<net.neoforged.neoforge.entity.PartEntity<?>> youer$partSnapshot;
      private final StructureManager structureManager;
      private final StructureCheck structureCheck;
      private final boolean tickTime;
@@ -1514,7 +1515,7 @@
                      String s = "onTrackingStart called during navigation iteration";
                      Util.logAndPauseIfInIde(
                          "onTrackingStart called during navigation iteration", new IllegalStateException("onTrackingStart called during navigation iteration")
-@@ -1713,16 +_,68 @@
+@@ -1713,16 +_,69 @@
                  ServerLevel.this.navigatingMobs.add(mob);
              }
  
@@ -1523,6 +1524,7 @@
 +            if (p_143371_.isMultipartEntity()) {
 +                for(net.neoforged.neoforge.entity.PartEntity<?> enderdragonpart : p_143371_.getParts()) {
                      ServerLevel.this.dragonParts.put(enderdragonpart.getId(), enderdragonpart);
++                    ServerLevel.this.youer$partSnapshot = null;
                  }
              }
  
@@ -1585,7 +1587,7 @@
              ServerLevel.this.getChunkSource().removeEntity(p_143375_);
              if (p_143375_ instanceof ServerPlayer serverplayer) {
                  ServerLevel.this.players.remove(serverplayer);
-@@ -1730,27 +_,131 @@
+@@ -1730,27 +_,143 @@
              }
  
              if (p_143375_ instanceof Mob mob) {
@@ -1606,6 +1608,7 @@
 +            if (p_143375_.isMultipartEntity()) {
 +                for(net.neoforged.neoforge.entity.PartEntity<?> enderdragonpart : p_143375_.getParts()) {
                      ServerLevel.this.dragonParts.remove(enderdragonpart.getId());
++                    ServerLevel.this.youer$partSnapshot = null;
                  }
              }
  
@@ -1640,6 +1643,17 @@
 +    @Override
 +    public java.util.Collection<net.neoforged.neoforge.entity.PartEntity<?>> getPartEntities() {
 +        return this.dragonParts.values();
++    }
++
++    // Keep the public live view. A query may call back into tracking, so
++    // iterate an immutable snapshot in the same order as the part map.
++    public final java.util.List<net.neoforged.neoforge.entity.PartEntity<?>> youer$snapshotParts() {
++        var view = this.youer$partSnapshot;
++        // The live values collection also allows removals.
++        if (view == null || view.size() != this.dragonParts.size()) {
++            this.youer$partSnapshot = view = java.util.List.copyOf(this.dragonParts.values());
++        }
++        return view;
 +    }
 +
 +    @Override

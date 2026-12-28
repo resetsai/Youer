@@ -127,13 +127,34 @@ public final class NeoForgeHooks implements PlatformHooks {
         EventHooks.fireChunkUnWatch(player, chunk, world);
     }
 
+    private static ServerLevel partIndex(final Level world) {
+        // Respect custom level implementations. Only the tick thread owns the cache.
+        return world.getClass() == ServerLevel.class && ca.spottedleaf.moonrise.common.util.TickThread.isTickThread()
+                ? (ServerLevel)world : null;
+    }
+
+    private static boolean tracked(final ServerLevel server, final Level world, final List<PartEntity<?>> snapshot,
+                                   final PartEntity<?> part) {
+        if (server != null) {
+            return server.youer$snapshotParts() == snapshot || server.getEntityOrPart(part.getId()) == part;
+        }
+        for (final PartEntity<?> live : world.getPartEntities()) {
+            if (live == part) return true;
+        }
+        return false;
+    }
+
     @Override
     public void addToGetEntities(final Level world, final Entity entity, final AABB boundingBox, final Predicate<? super Entity> predicate,
                                  final List<Entity> into) {
         final var parts = world.getPartEntities();
         if (parts.isEmpty()) return;
-        for (final PartEntity<?> part : parts) {
-            if (part != entity && part.getBoundingBox().intersects(boundingBox) && (predicate == null || predicate.test(part))) {
+        final ServerLevel server = partIndex(world);
+        final List<PartEntity<?>> snapshot = server == null ? List.copyOf(parts) : server.youer$snapshotParts();
+        for (int i = 0; i < snapshot.size(); ++i) {
+            final PartEntity<?> part = snapshot.get(i);
+            if (part != entity && part.getBoundingBox().intersects(boundingBox) && tracked(server, world, snapshot, part)
+                    && (predicate == null || predicate.test(part) && tracked(server, world, snapshot, part))) {
                 into.add(part);
             }
         }
@@ -142,20 +163,23 @@ public final class NeoForgeHooks implements PlatformHooks {
     @Override
     public <T extends Entity> void addToGetEntities(final Level world, final EntityTypeTest<Entity, T> entityTypeTest, final AABB boundingBox,
                                                     final Predicate<? super T> predicate, final List<? super T> into, final int maxCount) {
-        if (into.size() >= maxCount) {
-            // fix neoforge issue: do not add if list is already full
-            return;
-        }
-
+        if (into.size() >= maxCount) return;
         final var parts = world.getPartEntities();
         if (parts.isEmpty()) return;
-        for (final PartEntity<?> part : parts) {
+        final ServerLevel server = partIndex(world);
+        final List<PartEntity<?>> snapshot = server == null ? List.copyOf(parts) : server.youer$snapshotParts();
+        final boolean limited = maxCount != Integer.MAX_VALUE;
+        for (int i = 0; i < snapshot.size(); ++i) {
+            final PartEntity<?> part = snapshot.get(i);
+            if (!tracked(server, world, snapshot, part)) continue;
             final T casted = entityTypeTest == null ? (T)part : entityTypeTest.tryCast(part);
-            if (casted != null && casted.getBoundingBox().intersects(boundingBox) && (predicate == null || predicate.test(casted))) {
+            if (limited && into.size() >= maxCount) return;
+            if (casted == null || !casted.getBoundingBox().intersects(boundingBox) || !tracked(server, world, snapshot, part)) continue;
+            final boolean accepted = predicate == null || predicate.test(casted);
+            if (limited && into.size() >= maxCount) return;
+            if (accepted && tracked(server, world, snapshot, part)) {
                 into.add(casted);
-                if (into.size() >= maxCount) {
-                    break;
-                }
+                if (limited && into.size() >= maxCount) return;
             }
         }
     }

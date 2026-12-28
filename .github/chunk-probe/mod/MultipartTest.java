@@ -40,6 +40,56 @@ final class MultipartTest {
         }
     }
 
+    private static void mutateParts(ServerLevel level, AABB box, boolean typed) {
+        var owner = new Owner(level);
+        if (!level.addFreshEntity(owner, SpawnReason.CUSTOM)) throw new AssertionError("Missing mutable part owner");
+        try {
+            for (var part : owner.parts) part.setPos(1018.5, 194, 1030.5);
+            var type = EntityTypeTest.forClass(Part.class);
+            var result = new ArrayList<Part>();
+            for (boolean accept : new boolean[]{true, false}) {
+                result.clear();
+                level.getEntities(type, box, part -> {
+                    if (!result.isEmpty()) throw new AssertionError("Predicate after limit");
+                    level.getEntities(type, box, candidate -> candidate == owner.parts[1], result, 1);
+                    return accept;
+                }, result, 1);
+                if (!result.equals(List.of(owner.parts[1]))) throw new AssertionError("Nested part result limit");
+            }
+            result.clear();
+            var selector = new EntityTypeTest<Entity, Part>() {
+                @Override public Class<? extends Entity> getBaseClass() { return Part.class; }
+                @Override public Part tryCast(Entity entity) {
+                    if (!(entity instanceof Part part)) return null;
+                    result.add(part);
+                    return part;
+                }
+            };
+            level.getEntities(selector, box, part -> {
+                throw new AssertionError("Predicate after selector filled result");
+            }, result, 1);
+            if (result.size() != 1) throw new AssertionError("Selector result limit");
+            result.clear();
+            int[] calls = {0};
+            Predicate<Entity> discard = entity -> {
+                if (!(entity instanceof Part)) return false;
+                ++calls[0];
+                owner.discard();
+                return typed;
+            };
+            if (typed) {
+                level.getEntities(type, box, discard, result, 2);
+            } else if (!level.getEntities((Entity)null, box, discard).isEmpty()) {
+                throw new AssertionError("Unexpected untyped part");
+            }
+            if (calls[0] != 1 || !result.isEmpty() || level.getPartEntities().stream().anyMatch(part -> part.getParent() == owner)) {
+                throw new AssertionError("Removed parts visible during nested mutation " + typed);
+            }
+        } finally {
+            if (!owner.isRemoved()) owner.discard();
+        }
+    }
+
     static void verify(ServerLevel level) {
         var dragon = new EnderDragon(EntityType.ENDER_DRAGON, level);
         var owner = new Owner(level);
@@ -109,5 +159,8 @@ final class MultipartTest {
         }
         if (!level.getEntities((Entity)null, remote, e -> true).isEmpty()
                 || !level.getEntities((Entity)null, local, e -> true).isEmpty()) throw new AssertionError("Dangling parts");
+        mutateParts(level, local, false);
+        mutateParts(level, local, true);
+        System.out.println("CHUNK_PROBE PART_REENTRY");
     }
 }
