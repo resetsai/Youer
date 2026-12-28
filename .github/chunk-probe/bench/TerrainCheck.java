@@ -1,5 +1,6 @@
 package ci.benchmark;
 
+import com.mojang.datafixers.util.Pair;
 import java.lang.invoke.MethodHandle;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -12,6 +13,7 @@ import java.util.HexFormat;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Set;
+import net.minecraft.world.level.biome.Climate;
 import java.util.concurrent.CompletableFuture;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.Registries;
@@ -59,8 +61,60 @@ final class TerrainCheck {
             checkWrap();
             checkNoise();
             checkTraversal();
+            checkClimate();
         }
         NeoForge.EVENT_BUS.addListener(this::loaded);
+    }
+
+    private static Climate.Parameter axis(java.util.Random random) {
+        long min = (random.nextInt(33) - 16) * 625L;
+        return new Climate.Parameter(min, min + random.nextInt(8) * 625L);
+    }
+
+    // The brute-force minimum may choose a different equal-distance leaf.
+    // Compare the entire sequence, including the previous winner, with the original JVM.
+    private static void checkClimate() {
+        int[] widths = {1, 2, 6, 7, 18, 37, 240, 513};
+        int samples = 1 << 17;
+        var output = java.nio.ByteBuffer.allocate(Integer.BYTES * widths.length * samples);
+        var random = new java.util.Random(417109L);
+        long elapsed = 0;
+        for (int width : widths) {
+            var entries = new ArrayList<Pair<Climate.ParameterPoint, Integer>>();
+            for (int i = 0; i < width; ++i) {
+                Climate.ParameterPoint point = i % 11 == 10 ? entries.get(i - 1).getFirst()
+                        : new Climate.ParameterPoint(axis(random), axis(random), axis(random), axis(random),
+                                axis(random), axis(random), random.nextInt(5) * 625L);
+                entries.add(Pair.of(point, i));
+            }
+            var tree = new Climate.ParameterList<Integer>(entries);
+            var queries = new Climate.TargetPoint[8192];
+            for (int i = 0; i < queries.length; ++i) {
+                if (i % 16 == 1) {
+                    queries[i] = queries[i - 1];
+                } else if (i % 16 == 2) {
+                    var p = entries.get(i % width).getFirst();
+                    queries[i] = new Climate.TargetPoint(p.temperature().min(), p.humidity().max(), p.continentalness().min(),
+                            p.erosion().max(), p.depth().min(), p.weirdness().max());
+                } else {
+                    int step = i % 2 == 0 ? 625 : 1;
+                    int radius = 15000 / step;
+                    queries[i] = new Climate.TargetPoint(random.nextInt(-radius, radius) * step,
+                            random.nextInt(-radius, radius) * step, random.nextInt(-radius, radius) * step,
+                            random.nextInt(-radius, radius) * step, random.nextInt(-radius, radius) * step,
+                            random.nextInt(-radius, radius) * step);
+                }
+            }
+            var begin = System.nanoTime();
+            for (int i = 0; i < samples; i++) output.putInt(tree.findValue(queries[i & (queries.length - 1)]));
+            elapsed += System.nanoTime() - begin;
+        }
+        try {
+            Files.write(Path.of("climate.bin"), output.array());
+        } catch (java.io.IOException error) {
+            throw new java.io.UncheckedIOException(error);
+        }
+        System.out.println("TERRAIN CLIMATE ns=" + elapsed + " queries=" + widths.length * samples);
     }
 
     private static void checkTraversal() {

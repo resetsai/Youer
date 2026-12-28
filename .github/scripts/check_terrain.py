@@ -137,6 +137,7 @@ def main():
     failures = []
     summary = {}
     reference_noise = None
+    reference_climate = None
     for label, flavor, settings in ENVIRONMENTS:
         print("TERRAIN START", label, flush=True)
         try:
@@ -147,6 +148,19 @@ def main():
                 for phase in ("write", "read"):
                     rows = run(root, launch, flavor, phase, args, settings, terrain=True)
                     if phase == "write":
+                        climate = (root / "climate.bin").read_bytes()
+                        if len(climate) != 4 * 8 * 131072:
+                            raise AssertionError(f"Truncated climate samples {len(climate)}")
+                        if label == "original":
+                            reference_climate = climate
+                        if reference_climate is None:
+                            raise AssertionError("Missing original tree sample")
+                        if climate != reference_climate:
+                            first = next(i for i, pair in enumerate(zip(climate, reference_climate)) if pair[0] != pair[1])
+                            tree, offset = divmod(first // 4, 131072)
+                            raise AssertionError(f"Climate winner changed at tree {tree}, sample {offset}")
+                        item["climate"] = hashlib.sha256(climate).hexdigest()
+                        print("TERRAIN TREE", label, len(climate) // 4, item["climate"], flush=True)
                         noise = (root / "noise.bin").read_bytes()
                         if len(noise) != 8 * 16 * 65537:
                             raise AssertionError(f"Truncated noise samples {len(noise)}")

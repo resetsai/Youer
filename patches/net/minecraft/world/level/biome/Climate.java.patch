@@ -1,0 +1,26 @@
+--- a/net/minecraft/world/level/biome/Climate.java
++++ b/net/minecraft/world/level/biome/Climate.java
+@@ -418,13 +_,16 @@
+             protected abstract Climate.RTree.Leaf<T> search(long[] p_186961_, @Nullable Climate.RTree.Leaf<T> p_186962_, Climate.DistanceMetric<T> p_186963_);
+ 
+             protected long distance(long[] p_186960_) {
+-                long i = 0L;
+-
+-                for (int j = 0; j < 7; j++) {
+-                    i += Mth.square(this.parameterSpace[j].distance(p_186960_[j]));
+-                }
+-
+-                return i;
++                // The axes are fixed. Preserve the long operations, order and
++                // virtual distance metric used by modded biome indexes.
++                Climate.Parameter[] axes = this.parameterSpace;
++                return Mth.square(axes[0].distance(p_186960_[0]))
++                    + Mth.square(axes[1].distance(p_186960_[1]))
++                    + Mth.square(axes[2].distance(p_186960_[2]))
++                    + Mth.square(axes[3].distance(p_186960_[3]))
++                    + Mth.square(axes[4].distance(p_186960_[4]))
++                    + Mth.square(axes[5].distance(p_186960_[5]))
++                    + Mth.square(axes[6].distance(p_186960_[6]));
+             }
+ 
+             @Override
