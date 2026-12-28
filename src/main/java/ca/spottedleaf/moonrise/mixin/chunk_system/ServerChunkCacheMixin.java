@@ -8,6 +8,7 @@ import ca.spottedleaf.moonrise.common.list.ReferenceList;
 import ca.spottedleaf.moonrise.common.util.CoordinateUtils;
 import ca.spottedleaf.moonrise.common.util.TickThread;
 import ca.spottedleaf.moonrise.patches.chunk_system.level.ChunkSystemServerLevel;
+import ca.spottedleaf.moonrise.patches.chunk_system.level.chunk.ChunkSystemChunkHolder;
 import ca.spottedleaf.moonrise.patches.chunk_system.scheduling.ChunkHolderManager;
 import ca.spottedleaf.moonrise.patches.chunk_system.scheduling.ChunkTaskScheduler;
 import ca.spottedleaf.moonrise.patches.chunk_system.scheduling.NewChunkHolder;
@@ -421,7 +422,7 @@ abstract class ServerChunkCacheMixin extends ChunkSource implements ChunkSystemS
         Objects.checkFromToIndex(0, totalUnsyncedChunks, chunkHolders.length);
         for (int i = 0; i < totalUnsyncedChunks; ++i) {
             final ChunkHolder chunkHolder = chunkHolders[i];
-            final LevelChunk chunk = chunkHolder.getChunkToSend();
+            final LevelChunk chunk = ((ChunkSystemChunkHolder)chunkHolder).youer$getBroadcastChunk();
             if (chunk != null) {
                 chunkHolder.broadcastChanges(chunk);
             }

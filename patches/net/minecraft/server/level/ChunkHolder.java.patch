@@ -17,7 +17,7 @@
 -    private CompletableFuture<?> sendSync = CompletableFuture.completedFuture(null);
 -    private CompletableFuture<?> saveSync = CompletableFuture.completedFuture(null);
 +    private CompletableFuture<?> pendingFullStateConfirmation;
-+    private CompletableFuture<?> sendSync;
++    private volatile CompletableFuture<?> sendSync;
 +    private CompletableFuture<?> saveSync;
  
      public ChunkHolder(

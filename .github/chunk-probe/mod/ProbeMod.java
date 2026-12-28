@@ -341,6 +341,7 @@ public final class ProbeMod {
         });
         bus.addListener((net.neoforged.neoforge.event.entity.EntityJoinLevelEvent event) -> {
             var owner = event.getEntity();
+            if (WRITE && owner instanceof net.minecraft.server.level.ServerPlayer player) sendDependencies.join(player);
             if (!WRITE && event.getLevel() instanceof ServerLevel level
                     && (owner.getUUID().getMostSignificantBits() == 0x2BBCC787EEB045E9L || owner.getTags().contains("cold-probe"))) {
                 var pos = owner.chunkPosition();
@@ -933,6 +934,7 @@ public final class ProbeMod {
         }
     }
 
+    private final SendDependencyTest sendDependencies = new SendDependencyTest();
     private final java.util.Map<Long, Boolean> watchers = new java.util.HashMap<>();
     private int sentCount, droppedCount;
     private final java.util.Set<java.util.UUID> tracking = new java.util.HashSet<>();
@@ -1064,6 +1066,7 @@ public final class ProbeMod {
             return;
         }
         if (!event.getPlayer().getGameProfile().getName().equals("ChunkCI")) return;
+        if (WRITE) sendDependencies.event(event);
         if (watchers.isEmpty()) {
             var inv = event.getPlayer().getInventory();
             int slot = 0;
@@ -3029,7 +3032,7 @@ public final class ProbeMod {
             }
             return false;
         }, ca.spottedleaf.concurrentutil.util.Priority.NORMAL);
-        java.util.concurrent.CompletableFuture<?> first;
+        java.util.concurrent.CompletableFuture<?> first, delivery;
         var drained = new java.util.concurrent.CompletableFuture<Void>();
         try {
             if (!running.await(10, timeout)) throw new AssertionError("Light task did not start");
@@ -3037,6 +3040,10 @@ public final class ProbeMod {
             blockedTask.queueOrRunTask(() -> drained.complete(null));
             first = engine.waitForPendingTasks(x, z).thenRun(() ->
                     engine.waitForPendingTasks(x, z).orTimeout(5, timeout).join());
+            level.getChunkSource().chunkMap.waitForLightBeforeSending(new ChunkPos(x + 1, z), 0);
+            var held = SendDependencyTest.holder(level, ISOLATED_CHUNK);
+            delivery = held.getSendSyncFuture();
+            if (delivery.isDone() || held.getChunkToSend() != null) throw new AssertionError("Light did not hold delivery");
             if (first.isDone() || !engine.hasLightWork()
                     || ChunkSerializer.write(level, center).contains("starlight.light_version")
                     || ChunkSerializer.write(level, neighbor).contains("starlight.light_version")) {
@@ -3057,6 +3064,7 @@ public final class ProbeMod {
             release.countDown();
         }
         first.orTimeout(10, timeout).join();
+        delivery.orTimeout(10, timeout).join();
         drained.orTimeout(5, timeout).join();
         engine.waitForPendingTasks(x, z).orTimeout(10, timeout).join();
         if (level.getBrightness(LightLayer.BLOCK, ISOLATED.east()) != 3) throw new AssertionError("Missing updated light");
@@ -3197,6 +3205,7 @@ public final class ProbeMod {
         if (WRITE && event.getLevel() instanceof ServerLevel visible) {
             probeActivationDistance(visible);
             IncrementalSaveTest.tick(visible, ProbeMod::mark);
+            sendDependencies.tick(visible, ProbeMod::mark);
         }
         if (WRITE && emptyTicks >= 0 && event.getLevel() instanceof ServerLevel idle
                 && "probe-warp".equals(idle.getWorld().getName())) emptyWorld(idle);

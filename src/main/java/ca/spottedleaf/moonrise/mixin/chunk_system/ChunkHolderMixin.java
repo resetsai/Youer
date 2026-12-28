@@ -150,6 +150,7 @@ abstract class ChunkHolderMixin extends GenerationChunkHolder implements ChunkSy
     @Override
     public final void youer$forgetReadyChunk() {
         this.fullChunkFuture = null;
+        this.sendSync = null;
     }
 
     @Unique
@@ -212,14 +213,22 @@ abstract class ChunkHolderMixin extends GenerationChunkHolder implements ChunkSy
         return null;
     }
 
+    @Shadow
+    private volatile CompletableFuture<?> sendSync;
+
+    @Override
+    public final boolean youer$canSend() {
+        final CompletableFuture<?> dependency = this.sendSync;
+        return dependency == null || dependency.isDone();
+    }
+
     /**
-     * @reason Chunk system is not built on futures anymore, and I am pretty sure this is a disgusting hack for a problem
-     *         that doesn't even exist.
-     * @author Spottedleaf
+     * @reason Keep send dependencies observable without giving the caller control of the shared gate.
+     * @author Youer
      */
     @Overwrite
     public CompletableFuture<?> getSendSyncFuture() {
-        throw new UnsupportedOperationException();
+        return this.getChunkMap().level.getChunkSource().youerRequests.sendView(this.sendSync);
     }
 
     @Unique
@@ -253,6 +262,13 @@ abstract class ChunkHolderMixin extends GenerationChunkHolder implements ChunkSy
      */
     @Overwrite
     public LevelChunk getChunkToSend() {
+        return this.youer$canSend() ? this.youer$getBroadcastChunk() : null;
+    }
+
+    // Existing viewers must continue receiving block and light changes while
+    // an unrelated initial send is waiting for its dependencies.
+    @Override
+    public final LevelChunk youer$getBroadcastChunk() {
         final LevelChunk ret = this.moonrise$getFullChunk();
         if (ret != null && this.isRadiusLoaded(1)) {
             return ret;
@@ -299,7 +315,7 @@ abstract class ChunkHolderMixin extends GenerationChunkHolder implements ChunkSy
     }
 
     /**
-     * @reason need to reroute getTickingChunk to getChunkToSend, as we do not bring all sent chunks to ticking
+     * @reason need to reroute getTickingChunk to the broadcast chunk, as we do not bring all sent chunks to ticking
      * @author Spottedleaf
      */
     @Redirect(
@@ -313,7 +329,7 @@ abstract class ChunkHolderMixin extends GenerationChunkHolder implements ChunkSy
             // no players to sent to, so don't need to update anything
             return null;
         }
-        final LevelChunk ret = this.getChunkToSend();
+        final LevelChunk ret = this.youer$getBroadcastChunk();
 
         if (ret != null) {
             ((ChunkSystemServerLevel)this.getChunkMap().level).moonrise$addUnsyncedChunk((ChunkHolder)(Object)this);
@@ -324,7 +340,7 @@ abstract class ChunkHolderMixin extends GenerationChunkHolder implements ChunkSy
     }
 
     /**
-     * @reason need to reroute getTickingChunk to getChunkToSend, as we do not bring all sent chunks to ticking
+     * @reason need to reroute getTickingChunk to the broadcast chunk, as we do not bring all sent chunks to ticking
      * @author Spottedleaf
      */
     @Redirect(
@@ -339,7 +355,7 @@ abstract class ChunkHolderMixin extends GenerationChunkHolder implements ChunkSy
             // no players to sent to, so don't need to update anything
             return null;
         }
-        final LevelChunk ret = this.getChunkToSend();
+        final LevelChunk ret = this.youer$getBroadcastChunk();
 
         if (ret != null) {
             ((ChunkSystemServerLevel)this.getChunkMap().level).moonrise$addUnsyncedChunk((ChunkHolder)(Object)this);
@@ -365,13 +381,16 @@ abstract class ChunkHolderMixin extends GenerationChunkHolder implements ChunkSy
     }
 
     /**
-     * @reason Chunk system is not built on futures anymore, and I am pretty sure this is a disgusting hack for a problem
-     *         that doesn't even exist.
-     * @author Spottedleaf
+     * @reason Combine dependencies only for chunks that need to wait before their initial send.
+     * @author Youer
      */
     @Overwrite
-    public void addSendDependency(final CompletableFuture<?> completableFuture) {
-        throw new UnsupportedOperationException();
+    public void addSendDependency(final CompletableFuture<?> dependency) {
+        java.util.Objects.requireNonNull(dependency);
+        synchronized (this) {
+            final CompletableFuture<?> previous = this.sendSync;
+            this.sendSync = previous == null || previous.isDone() ? dependency : CompletableFuture.allOf(previous, dependency);
+        }
     }
 
     /**

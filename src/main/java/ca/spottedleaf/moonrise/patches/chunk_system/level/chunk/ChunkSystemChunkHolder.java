@@ -22,6 +22,10 @@ public interface ChunkSystemChunkHolder {
 
     public List<ServerPlayer> moonrise$getPlayers(final boolean onlyOnWatchDistanceEdge);
 
+    public boolean youer$canSend();
+
+    public LevelChunk youer$getBroadcastChunk();
+
     public void youer$refresh(final LevelChunk chunk);
 
     public void youer$forgetReadyChunk();

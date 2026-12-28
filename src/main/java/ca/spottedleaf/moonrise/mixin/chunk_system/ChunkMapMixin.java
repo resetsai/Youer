@@ -573,13 +573,6 @@ abstract class ChunkMapMixin extends ChunkStorage implements ChunkSystemChunkMap
     }
 
     /**
-     * @reason See {@link ChunkHolderMixin#addSendDependency(CompletableFuture)}
-     * @author Spottedleaf
-     */
-    @Overwrite
-    public void waitForLightBeforeSending(final ChunkPos centerPos, final int radius) {}
-
-    /**
      * @reason Route to new chunk system
      * @author Spottedleaf
      */

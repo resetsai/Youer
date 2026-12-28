@@ -133,6 +133,8 @@ def walk(port):
         location = None
         next_move = 0
         steps = 0
+        delta = 0
+        checked_delta = False
         pairs = 0
         light_packets = 0
         observed = []
@@ -151,6 +153,8 @@ def walk(port):
             if location is not None and now >= next_move:
                 x, y, z = location
                 if x >= 625.5 and (39, 5) in centers and (39, 5) in loaded and (31, 5) in unloaded:
+                    if not checked_delta:
+                        raise AssertionError("Missing initial-send dependency check")
                     print(f"CHUNK_CLIENT PASS moves={steps} loaded={len(loaded)} centers={len(centers)} unloaded={len(unloaded)}", flush=True)
                     return
                 if closed and repaired and pairs == 1 and x < 625.5 and (31, 5) in (loaded | unloaded) and (int(x + 1) >> 4, 5) in loaded:
@@ -209,8 +213,20 @@ def walk(port):
                 send(0x18, payload)
             elif kind == 0x35:
                 send(0x27, payload)
+            elif kind == 0x09 and struct.unpack_from(">Q", payload)[0] == (506 << 38 | 83 << 12 | 216):
+                if (31, 5) not in loaded:
+                    raise AssertionError("Block delta arrived before the chunk")
+                delta += 1
+            elif kind == 0x6C and b"CHUNK_PROBE_DELTA_SENT" in payload:
+                if delta != 1:
+                    raise AssertionError(f"Expected a block change while the initial-send gate is closed, got {delta}")
+                checked_delta = True
+                print("CHUNK_CLIENT received delta during pending send", flush=True)
             elif kind == 0x27:
-                loaded.add(struct.unpack_from(">ii", payload))
+                key = struct.unpack_from(">ii", payload)
+                if key == (31, 5) and key in loaded:
+                    raise AssertionError("Duplicate initial chunk")
+                loaded.add(key)
             elif kind == 0x21:
                 z, x = struct.unpack(">ii", payload)
                 if (x, z) in loaded:

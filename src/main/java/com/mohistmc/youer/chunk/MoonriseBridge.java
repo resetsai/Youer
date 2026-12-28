@@ -378,6 +378,32 @@ public final class MoonriseBridge {
         void resolveVisible() {}
     }
 
+    /** A mod can cancel its view without releasing another player's delivery gate. */
+    public CompletableFuture<?> sendView(CompletableFuture<?> dependency) {
+        if (dependency == null) return completed(null);
+        var view = new SendView(this, dependency);
+        return view.isDone() ? view : track(view);
+    }
+
+    private static final class SendView extends ManagedFuture<Object> {
+        private final CompletableFuture<?> dependency;
+
+        SendView(MoonriseBridge bridge, CompletableFuture<?> dependency) {
+            super(bridge);
+            this.dependency = dependency;
+            dependency.whenComplete(this::publish);
+        }
+
+        private void publish(Object result, Throwable error) {
+            if (error == null) complete(result);
+            else completeExceptionally(error);
+        }
+
+        @Override void publishIfReady() {
+            if (dependency.isDone()) dependency.whenComplete(this::publish);
+        }
+    }
+
     /** Status reads observe an existing ticket. Each caller may cancel independently. */
     public CompletableFuture<ChunkResult<LevelChunk>> statusView(CompletableFuture<LevelChunk> source) {
         return new StatusView(this, source);

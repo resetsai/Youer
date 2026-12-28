@@ -18,6 +18,7 @@ import ca.spottedleaf.moonrise.patches.chunk_system.scheduling.ChunkTaskSchedule
 import ca.spottedleaf.moonrise.patches.chunk_system.util.ParallelSearchRadiusIteration;
 import com.google.gson.JsonObject;
 import it.unimi.dsi.fastutil.longs.Long2ByteOpenHashMap;
+import it.unimi.dsi.fastutil.longs.LongArrayFIFOQueue;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
 import it.unimi.dsi.fastutil.longs.LongComparator;
 import it.unimi.dsi.fastutil.longs.LongHeapPriorityQueue;
@@ -436,6 +437,10 @@ public final class RegionizedPlayerChunkLoader {
 
         private volatile boolean removed;
         private LevelChunk watching;
+        // Only allocated for delayed sends. Never attach a player, packet or
+        // loader to a foreign future, which may outlive the connection.
+        private LongArrayFIFOQueue delayedSends;
+        private LongOpenHashSet delayedWatches;
         private int queueVersion;
 
         public PlayerChunkLoaderData(final ServerLevel world, final ServerPlayer player) {
@@ -471,26 +476,67 @@ public final class RegionizedPlayerChunkLoader {
                     && ((ChunkSystemServerPlayer)this.player).moonrise$getChunkLoader() == this;
         }
 
-        private void sendChunk(final int chunkX, final int chunkZ, final LevelChunk chunk) {
+        private static ChunkSystemChunkHolder holderOf(final LevelChunk chunk) {
+            return (ChunkSystemChunkHolder)((ChunkSystemLevelChunk)chunk).moonrise$getChunkAndHolder().holder();
+        }
+
+        private void deferSend(final long key, final boolean watched) {
+            if (this.delayedSends == null) this.delayedSends = new LongArrayFIFOQueue();
+            this.delayedSends.enqueue(key);
+            if (watched) {
+                if (this.delayedWatches == null) this.delayedWatches = new LongOpenHashSet();
+                this.delayedWatches.add(key);
+            }
+        }
+
+        private void retrySends() {
+            // Rotate the pending keys to bound the cost even during a large relight.
+            // A view change rebuilds sendQueue and discards these keys.
+            for (int i = Math.min(64, this.delayedSends.size()); i > 0; --i) {
+                final long key = this.delayedSends.dequeueLong();
+                final LevelChunk chunk = ((ChunkSystemLevel)this.world).moonrise$getFullChunkIfLoaded(
+                        CoordinateUtils.getChunkX(key), CoordinateUtils.getChunkZ(key));
+                if (chunk != null && holderOf(chunk).youer$canSend()) {
+                    this.sendQueue.enqueue(key);
+                } else {
+                    this.delayedSends.enqueue(key);
+                }
+            }
+        }
+
+        private boolean hasDelayedWatch(final long key) {
+            return this.delayedWatches != null && this.delayedWatches.contains(key);
+        }
+
+        private void sendChunk(final int chunkX, final int chunkZ, final LevelChunk chunk, final ChunkSystemChunkHolder holder) {
             // Both Watch and modded block entity update tags can replace the active player or loader.
             // Keep the reservation private until the complete packet belongs to this watch.
             final var connection = this.player.connection;
             final Packet<?> packet;
+            final long key = CoordinateUtils.getChunkKey(chunkX, chunkZ);
             this.watching = chunk;
             try {
-                PlatformHooks.get().onChunkWatch(this.world, chunk, this.player);
-                if (!this.ownsWatch(chunk, connection)) return;
+                if (this.delayedWatches == null || !this.delayedWatches.remove(key)) {
+                    PlatformHooks.get().onChunkWatch(this.world, chunk, this.player);
+                    if (!this.ownsWatch(chunk, connection)) return;
+                    if (!holder.youer$canSend()) {
+                        this.deferSend(key, true);
+                        return;
+                    }
+                }
                 packet = PlayerChunkSender.youer$prepareChunk(this.world, chunk);
                 if (!this.ownsWatch(chunk, connection)) return;
+                if (!holder.youer$canSend()) {
+                    this.deferSend(key, true);
+                    return;
+                }
             } finally {
                 this.watching = null;
             }
 
-            final long key = CoordinateUtils.getChunkKey(chunkX, chunkZ);
             if (!this.sentChunks.add(key)) throw new IllegalStateException("Duplicate chunk send " + chunk.getPos());
             this.recentSends[sendSlot(chunkX, chunkZ)] = key;
-            ((ChunkSystemChunkHolder)((ChunkSystemServerLevel)this.world).moonrise$getChunkTaskScheduler().chunkHolderManager
-                    .getChunkHolder(chunkX, chunkZ).vanillaChunkHolder).moonrise$addReceivedChunk(this.player);
+            holder.moonrise$addReceivedChunk(this.player);
             PlayerChunkSender.youer$sendPrepared(connection, this.world, chunk, packet);
         }
 
@@ -500,15 +546,15 @@ public final class RegionizedPlayerChunkLoader {
 
         private void sendUnloadChunk(final int chunkX, final int chunkZ) {
             final long key = CoordinateUtils.getChunkKey(chunkX, chunkZ);
-            if (this.isPendingSend(key) || this.sentChunks.remove(key)) this.sendUnloadChunkRaw(chunkX, chunkZ);
+            if (this.isPendingSend(key) || this.hasDelayedWatch(key) || this.sentChunks.remove(key)) this.sendUnloadChunkRaw(chunkX, chunkZ);
         }
 
         private void sendUnloadChunkRaw(final int chunkX, final int chunkZ) {
             final ChunkPos pos = new ChunkPos(chunkX, chunkZ);
-            final boolean beforeSend = this.isPendingSend(pos.toLong());
-            if (beforeSend) {
-                this.watching = null;
-            } else {
+            final boolean inCallback = this.isPendingSend(pos.toLong());
+            final boolean beforeSend = inCallback || (this.delayedWatches != null && this.delayedWatches.remove(pos.toLong()));
+            if (inCallback) this.watching = null;
+            if (!beforeSend) {
                 this.recentSends[sendSlot(chunkX, chunkZ)] = 0L;
                 ((ChunkSystemChunkHolder)((ChunkSystemServerLevel)this.world).moonrise$getChunkTaskScheduler().chunkHolderManager
                         .getChunkHolder(chunkX, chunkZ).vanillaChunkHolder).moonrise$removeReceivedChunk(this.player);
@@ -912,6 +958,7 @@ public final class RegionizedPlayerChunkLoader {
             }
 
             // try to pull sending chunks
+            if (this.delayedSends != null && !this.delayedSends.isEmpty()) this.retrySends();
             final long maxSends = Math.max(0L, Math.min(MAX_RATE, Integer.MAX_VALUE)); // note: no logic to track concurrent sends
             final int maxSendsThisTick = Math.min((int)this.chunkSendLimiter.takeAllocation(time, sendRate, maxSends), this.sendQueue.size());
             // we do not return sends that we took from the allocation back because we want to limit the max send rate, not target it
@@ -921,7 +968,7 @@ public final class RegionizedPlayerChunkLoader {
                 final int pendingSendX = CoordinateUtils.getChunkX(pendingSend);
                 final int pendingSendZ = CoordinateUtils.getChunkZ(pendingSend);
                 final LevelChunk chunk = ((ChunkSystemLevel)this.world).moonrise$getFullChunkIfLoaded(pendingSendX, pendingSendZ);
-                if (!this.areNeighboursGenerated(pendingSendX, pendingSendZ, 1) || !TickThread.isTickThreadFor(this.world, pendingSendX, pendingSendZ)) {
+                if (chunk == null || !this.areNeighboursGenerated(pendingSendX, pendingSendZ, 1) || !TickThread.isTickThreadFor(this.world, pendingSendX, pendingSendZ)) {
                     // nothing to do
                     // the target chunk may not be owned by this region, but this should be resolved in the future
                     break;
@@ -936,7 +983,12 @@ public final class RegionizedPlayerChunkLoader {
                 }
                 this.sendQueue.dequeueLong();
 
-                this.sendChunk(pendingSendX, pendingSendZ, chunk);
+                final ChunkSystemChunkHolder holder = holderOf(chunk);
+                if (!holder.youer$canSend()) {
+                    this.deferSend(pendingSend, false);
+                    continue;
+                }
+                this.sendChunk(pendingSendX, pendingSendZ, chunk, holder);
 
                 if (this.removed || sendingVersion != this.queueVersion) {
                     // sendChunk may invoke plugin logic
@@ -1057,6 +1109,7 @@ public final class RegionizedPlayerChunkLoader {
             }
 
             this.sendQueue.clear();
+            if (this.delayedSends != null) this.delayedSends.clear();
             this.tickingQueue.clear();
             this.generatingQueue.clear();
             this.genQueue.clear();
@@ -1098,7 +1151,8 @@ public final class RegionizedPlayerChunkLoader {
                 // the dist <= view check
                 final boolean sendChunk = (squareDistance <= (sendViewDistance + 1))
                     && wantChunkLoaded(currentChunkX, currentChunkZ, chunkX, chunkZ, sendViewDistance);
-                final boolean sentChunk = this.isPendingSend(chunk) || (sendChunk ? this.sentChunks.contains(chunk) : this.sentChunks.remove(chunk));
+                final boolean sentChunk = this.isPendingSend(chunk) || (sendChunk ? this.sentChunks.contains(chunk)
+                        : this.hasDelayedWatch(chunk) || this.sentChunks.remove(chunk));
 
                 if (!sendChunk && sentChunk) {
                     // have sent the chunk, but don't want it anymore
@@ -1173,6 +1227,7 @@ public final class RegionizedPlayerChunkLoader {
 
             // purge queues
             this.sendQueue.clear();
+            if (this.delayedSends != null) this.delayedSends.clear();
             this.tickingQueue.clear();
             this.generatingQueue.clear();
             this.genQueue.clear();
