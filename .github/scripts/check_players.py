@@ -16,7 +16,8 @@ import threading
 import time
 import uuid
 
-from benchmark_chunks import install, run, profile
+from benchmark_chunks import install, run, profile, worker_settings
+from benchmark_cpu import cpu_capacity
 from chunk_client import read_int, session
 from test_chunk_server import write
 
@@ -64,6 +65,17 @@ sync-chunk-writes=true
 max-tick-time=90000
 """ % self.port)
 
+    @staticmethod
+    def expected_view(center_x, center_z):
+        # ChunkTrackingView.isWithinDistance(..., 4, ..., true), including its outer border.
+        result = set()
+        for x in range(-5, 6):
+            for z in range(-5, 6):
+                a, b = sorted((max(0, abs(x) - 1), max(0, abs(z) - 1)))
+                if a * a + max(0, b - 1) ** 2 < 16:
+                    result.add((center_x + x, center_z + z))
+        return result
+
     def serve(self, index):
         center = 1032.5 + (0 if self.dense else 256 * index)
         lane = 1032.5 + (2 * index - 5 if self.dense else 0)
@@ -71,6 +83,8 @@ max-tick-time=90000
         footprint = {(int(x) >> 4, int(z) >> 4) for x, z in expected.values()}
         route = {((int(center) >> 4) + dx, 64) for dx in (-1, 0, 1)}
         home, away = (center, -60.0, lane), (center, -60.0, lane + 160)
+        view = self.expected_view(int(center) >> 4, int(lane) >> 4)
+        transitions, started = {}, None
         active, paired, loaded, centers = {}, set(), set(), set()
         location, next_move, steps, direction = None, 0, 0, 1
         approach, approach_time, before_walk = 0, 0, None
@@ -90,6 +104,11 @@ max-tick-time=90000
         with session(self.port, name, uuid.uuid5(uuid.NAMESPACE_DNS, name), 4, connected) as (client, send, receive):
             while not self.stop.is_set():
                 now = time.monotonic()
+                if started is not None and phase not in transitions:
+                    if ((phase in ("home", "returned") and len(active) == len(expected) and footprint <= loaded)
+                            or (phase == "away" and not active and not footprint.intersection(loaded)
+                                and (int(center) >> 4, int(away[2]) >> 4) in loaded)):
+                        transitions[phase] = round((now - started) * 1000, 3)
                 # Vanilla can wait for an actual player section change before updating
                 # an existing stationary entity. Walk the same short round trip in every
                 # engine, before the correctness barrier and outside all sample windows.
@@ -117,6 +136,8 @@ max-tick-time=90000
                 moving = phase == "home" and self.move.is_set()
                 if moving and sampled_chunks is None:
                     sampled_chunks = len(loaded)
+                    if loaded != view:
+                        raise AssertionError(f"{name} view before movement missing={view - loaded} extra={loaded - view}")
                 if moving and now >= next_move:
                     x, y, z = location
                     if abs(x - center) == 11:
@@ -140,6 +161,7 @@ max-tick-time=90000
                     # when the NeoForge driver teleports at the end of a server tick.
                     send(0, data[33:])
                     approach, approach_time = 0, time.monotonic() + 0.5
+                    started = time.monotonic()
                     if phase == "spawn":
                         if location == home:
                             phase = "home"
@@ -205,7 +227,7 @@ max-tick-time=90000
                     return dict(client=index, stands=len(active), early=early, moves=steps, batches=batches,
                                 centers=len(centers), corrections=corrections, removed=removed,
                                 paired_again=len(paired), before_packet=before_packet, before_walk=before_walk,
-                                after_walk=after_walk, sampled_chunks=sampled_chunks)
+                                after_walk=after_walk, sampled_chunks=sampled_chunks, transition_ms=transitions)
                 self.progress[index] = (phase, len(active), removed, len(loaded), len(footprint - loaded), steps, approach)
         raise AssertionError(f"{name} stopped before final marker")
 
@@ -331,7 +353,7 @@ def main():
         parser.error("--original is required when the baseline is selected")
     args.rounds, args.side = 0, 0
     destination = Path("players-profile.json" if args.profile else "players-results.json")
-    environment = dict(cpu=os.cpu_count(), platform=platform.platform(), commit=os.getenv("GITHUB_SHA"),
+    environment = dict(cpu=os.cpu_count(), capacity=cpu_capacity(), platform=platform.platform(), commit=os.getenv("GITHUB_SHA"),
                        players=CLIENTS, profiled=args.profile, reverse=args.reverse, entities=CLIENTS * PER_CLIENT, distance=4,
                        seed=417109, pairs=args.pairs if args.control else None, drivers=args.drivers, layouts=args.layout,
                        java=subprocess.check_output(["java", "-version"], stderr=subprocess.STDOUT, text=True))
@@ -349,16 +371,29 @@ def main():
                     with tempfile.TemporaryDirectory(prefix="youer-players-") as directory:
                         root = Path(directory) / "server"
                         launch, entry["jar_sha256"] = install(root, flavor, driver, args)
+                        if flavor in ("paper", "purpur"):
+                            with (root / "config/paper-global.yml").open("a") as out:
+                                out.write("chunk-system:\n  worker-threads: 2\n  io-threads: 1\n")
                         clients = Clients(root, layout == "dense")
                         settings = ("-Dbench.players=true", "-Dbench.dense=" + str(clients.dense).lower(),
                                     "-Dbench.session=" + clients.token)
                         server = "youer" if flavor == "control" else flavor
                         output = run(root, launch, server, "players", args, settings, clients=clients)
+                        entry["resources"] = args.resources
+                        threads = entry["threads"] = worker_settings(output, settings)
+                        if server in ("youer", "paper", "purpur") and (
+                                threads.get("workers") != 2 or threads.get("io") != 1):
+                            raise AssertionError(f"Unmatched worker settings {label}: {threads}")
                         entry.update(summarize(output, clients.results))
                         if args.profile:
                             for values in entry["summary"].values():
                                 values["comparable"] = False
                             entry["profile"] = profile(root / "players.jfr", require_worker=False)
+                        entry["transition_ms"] = {
+                            stage: [row["transition_ms"][stage] for row in clients.results]
+                            for stage in ("home", "away", "returned")
+                        }
+                        print("PLAYERS TRANSITION", label, entry["transition_ms"], flush=True)
                         early = sum(row["early"] for row in clients.results)
                         print("PLAYERS APPROACH", label, "before_packet", [row["before_packet"] for row in clients.results],
                               "after_walk", [row["after_walk"] for row in clients.results],
@@ -369,8 +404,8 @@ def main():
                               "removed", sum(row["removed"] for row in clients.results),
                               "paired_again", sum(row["paired_again"] for row in clients.results),
                               "before_chunk", early, flush=True)
-                        if args.control and any(not data["comparable"] for data in entry["summary"].values()):
-                            raise AssertionError("Unmatched packets or movement between controls")
+                        if not args.profile and any(not data["comparable"] for data in entry["summary"].values()):
+                            raise AssertionError("Unmatched packets, movement or measurement duration")
                         if early and server == "youer":
                             raise AssertionError("Entity spawn before its chunk")
                         for phase, values in entry["summary"].items():

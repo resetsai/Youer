@@ -16,6 +16,7 @@ import tempfile
 import urllib.parse
 import zipfile
 
+from benchmark_cpu import cpu_capacity, throttling, throttle_delta
 from check_regions import check_terrain
 from test_chunk_server import write
 from server_artifacts import download
@@ -232,12 +233,17 @@ def profile(path, require_worker=True, stream=None):
 
 
 def run(root, launch, flavor, phase, args, settings=(), terrain=False, clients=None):
+    budget = args.capacity = cpu_capacity()
     # All downloads finished. The server sees localhost only through Java's resolver.
     cmd = ["java", "-Xms4G", "-Xmx4G", "-XX:ActiveProcessorCount=4", "-XX:+UseG1GC",
+           f"-Dbench.cpuBudget={budget['effective']}",
            "-Djava.awt.headless=true", "-Dterminal.jline=false", "-Dterminal.ansi=false",
            "-Duser.language=en", "-Duser.country=US",
            *settings, "-Dbench.terrain=" + str(terrain).lower(), "-Dbench.profile=" + str(args.profile).lower(), "-Dbench.phase=" + phase, f"-Dbench.rounds={args.rounds}", f"-Dbench.side={args.side}",
            "-Djdk.net.hosts.file=" + str(root / "hosts"), *launch, "nogui"]
+    if budget["pinned"]:
+        cmd = ["taskset", "--cpu-list", ",".join(map(str, budget["pinned"])), *cmd]
+    before = throttling()
     log = root / (phase + ".log")
     with log.open("wb") as stream:
         process = subprocess.Popen(cmd, cwd=root, stdin=subprocess.PIPE, stdout=stream, stderr=subprocess.STDOUT,
@@ -265,6 +271,8 @@ def run(root, launch, flavor, phase, args, settings=(), terrain=False, clients=N
                 process.wait()
         finally:
             process.stdin.close()
+    args.resources = {"capacity": budget, "group_throttling": throttle_delta(before)}
+    print("BENCH CPU", flavor, phase, args.resources, flush=True)
     output = log.read_text(encoding="utf-8", errors="replace")
     rows = parse(output)
     for line in output.splitlines():
@@ -315,7 +323,7 @@ def worker_settings(output, settings):
     return {}
 
 
-def summarize(rows):
+def summarize(rows, capacity):
     if rows[-1]["errors"]:
         return {"invalid": int(rows[-1]["errors"])}
     def median(kind, field):
@@ -327,9 +335,9 @@ def summarize(rows):
     if any(r["hold_ticks"] and (r["phase"] != f'hold-{int(r["hold_ticks"])}'
                                 or r["timed_releases"] != batches[i]["unique"]) for i, r in enumerate(settle)):
         raise AssertionError("Incomplete fixed-duration ticket batch")
-    if any(r["ticks"] != 12 for r in settle):
-        raise AssertionError("Unequal post-release observation window")
-    cost_floor = sum(max(r["cpu_ms"] / 4, r["main_ms"]) for r in batches)
+    if any(r["ticks"] < 12 or r["observed_ms"] - r["removed_ms"] < 599.998 for r in settle):
+        raise AssertionError("Short post-release observation window")
+    cost_floor = sum(max(r["cpu_ms"] / capacity["effective"], r["main_ms"]) for r in batches)
     workers = [r for r in rows if r["kind"] == "workers"]
     worker_summary = {}
     if workers:
@@ -408,7 +416,8 @@ def compare_builds(args, results):
                         threads = worker_settings((root / (phase + ".log")).read_text(errors="replace"), options)
                         if threads != {"workers": 2, "io": 1, "population": 1} or rows[-1]["errors"]:
                             raise AssertionError(f"Unmatched configuration or invalid workload {label} {threads}")
-                        result = dict(sha256=digest, threads=threads, summary=summarize(rows), raw=rows)
+                        result = dict(sha256=digest, threads=threads, summary=summarize(rows, params.capacity),
+                                      resources=params.resources, raw=rows)
                         if phase == "write":
                             result["verified_chunks"] = check_terrain(root / "workload", args.rounds, args.side)
                         results["results"][label] = result
@@ -461,7 +470,8 @@ def main():
         parser.error("--matched-only requires --matched")
     if args.resident and not args.support:
         parser.error("--resident requires --support to verify zero fresh terrain")
-    metadata = dict(platform=platform.platform(), cpu_count=os.cpu_count(), seed=417109, profiled=args.profile, prepared=args.support,
+    metadata = dict(platform=platform.platform(), cpu_count=os.cpu_count(), capacity=cpu_capacity(),
+                    seed=417109, profiled=args.profile, prepared=args.support,
                     commit=os.getenv("GITHUB_SHA"), rounds=args.rounds, side=args.side,
                     reverse=args.reverse, resident=args.resident, direct=args.direct, matched=args.matched,
                     hold_ticks=args.hold_ticks, matched_only=args.matched_only,
@@ -553,7 +563,8 @@ def main():
                             if (threads.get("workers") != requested or threads.get("io") != 1
                                     or len(pools) != args.rounds or any(row["count"] != requested for row in pools)):
                                 raise AssertionError(f"Unverified tuning pool {label}: {threads}")
-                        result[phase] = {"summary": summarize(rows), "raw": rows, "threads": threads}
+                        result[phase] = {"summary": summarize(rows, args.capacity), "raw": rows,
+                                         "threads": threads, "resources": args.resources}
                         print("BENCH RESULT", label, phase, result[phase]["summary"], flush=True)
                         if args.profile:
                             result[phase]["profile"] = profile(root / (phase + ".jfr"))

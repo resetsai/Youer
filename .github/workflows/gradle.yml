@@ -64,7 +64,9 @@ jobs:
       with:
         persist-credentials: false
     - name: Check Python test and benchmark entry points
-      run: python3 -m py_compile .github/scripts/*.py
+      run: |
+        python3 -m py_compile .github/scripts/*.py
+        python3 .github/scripts/benchmark_cpu.py
 
     - name: Set up JDK 21
       uses: actions/setup-java@v5

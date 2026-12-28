@@ -8,21 +8,9 @@ import shutil
 import statistics
 import tempfile
 
+from benchmark_cpu import cpu_capacity
 from benchmark_chunks import install, profile, run, worker_settings
 from check_regions import check_terrain
-
-
-def cpu_capacity():
-    # Report the binding limit we can observe. The JVM's processor override
-    # alone says nothing about a hosted runner's cgroup quota.
-    affinity = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count()
-    quota = None
-    limit = Path("/sys/fs/cgroup/cpu.max")
-    if limit.is_file():
-        value, period = limit.read_text().split()
-        if value != "max":
-            quota = int(value) / int(period)
-    return dict(affinity=affinity, quota=quota, jvm=4, effective=min(affinity, quota or affinity, 4))
 
 
 def setup(root, flavor, args):
@@ -87,21 +75,25 @@ def measure(directory, snapshot, args, flavor, reverse, unload, rotation):
                 or session["main_ms"] <= 0 or session["cpu_ms"] <= 0 or session["tail_ms"] <= 0):
             raise AssertionError(f"Invalid stream totals {session}")
         session["quiet_and_unloaded"] = bool(session["quiet"] and session["remaining"] == session["balance"] == 0)
-        session["cpu_floor_ms"] = max(session["main_ms"], session["cpu_ms"] / min(args.capacity["effective"], session["processors"]))
+        session["cpu_floor_ms"] = max(session["main_ms"], session["cpu_ms"] / args.capacity["effective"])
         session["cpu_floor_fraction"] = round(session["cpu_floor_ms"] / session["elapsed_ms"], 4)
         session["targets_s"] = round(1000 * session["targets"] / session["elapsed_ms"], 3)
         if session["quiet_and_unloaded"]:
             session["targets_s_through_unload"] = round(1000 * session["targets"]
                                                           / (session["elapsed_ms"] + session["tail_ms"]), 3)
         print("STREAM SESSION", flavor, session, flush=True)
+        if not session["quiet_and_unloaded"]:
+            raise AssertionError(f"Unfinished unload after bounded drain: {session}")
         for stage, row in enumerate(rows[:-1]):
             expected = 20 if ((stage in (2, 3)) ^ reverse) else 5
             if (row["kind"] != "stream" or row["stage"] != stage or row["hold"] != expected
-                    or row["callbacks"] != 1024 or row["removed"] != 1024
+                    or row["callbacks"] != 1024 or row["removed"] != 1024 or row["hits"] != 0
                     or not 0 < row["steady_ms"] <= row["elapsed_ms"] <= row["release_ms"] < row["observed_ms"]
                     or not 1024 <= row["full"] - row["repeats"] <= 1600):
                 raise AssertionError(f"Invalid stream row {row}")
-        result = {"sha256": jar, "threads": threads, "session": session, "warmup": rows[0], "samples": rows[1:-1]}
+            row["distinct_full"] = row["full"] - row["repeats"]
+        result = {"sha256": jar, "threads": threads, "session": session, "resources": args.resources,
+                  "warmup": rows[0], "samples": rows[1:-1]}
         if args.profile:
             result["profile"] = profile(root / "stream.jfr", require_worker=False,
                                         stream=session if args.cpu_profile else None)
@@ -115,6 +107,22 @@ def summarize(data, unload, servers, window):
     for trial in data:
         if trial["unload"] == unload:
             grouped.setdefault(trial["pair"], {})[trial["flavor"]] = trial["samples"]
+    sessions_by_pair = {}
+    for trial in data:
+        if trial["unload"] == unload:
+            sessions_by_pair.setdefault(trial["pair"], {})[trial["flavor"]] = trial["session"]
+    for other in servers[1:]:
+        common = {i: p for i, p in sessions_by_pair.items() if "youer" in p and other in p}
+        for metric in ("elapsed_ms", "through_unload_ms", "cpu_ms", "main_ms"):
+            def value(session):
+                if metric == "through_unload_ms":
+                    return session["elapsed_ms"] + session["tail_ms"]
+                return session[metric]
+            ratios = [value(common[i][other]) / value(common[i]["youer"]) for i in sorted(common)]
+            if ratios:
+                print("STREAM SESSION RATIO", other + "/youer", "unload", unload, metric,
+                      "pairs", sorted(common), [round(x, 4) for x in ratios], "median", round(statistics.median(ratios), 4),
+                      "wins", sum(x > 1 for x in ratios), flush=True)
     pairs = [samples for samples in grouped.values() if all(server in samples for server in servers)]
     for hold in (5, 20):
         for other in servers[1:]:
@@ -165,6 +173,7 @@ def summarize(data, unload, servers, window):
                 "observation_s": rate("observed_ms"), "observed_cpu_ms_chunk": average("observed_cpu_ms"),
                 "observed_main_ms_chunk": average("observed_main_ms"), "main_bytes_chunk": average("main_bytes"),
                 "total_full": sum(r["full"] for r in rows), "total_repeats": sum(r["repeats"] for r in rows),
+                "total_distinct_full": sum(r["distinct_full"] for r in rows),
                 **{"median_" + k: round(statistics.median(r[k] for r in rows), 3)
                    for k in ("gap95_ms", "callback95_ms", "hold50_ms", "hold95_ms", "peak", "dispatch_ms",
                              "hits", "resident", "unloaded", "late_full", "late_unloaded")}}, flush=True)

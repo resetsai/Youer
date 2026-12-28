@@ -14,6 +14,8 @@ public abstract class ChunkWorkload {
             (com.sun.management.ThreadMXBean) ManagementFactory.getThreadMXBean();
     private static final int SIDE = Integer.getInteger("bench.side", 10);
     private static final int ROUNDS = Integer.getInteger("bench.rounds", 5);
+    private static final double CPU_BUDGET = Double.parseDouble(System.getProperty("bench.cpuBudget",
+            Integer.toString(Runtime.getRuntime().availableProcessors())));
     private static final int HOT = 100_000;
     private static final int COUNT = SIDE * SIDE;
     private static final int PIN = 16;
@@ -374,7 +376,7 @@ public abstract class ChunkWorkload {
             Arrays.sort(ticks, 0, tickSamples);
             // Work bound for this observed CPU cost and the current vCPU allotment.
             // It is local to this workload. GC and JVM compilation are included.
-            double lowerBound = Math.max(mainUsed, (double)cpuUsed / Runtime.getRuntime().availableProcessors());
+            double lowerBound = Math.max(mainUsed, cpuUsed / CPU_BUDGET);
             report("batch phase=%s round=%d unique=%d total=%d errors=%d elapsed_ms=%.3f rate=%.3f p50_ms=%.3f p95_ms=%.3f p99_ms=%.3f submitted95_ms=%.3f duplicate95_ms=%.3f ticks=%d gap95_ms=%.3f gapmax_ms=%.3f gc_ms=%d cpu_ms=%.3f main_ms=%.3f cores=%.3f cpu_bound_rate=%.3f main_bytes=%d",
                     phase, round, unique, total, bad, ms(finish - start), unique * 1e9 / (finish - start),
                     quantile(latency, unique, 50), quantile(latency, unique, 95), quantile(latency, unique, 99),
@@ -406,7 +408,7 @@ public abstract class ChunkWorkload {
                     batch = new Batch();
                     batch.submit();
                 } else if (batch.releasedTick >= 0) {
-                    if (tick - batch.releasedTick < 12) return;
+                    if (tick - batch.releasedTick < 12 || now - batch.releaseEnd < 600_000_000L) return;
                     batch.afterRelease();
                     batch = null;
                     ++round;
