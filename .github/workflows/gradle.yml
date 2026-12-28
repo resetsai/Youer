@@ -54,9 +54,9 @@ jobs:
       id: select
       env:
         SUITE: >-
-          ${{ (github.event_name == 'push' && github.event.before == 'a016407ba96c832381b1a895b388357f988a5144' && contains(github.event.head_commit.message, 'Verify-Server: ephemeral')) && 'compatibility' || inputs.suite || 'build' }}
+          ${{ (github.event_name == 'push' && github.event.before == 'dc4d134d917837f8ed9d9fa99c9e9be291fd2dd4' && contains(github.event.head_commit.message, 'Verify-Server: ephemeral')) && 'integration' || inputs.suite || 'build' }}
         ACCEPT_EULA: >-
-          ${{ (github.event_name == 'push' && github.event.before == 'a016407ba96c832381b1a895b388357f988a5144' && contains(github.event.head_commit.message, 'Verify-Server: ephemeral')) || inputs.accept_eula }}
+          ${{ (github.event_name == 'push' && github.event.before == 'dc4d134d917837f8ed9d9fa99c9e9be291fd2dd4' && contains(github.event.head_commit.message, 'Verify-Server: ephemeral')) || inputs.accept_eula }}
       run: |
         python3 - <<'PY'
         import json
@@ -73,6 +73,8 @@ jobs:
         groups = {"build": [], "integration": ["compatibility", "client"], "speed": speed,
                   "acceptance": acceptance + speed}
         selected = groups.get(suite, [suite])
+        if suite == "integration" and os.environ["GITHUB_EVENT_NAME"] == "push":
+            selected = ["benchmark","stream"]
         jobs = [dict(suite=name,
                      original=name in {"compatibility", "benchmark", "players", "terrain", "biomes",
                                        "players-reverse", "benchmark-reverse", "paired-neo", "paired-players"},
@@ -89,6 +91,7 @@ jobs:
       run: |
         python3 -m py_compile .github/scripts/*.py
         python3 .github/scripts/benchmark_cpu.py
+        python3 .github/scripts/test_benchmark_reporting.py
 
     - name: Set up JDK 21
       uses: actions/setup-java@v5

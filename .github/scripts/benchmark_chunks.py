@@ -328,6 +328,28 @@ def worker_settings(output, settings):
     return {}
 
 
+def callback_evidence(output):
+    """Report only failures emitted by the fixture, preserving the original error."""
+    found = []
+    for line in output.splitlines():
+        if "CHUNK_BENCH rejected phase=" not in line and "CHUNK_BENCH FAIL phase=" not in line:
+            continue
+        detail = line.split("CHUNK_BENCH ", 1)[1][:512]
+        match = re.search(r"worldLoaded=false order\(request,load,unload,callback\)=(\d+),(\d+),(\d+),(\d+)", detail)
+        confirmed = False
+        if match:
+            start, load, unload, callback = map(int, match.groups())
+            confirmed = 0 < start < load < unload < callback
+        found.append(dict(detail=detail, unloaded_before_callback=confirmed))
+    return found
+
+
+def job_summary(lines):
+    if path := os.environ.get("GITHUB_STEP_SUMMARY"):
+        with open(path, "a", encoding="utf-8") as out:
+            print("\n".join(lines), file=out)
+
+
 def summarize(rows, capacity):
     if rows[-1]["errors"]:
         return {"invalid": int(rows[-1]["errors"])}
@@ -554,11 +576,17 @@ def main():
                             else:
                                 (root / "workload").rename(Path(directory) / ("after-" + phases[phases.index(phase) - 1]))
                             shutil.copytree(backup, root / "workload")
-                        rows = run(root, launch, flavor, phase, args, settings)
+                        log = root / (phase + ".log")
+                        try:
+                            rows = run(root, launch, flavor, phase, args, settings)
+                        finally:
+                            if log.is_file():
+                                output = log.read_text(errors="replace")
+                                threads = worker_settings(output, settings)
+                                if issues := callback_evidence(output):
+                                    result.setdefault("failures", {})[phase] = dict(threads=threads, callbacks=issues)
                         if phase == "write" and args.support and not rows[-1]["errors"]:
                             result["verified_chunks"] = check_terrain(root / "workload", args.rounds, args.side)
-                        output = (root / (phase + ".log")).read_text(errors="replace")
-                        threads = worker_settings(output, settings)
                         if (matched or (flavor == "youer" and not args.tune)) and (
                                 threads.get("workers") != 2 or threads.get("io") != 1):
                             raise AssertionError(f"Unverified worker settings {label}: {threads}")
@@ -586,6 +614,21 @@ def main():
                 filename = ("profile-results.json" if args.profile else "tuning-results.json" if args.tune
                             else "ticket-results.json" if args.hold_ticks else "benchmark-results.json")
                 Path(filename).write_text(json.dumps(results, indent=2) + "\n")
+    report = ["## Valid chunk throughput per second", "",
+              "| Engine | Generate | Read | Direct | Resident | Confirmed unloads before callback |",
+              "|---|---:|---:|---:|---:|---:|"]
+    for engine, row in results["results"].items():
+        fields = []
+        for phase in ("write", "read", "direct", "resident"):
+            value = row.get(phase, {}).get("summary", {}).get("chunks_s")
+            failed = (engine in failures and value is None) or engine + "/" + phase in failures
+            fields.append("failed" if failed else ("—" if value is None else str(value)))
+        confirmed = sum(e["unloaded_before_callback"] for group in row.get("failures", {}).values()
+                        for e in group["callbacks"])
+        report.append("| " + " | ".join([engine, *fields, str(confirmed)]) + " |")
+    if failures:
+        report.extend(["", "Failed runs (no retries): " + ", ".join(failures)])
+    job_summary(report)
     if failures:
         raise SystemExit(f"Incomplete or invalid runs: {failures}")
 

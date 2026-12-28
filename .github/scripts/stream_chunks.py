@@ -9,7 +9,7 @@ import statistics
 import tempfile
 
 from benchmark_cpu import cpu_capacity
-from benchmark_chunks import install, profile, run, worker_settings
+from benchmark_chunks import callback_evidence, install, job_summary, profile, run, worker_settings
 from check_regions import check_terrain
 
 
@@ -48,10 +48,11 @@ def fixture(directory, args, results):
     return snapshot
 
 
-def measure(directory, snapshot, args, flavor, reverse, unload, rotation):
+def measure(directory, snapshot, args, flavor, reverse, unload, rotation, context):
     with tempfile.TemporaryDirectory(dir=directory) as tmp:
         root = Path(tmp) / "server"
         launch, jar = setup(root, flavor, args)
+        context["sha256"] = jar
         shutil.copytree(snapshot, root / "workload")
         settings = ("-Dbench.reverse=" + str(reverse).lower(), "-Dbench.unload=" + str(unload).lower(),
                     f"-Dbench.window={args.window}", f"-Dbench.rotation={rotation}",
@@ -61,11 +62,13 @@ def measure(directory, snapshot, args, flavor, reverse, unload, rotation):
             rows = run(root, launch, flavor, "stream", args, settings)
         except Exception as error:
             if log.is_file():
-                for line in log.read_text(errors="replace").splitlines():
-                    if "CHUNK_BENCH FAIL phase=stream" in line:
-                        raise AssertionError(line.split("CHUNK_BENCH ", 1)[1][:480]) from error
+                output = log.read_text(errors="replace")
+                context["threads"] = worker_settings(output, settings)
+                context["callbacks"] = callback_evidence(output)
+                if context["callbacks"]:
+                    raise AssertionError(context["callbacks"][0]["detail"]) from error
             raise
-        threads = worker_settings(log.read_text(errors="replace"), settings)
+        threads = context["threads"] = worker_settings(log.read_text(errors="replace"), settings)
         if threads.get("workers") != 2 or threads.get("io") != 1:
             raise AssertionError(f"Unmatched threads {flavor}: {threads}")
         if (len(rows) != 7 or rows[0]["kind"] != "session" or rows[-1].get("errors") != 0):
@@ -98,6 +101,36 @@ def measure(directory, snapshot, args, flavor, reverse, unload, rotation):
             result["profile"] = profile(root / "stream.jfr", require_worker=False,
                                         stream=session if args.cpu_profile else None)
         return result
+
+
+def balanced_trials(results, servers, unload, expected):
+    # Trials 2k and 2k+1 use the same fixture rotation in opposite server orders.
+    # Preserve all raw trials, but exclude BOTH orders from the balanced ratio
+    # when one is incomplete. Never let a comparison hide a failed server.
+    rows = {name: {trial["pair"]: trial["session"] for trial in results["trials"]
+                   if trial["flavor"] == name and trial["unload"] == unload} for name in servers}
+    report = ["## Streaming, " + ("explicit unload" if unload else "ticket release"), "",
+              "| Engine | Completed | Confirmed unloads before callback | Paired in both orders | Youer throughput gain |",
+              "|---|---:|---:|---:|---:|"]
+    for name in servers:
+        valid = rows[name].keys() & rows["youer"].keys()
+        balanced = sorted(i for i in valid if (i ^ 1) in valid)
+        def elapsed(server, index):
+            s = rows[server][index]
+            return s["elapsed_ms"] + s["tail_ms"]
+        ratios = [elapsed(name, i) / elapsed("youer", i) for i in balanced]
+        enough = name != "youer" and len(balanced) >= 4
+        gain = round(100 * (statistics.median(ratios) - 1), 2) if enough else None
+        confirmed = sum(e["unloaded_before_callback"] for f in results["failure_evidence"]
+                        if f["flavor"] == name and f["unload"] == unload for e in f.get("callbacks", []))
+        record = dict(flavor=name, unload=unload, completed=len(rows[name]), planned=expected,
+                      confirmed=confirmed, balanced=balanced, gain_pct=gain)
+        results["balanced"].append(record)
+        print("STREAM BALANCED", record, flush=True)
+        label = "—" if name == "youer" else "insufficient" if gain is None else f"{gain:+.2f}%"
+        report.append(f"| {name} | {len(rows[name])}/{expected} | {confirmed} | {len(balanced)} | {label} |")
+    job_summary(report + ["", "Each gain uses at least two complete forward/reverse pairs, through unload. "
+                          "Any failed trial still fails the job.", ""])
 
 
 def summarize(data, unload, servers, window):
@@ -198,7 +231,8 @@ def main():
     profiling = args.profile or args.cpu_profile
     args.profile = False
     servers = ["youer", "control"] if args.control else ["youer", "paper", "purpur"]
-    results = {"trials": [], "failures": [], "window": args.window, "profiled": profiling,
+    results = {"trials": [], "failures": [], "balanced": [], "failure_evidence": [],
+               "window": args.window, "profiled": profiling,
                "cpu_only": args.cpu_profile, "lifetime": args.lifetime, "capacity": args.capacity}
     print("STREAM WINDOW", args.window, flush=True)
     with tempfile.TemporaryDirectory(prefix="youer-stream-") as tmp:
@@ -213,13 +247,17 @@ def main():
                 order = servers[offset:] + servers[:offset]
                 for flavor in (order[::-1] if reverse ^ unload else order):
                     print("STREAM START", flavor, pair, "unload", unload, "rotation", rotation, flush=True)
+                    context = dict(flavor=flavor, pair=pair, unload=unload, rotation=rotation, reverse=reverse)
                     try:
-                        trial = measure(directory, snapshot, args, flavor, reverse, unload, rotation)
+                        trial = measure(directory, snapshot, args, flavor, reverse, unload, rotation, context)
                         results["trials"].append(dict(trial, flavor=flavor, pair=pair, unload=unload, rotation=rotation))
                     except Exception as exc:
+                        results["failure_evidence"].append(dict(context, error=str(exc)))
                         results["failures"].append([flavor, pair, unload, str(exc)])
                         print("STREAM FAILED", results["failures"][-1], flush=True)
                     Path("stream-results.json").write_text(json.dumps(results, indent=2))
+            balanced_trials(results, servers, unload, args.pairs)
+            Path("stream-results.json").write_text(json.dumps(results, indent=2))
             summarize(results["trials"], unload, servers, args.window)
     if results["failures"]:
         raise RuntimeError(results["failures"])

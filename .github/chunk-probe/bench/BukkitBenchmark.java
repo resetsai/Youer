@@ -61,6 +61,7 @@ public final class BukkitBenchmark extends JavaPlugin {
         }
         ChunkWorkload workload = new ChunkWorkload() {
             @Override protected void request(int x, int z, boolean urgent, Consumer<Boolean> completion) {
+                int request = requestOrder();
                 world.getChunkAtAsync(x, z, true, urgent).whenComplete((chunk, error) -> {
                     boolean valid = error == null && chunk != null && chunk.getX() == x && chunk.getZ() == z
                             && Bukkit.isPrimaryThread();
@@ -70,7 +71,7 @@ public final class BukkitBenchmark extends JavaPlugin {
                         if (valid && reading) {
                             if (!chunk.isLoaded()) {
                                 valid = false;
-                                rejection = "not loaded";
+                                rejection = nonresident(x, z, request, world.isChunkLoaded(x, z));
                             } else {
                                 Material actual = chunk.getBlock(markerX(x), markerY(x, z), markerZ(z)).getType();
                                 valid = actual == Material.EMERALD_BLOCK;
@@ -120,6 +121,10 @@ public final class BukkitBenchmark extends JavaPlugin {
                     if (event.getWorld() == world) {
                         workload.onLoad(event.getChunk().getX(), event.getChunk().getZ(), event.isNewChunk());
                     }
+                }
+                @org.bukkit.event.EventHandler(priority = org.bukkit.event.EventPriority.MONITOR, ignoreCancelled = true)
+                public void unloaded(org.bukkit.event.world.ChunkUnloadEvent event) {
+                    if (event.getWorld() == world) workload.onUnload(event.getChunk().getX(), event.getChunk().getZ());
                 }
             }, this);
         }

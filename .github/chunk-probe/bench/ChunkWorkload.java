@@ -25,7 +25,9 @@ public abstract class ChunkWorkload {
     protected final boolean resident = "resident".equals(phase);
     private final int holdTicks = phase.startsWith("hold-") ? Integer.parseInt(phase.substring(5)) : 0;
     private static final int WIDTH = SIDE + 4, FOOTPRINT = WIDTH * WIDTH;
-    private final boolean[] observed = new boolean[(ROUNDS + 1) * FOOTPRINT];
+    private final int[] lastLoad = new int[(ROUNDS + 1) * FOOTPRINT];
+    private final int[] lastUnload = new int[lastLoad.length];
+    private int sequence;
     private final int[] fullByRing = new int[3];
     private final int[] perBatch = new int[ROUNDS + 1];
     private final long[] fullAt = new long[ROUNDS + 1];
@@ -103,21 +105,42 @@ public abstract class ChunkWorkload {
     protected boolean entityTicking(int x, int z) { return false; }
 
     // Measure real FULL transitions inside the entire footprint of level-31 tickets.
+    protected final int requestOrder() {
+        return ++sequence;
+    }
+
+    private static int slot(int x, int z) {
+        int dx = x - x(-1, 0) + 2;
+        int dz = z - z(0) + 2;
+        if (dx < 0 || dx / 32 > ROUNDS || dx % 32 >= WIDTH || dz < 0 || dz >= WIDTH) return -1;
+        return dx / 32 * FOOTPRINT + dz * WIDTH + dx % 32;
+    }
+
+    protected final void onUnload(int x, int z) {
+        int key = slot(x, z);
+        if (key >= 0) lastUnload[key] = ++sequence;
+    }
+
+    protected final String nonresident(int x, int z, int request, boolean worldLoaded) {
+        int key = slot(x, z);
+        return "not loaded worldLoaded=" + worldLoaded + " order(request,load,unload,callback)="
+                + request + "," + lastLoad[key] + "," + lastUnload[key] + "," + ++sequence;
+    }
+
     // Exclude the initial spawn area and the post-batch hot-cache tests.
     protected final void onLoad(int x, int z, boolean fresh) {
-        if (round >= ROUNDS || z < z(0) - 2 || z >= z(0) + SIDE + 2) return;
-        int offset = x - x(-1, 0) + 2;
-        if (offset < 0 || offset / 32 > ROUNDS || offset % 32 >= SIDE + 4) return;
+        int key = slot(x, z);
+        if (round >= ROUNDS || key < 0) return;
         ++fullLoads;
         if (fresh) ++freshLoads;
-        int localX = offset % 32, localZ = z - z(0) + 2;
-        int group = offset / 32;
-        int key = group * FOOTPRINT + localZ * WIDTH + localX;
-        if (observed[key]) {
+        int previous = lastLoad[key];
+        lastLoad[key] = ++sequence;
+        if (previous != 0) {
             ++repeatedLoads;
             return;
         }
-        observed[key] = true;
+        int localX = key % WIDTH, localZ = z - z(0) + 2;
+        int group = key / FOOTPRINT;
         int ring = Math.max(0, 2 - Math.min(Math.min(localX, WIDTH - 1 - localX), Math.min(localZ, WIDTH - 1 - localZ)));
         if (group > 0) ++fullByRing[ring];
         if (ring == 0 && (group > 0 || (localZ - 2) * SIDE + localX - 2 < 25)) ++targetLoads;
