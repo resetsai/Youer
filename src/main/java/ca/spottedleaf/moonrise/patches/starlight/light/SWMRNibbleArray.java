@@ -130,6 +130,9 @@ public final class SWMRNibbleArray {
         return stringBuilder.toString();
     }
 
+    private static final SaveState EMPTY_SAVE_STATE = new SaveState(null, INIT_STATE_UNINIT);
+    private static final byte[] ZEROES = new byte[ARRAY_SIZE];
+
     public SaveState getSaveState() {
         synchronized (this) {
             final int state = this.stateVisible;
@@ -138,11 +141,11 @@ public final class SWMRNibbleArray {
                 return null;
             }
             if (state == INIT_STATE_UNINIT) {
-                return new SaveState(null, state);
+                return EMPTY_SAVE_STATE;
             }
             final boolean zero = isAllZero(data);
             if (zero) {
-                return state == INIT_STATE_INIT ? new SaveState(null, INIT_STATE_UNINIT) : null;
+                return state == INIT_STATE_INIT ? EMPTY_SAVE_STATE : null;
             } else {
                 return new SaveState(data.clone(), state);
             }
@@ -150,22 +153,10 @@ public final class SWMRNibbleArray {
     }
 
     protected static boolean isAllZero(final byte[] data) {
-        for (int i = 0; i < (ARRAY_SIZE >>> 4); ++i) {
-            byte whole = data[i << 4];
-
-            for (int k = 1; k < (1 << 4); ++k) {
-                whole |= data[(i << 4) | k];
-            }
-
-            if (whole != 0) {
-                return false;
-            }
-        }
-
-        return true;
+        return Arrays.equals(data, ZEROES);
     }
 
-    // operation type: updating on src, updating on other
+    // operation type: updating
     public void extrudeLower(final SWMRNibbleArray other) {
         if (other.stateUpdating == INIT_STATE_NULL) {
             throw new IllegalArgumentException();
@@ -337,17 +328,13 @@ public final class SWMRNibbleArray {
                 this.storageVisible = null;
             } else {
                 if (this.storageVisible == null) {
-                    this.storageVisible = this.storageUpdating.clone();
-                } else {
-                    if (this.storageUpdating != this.storageVisible) {
-                        System.arraycopy(this.storageUpdating, 0, this.storageVisible, 0, ARRAY_SIZE);
-                    }
-                }
-
-                if (this.storageUpdating != this.storageVisible) {
+                    // Transfer ownership. The next mutation uses copy-on-write.
+                    this.storageVisible = this.storageUpdating;
+                } else if (this.storageUpdating != this.storageVisible) {
+                    System.arraycopy(this.storageUpdating, 0, this.storageVisible, 0, ARRAY_SIZE);
                     freeBytes(this.storageUpdating);
+                    this.storageUpdating = this.storageVisible;
                 }
-                this.storageUpdating = this.storageVisible;
             }
             this.updatingDirty = false;
             this.stateVisible = this.stateUpdating;

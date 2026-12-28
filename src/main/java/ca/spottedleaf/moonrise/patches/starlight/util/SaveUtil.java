@@ -4,7 +4,6 @@ package ca.spottedleaf.moonrise.patches.starlight.util;
 import ca.spottedleaf.moonrise.common.util.WorldUtil;
 import ca.spottedleaf.moonrise.patches.starlight.chunk.StarlightChunk;
 import ca.spottedleaf.moonrise.patches.starlight.light.SWMRNibbleArray;
-import ca.spottedleaf.moonrise.patches.starlight.light.StarLightEngine;
 import com.mojang.logging.LogUtils;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
@@ -73,64 +72,53 @@ public final class SaveUtil {
         if (into == null) {
             return;
         }
-        final int minSection = WorldUtil.getMinLightSection(world);
-        final int maxSection = WorldUtil.getMaxLightSection(world);
-
-        into.setLightCorrect(false); // mark as unlit in case we fail parsing
+        // Called once from ChunkSerializer, before publishing a fresh chunk.
+        // On untrusted or corrupt input keep the constructor's empty layers.
+        into.setLightCorrect(false);
         into.youer$lightRevision = tag.getLong(REVISION);
         into.youer$seenLight = null;
-
-        SWMRNibbleArray[] blockNibbles = StarLightEngine.getFilledEmptyLight(world);
-        SWMRNibbleArray[] skyNibbles = StarLightEngine.getFilledEmptyLight(world);
-
-
-        // start copy from the original method
-        boolean lit = tag.get("isLightOn") != null && tag.getInt(STARLIGHT_VERSION_TAG) == STARLIGHT_LIGHT_VERSION;
-        boolean canReadSky = world.dimensionType().hasSkyLight();
-        ChunkStatus status = ChunkStatus.byName(tag.getString("Status"));
-        lit &= status != null && status.isOrAfter(ChunkStatus.LIGHT);
         if (tag.contains(REVISION) && !tag.contains(REVISION, 4)) {
             into.youer$changeLightRevision();
-            lit = false;
+            return;
         }
-        if (lit && tag.contains(OBSERVED)) {
-            final long[] seen = tag.getLongArray(OBSERVED);
-            if (seen.length != 8) lit = false;
-            else into.youer$seenLight = seen.clone();
-        }
-        if (lit) {
-            ListTag sections = tag.getList("sections", 10);
+        if (!tag.contains("isLightOn") || tag.getInt(STARLIGHT_VERSION_TAG) != STARLIGHT_LIGHT_VERSION) return;
+        final ChunkStatus status = ChunkStatus.byName(tag.getString("Status"));
+        if (status == null || !status.isOrAfter(ChunkStatus.LIGHT)) return;
+        final long[] seen = tag.contains(OBSERVED) ? tag.getLongArray(OBSERVED) : null;
+        if (seen != null && seen.length != 8) return;
 
-            for (int i = 0; i < sections.size(); ++i) {
-                CompoundTag sectionData = sections.getCompound(i);
-                int y = sectionData.getByte("Y");
-
-                if (sectionData.contains("BlockLight", 7)) {
-                    // this is where our diff is
-                    blockNibbles[y - minSection] = new SWMRNibbleArray(sectionData.getByteArray("BlockLight").clone(), sectionData.getInt(BLOCKLIGHT_STATE_TAG)); // clone for data safety
-                } else {
-                    blockNibbles[y - minSection] = new SWMRNibbleArray(null, sectionData.getInt(BLOCKLIGHT_STATE_TAG));
-                }
-
-                if (canReadSky) {
-                    if (sectionData.contains("SkyLight", 7)) {
-                        // we store under the same key so mod programs editing nbt
-                        // can still read the data, hopefully.
-                        // however, for compatibility we store chunks as unlit so vanilla
-                        // is forced to re-light them if it encounters our data. It's too much of a burden
-                        // to try and maintain compatibility with a broken and inferior skylight management system.
-                        skyNibbles[y - minSection] = new SWMRNibbleArray(sectionData.getByteArray("SkyLight").clone(), sectionData.getInt(SKYLIGHT_STATE_TAG)); // clone for data safety
-                    } else {
-                        skyNibbles[y - minSection] = new SWMRNibbleArray(null, sectionData.getInt(SKYLIGHT_STATE_TAG));
-                    }
+        final StarlightChunk target = (StarlightChunk)into;
+        final int minSection = WorldUtil.getMinLightSection(world);
+        final boolean canReadSky = world.dimensionType().hasSkyLight();
+        // Copy only the reference arrays. Never mutate the original entries,
+        // so a malformed final section cannot expose a partially restored chunk.
+        final SWMRNibbleArray[] block = target.starlight$getBlockNibbles().clone();
+        final SWMRNibbleArray[] sky = canReadSky ? target.starlight$getSkyNibbles().clone() : null;
+        final ListTag sections = tag.getList("sections", 10);
+        for (int i = 0; i < sections.size(); ++i) {
+            final CompoundTag section = sections.getCompound(i);
+            final int index = section.getByte("Y") - minSection;
+            if (index < 0 || index >= block.length) return;
+            final int blockState = section.getInt(BLOCKLIGHT_STATE_TAG);
+            if (section.contains("BlockLight", 7)) {
+                block[index] = new SWMRNibbleArray(section.getByteArray("BlockLight").clone(), blockState);
+            } else if (blockState != 0) {
+                block[index] = new SWMRNibbleArray(null, blockState);
+            }
+            if (canReadSky) {
+                final int skyState = section.getInt(SKYLIGHT_STATE_TAG);
+                if (section.contains("SkyLight", 7)) {
+                    sky[index] = new SWMRNibbleArray(section.getByteArray("SkyLight").clone(), skyState);
+                } else if (skyState != 0) {
+                    sky[index] = new SWMRNibbleArray(null, skyState);
                 }
             }
         }
-        // end copy from vanilla
 
-        ((StarlightChunk)into).starlight$setBlockNibbles(blockNibbles);
-        ((StarlightChunk)into).starlight$setSkyNibbles(skyNibbles);
-        into.setLightCorrect(lit); // now we set lit here, only after we've correctly parsed data
+        target.starlight$setBlockNibbles(block);
+        if (canReadSky) target.starlight$setSkyNibbles(sky);
+        if (seen != null) into.youer$seenLight = seen.clone();
+        into.setLightCorrect(true);
     }
 
     private SaveUtil() {}

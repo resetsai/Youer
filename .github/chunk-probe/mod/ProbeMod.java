@@ -1670,7 +1670,62 @@ public final class ProbeMod {
         mark("FLUID");
     }
 
+    private void checkLightCopies(ServerLevel level) {
+        var light = new ca.spottedleaf.moonrise.patches.starlight.light.SWMRNibbleArray();
+        light.set(42, 13);
+        if (!light.updateVisible() || light.getVisible(42) != 13) throw new AssertionError("First publication");
+        var packet = light.toVanillaNibble();
+        var stable = light.getSaveState();
+        for (int i = 0; i < 128; ++i) {
+            var other = new ca.spottedleaf.moonrise.patches.starlight.light.SWMRNibbleArray();
+            other.setFull();
+            other.updateVisible();
+            int old = light.getVisible(42);
+            light.set(42, i & 15);
+            if (light.getVisible(42) != old) throw new AssertionError("Partial publication");
+            light.updateVisible();
+            if (light.getVisible(42) != (i & 15) || other.getVisible(42) != 15) throw new AssertionError("Aliased light layer");
+        }
+        light.setNull();
+        light.updateVisible();
+        light.setZero();
+        light.updateVisible();
+        if (light.getSaveState().data != null || (packet.getData()[21] & 15) != 13 || (stable.data[21] & 15) != 13) {
+            throw new AssertionError("Light snapshots were not isolated");
+        }
+        var tag = new CompoundTag();
+        tag.putString("Status", "minecraft:full");
+        tag.putBoolean("isLightOn", false);
+        tag.putInt("starlight.light_version", 9);
+        var sections = new net.minecraft.nbt.ListTag();
+        tag.put("sections", sections);
+        var first = new CompoundTag();
+        first.putByte("Y", (byte)0);
+        first.putInt("starlight.blocklight_state", 2);
+        first.putByteArray("BlockLight", stable.data);
+        sections.add(first);
+        var tail = new CompoundTag();
+        tail.putByte("Y", (byte)127);
+        sections.add(tail);
+        var sample = new LevelChunk(level, new ChunkPos(-930, 201));
+        var view = (ca.spottedleaf.moonrise.patches.starlight.chunk.StarlightChunk)(Object)sample;
+        var empty = view.starlight$getBlockNibbles();
+        ca.spottedleaf.moonrise.patches.starlight.util.SaveUtil.loadLightHook(level, sample.getPos(), tag, sample);
+        int y = -ca.spottedleaf.moonrise.common.util.WorldUtil.getMinLightSection(level);
+        if (sample.isLightCorrect() || empty != view.starlight$getBlockNibbles() || empty[y].getVisible(42) != 0) {
+            throw new AssertionError("Malformed tail exposed partial light");
+        }
+        tail.putByte("Y", (byte)1);
+        ca.spottedleaf.moonrise.patches.starlight.util.SaveUtil.loadLightHook(level, sample.getPos(), tag, sample);
+        stable.data[21] = 0;
+        var restored = view.starlight$getBlockNibbles();
+        if (!sample.isLightCorrect() || restored[y].getVisible(42) != 13 || empty[y] == restored[y]
+                || empty[y + 1] != restored[y + 1]) throw new AssertionError("Invalid light ownership");
+        mark("LIGHT_COPIES");
+    }
+
     private void checkLightSave(ServerLevel level) {
+        checkLightCopies(level);
         int x = ISOLATED_CHUNK.x, z = ISOLATED_CHUNK.z;
         // The source was repaired and saved separately on the write boot.
         // Ask for the diagonal before either of the two intervening chunks.
