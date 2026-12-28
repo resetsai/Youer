@@ -589,6 +589,14 @@ public final class ChunkTaskScheduler {
             throw new IllegalStateException("Cannot schedule chunk loading recursively");
         }
 
+        // A player ticket has already been propagated. A visible completion
+        // satisfies EMPTY without taking either area lock or allocating tasks.
+        // Unload clears the volatile completion before relinquishing ownership.
+        if (toStatus == ChunkStatus.EMPTY && !addTicket && onComplete == null) {
+            final NewChunkHolder existing = this.chunkHolderManager.getChunkHolder(chunkX, chunkZ);
+            if (existing != null && existing.getLastChunkCompletion() != null) return;
+        }
+
         final int minLevel = ChunkTaskScheduler.getTicketLevel(toStatus);
         final Long chunkReference = addTicket ? getNextChunkLoadId() : null;
         final long chunkKey = CoordinateUtils.getChunkKey(chunkX, chunkZ);

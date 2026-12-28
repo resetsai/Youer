@@ -36,9 +36,6 @@ abstract class ChunkMapMixin {
     @Shadow
     public abstract boolean playerIsCloseEnoughForSpawning(ServerPlayer serverPlayer, ChunkPos chunkPos);
 
-    @Shadow
-    public abstract boolean youer$canSpawnNear(ServerPlayer player, ChunkPos pos, boolean reducedRange);
-
     /**
      * @reason Hook for updating the spawn tracker in distance manager. We add our own hook instead of using the
      *         addPlayer/removePlayer calls as it is more efficient to update the spawn tracker than to add and remove,
@@ -86,32 +83,6 @@ abstract class ChunkMapMixin {
     )
     private void removePlayerFromSpawnTracker(final ServerPlayer player, final boolean add, final CallbackInfo ci) {
         ((ChunkTickDistanceManager)this.distanceManager).moonrise$removePlayer(player, SectionPos.of(player));
-    }
-
-    /**
-     * @reason Use nearby players to avoid iterating over all online players
-     * @author Spottedleaf
-     */
-    @Overwrite
-    public boolean anyPlayerCloseEnoughForSpawning(final ChunkPos pos, final boolean reducedRange) {
-        final ReferenceList<ServerPlayer> players = ((ChunkSystemServerLevel)this.level).moonrise$getNearbyPlayers().getPlayers(
-                pos, NearbyPlayers.NearbyMapType.SPAWN_RANGE
-        );
-        if (players == null) {
-            return false;
-        }
-
-        final ServerPlayer[] raw = players.getRawDataUnchecked();
-        final int len = players.size();
-
-        Objects.checkFromIndexSize(0, len, raw.length);
-        for (int i = 0; i < len; ++i) {
-            if (this.youer$canSpawnNear(raw[i], pos, reducedRange)) {
-                return true;
-            }
-        }
-
-        return false;
     }
 
     /**

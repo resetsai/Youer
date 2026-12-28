@@ -139,11 +139,11 @@
                      LevelChunk levelchunk1 = serverchunkcache$chunkandholder.chunk;
                      ChunkPos chunkpos = levelchunk1.getPos();
 -                    if (this.level.isNaturalSpawningAllowed(chunkpos) && this.chunkMap.anyPlayerCloseEnoughForSpawning(chunkpos)) {
-+                    if ((this.level.isNaturalSpawningAllowed(chunkpos) && this.chunkMap.anyPlayerCloseEnoughForSpawning(chunkpos)) || this.distanceManager.shouldForceTicks(chunkpos.toLong())) {
++                    if ((this.level.isNaturalSpawningAllowed(chunkpos) && this.chunkMap.youer$hasSpawnCandidate(chunkpos, false, serverchunkcache$chunkandholder.holder)) || this.distanceManager.shouldForceTicks(chunkpos.toLong())) {
                          levelchunk1.incrementInhabitedTime(j);
 -                        if (flag1 && (this.spawnEnemies || this.spawnFriendlies) && this.level.getWorldBorder().isWithinBounds(chunkpos)) {
 +                        if (flag1 && (this.spawnEnemies || this.spawnFriendlies) && this.level.getWorldBorder().isWithinBounds(chunkpos)
-+                                && this.chunkMap.anyPlayerCloseEnoughForSpawning(chunkpos, true)) {
++                                && this.chunkMap.youer$hasSpawnCandidate(chunkpos, true, serverchunkcache$chunkandholder.holder)) {
                              NaturalSpawner.spawnForChunk(this.level, levelchunk1, naturalspawner$spawnstate, this.spawnFriendlies, this.spawnEnemies, flag);
 @@ -376,6 +_,8 @@
  

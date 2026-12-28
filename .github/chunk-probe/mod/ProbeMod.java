@@ -780,6 +780,11 @@ public final class ProbeMod {
             if (watchers.put(key, false) != null) mark("FAIL duplicate watch " + key);
         } else if (event instanceof net.neoforged.neoforge.event.level.ChunkWatchEvent.Sent) {
             if (!Boolean.FALSE.equals(watchers.put(key, true))) mark("FAIL sent before watch " + key);
+            var map = event.getLevel().getChunkSource().chunkMap;
+            if (map.anyPlayerCloseEnoughForSpawning(pos) != map.youer$hasSpawnCandidate(pos, false, holder.vanillaChunkHolder)
+                    || map.anyPlayerCloseEnoughForSpawning(pos, true) != map.youer$hasSpawnCandidate(pos, true, holder.vanillaChunkHolder)) {
+                throw new AssertionError("Spawn candidates diverged during movement " + pos);
+            }
             ++sentCount;
             if (WRITE && event.getPos().equals(new ChunkPos(31, 5))) {
                 event.getLevel().getServer().scheduleOnMain(() -> verifyRepair(event.getLevel(), event.getPlayer()));

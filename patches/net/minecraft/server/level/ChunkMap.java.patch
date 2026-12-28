@@ -129,7 +129,7 @@
          p_294215_.connection.chunkSender.dropChunk(p_294215_, p_294758_);
      }
  
-@@ -907,19 +_,31 @@
+@@ -907,24 +_,49 @@
      }
  
      private CompletableFuture<Optional<CompoundTag>> readChunk(ChunkPos p_214964_) {
@@ -154,15 +154,43 @@
 +    }
 +
 +    public boolean anyPlayerCloseEnoughForSpawning(ChunkPos p_183880_, boolean reducedRange) {
-         if (!this.distanceManager.hasPlayersNearby(p_183880_.toLong())) {
-             return false;
-         } else {
-             for (ServerPlayer serverplayer : this.playerMap.getAllPlayers()) {
+-        if (!this.distanceManager.hasPlayersNearby(p_183880_.toLong())) {
+-            return false;
+-        } else {
+-            for (ServerPlayer serverplayer : this.playerMap.getAllPlayers()) {
 -                if (this.playerIsCloseEnoughForSpawning(serverplayer, p_183880_)) {
-+                if (this.youer$canSpawnNear(serverplayer, p_183880_, reducedRange)) {
-                     return true;
-                 }
-             }
+-                    return true;
+-                }
+-            }
+-
+-            return false;
+-        }
++        return this.youer$hasSpawnCandidate(p_183880_, reducedRange, null);
++    }
++
++    public boolean youer$hasSpawnCandidate(ChunkPos pos, boolean reducedRange, @javax.annotation.Nullable ChunkHolder holder) {
++        // The tick snapshot already carries the holder. A plugin could have
++        // demoted it during an earlier chunk's callback, so check it each time.
++        var current = holder == null ? null
++                : ((ca.spottedleaf.moonrise.patches.chunk_system.level.chunk.ChunkSystemChunkHolder)(Object)holder).moonrise$getRealChunkHolder();
++        ca.spottedleaf.moonrise.common.list.ReferenceList<ServerPlayer> players;
++        if (current != null && current.isTickingReady()) {
++            var nearby = current.holderData.nearbyPlayers;
++            players = nearby == null ? null : nearby.getPlayers(NearbyPlayers.NearbyMapType.SPAWN_RANGE);
++        } else {
++            players = ((ChunkSystemServerLevel)(Object)this.level).moonrise$getNearbyPlayers()
++                    .getPlayers(pos, NearbyPlayers.NearbyMapType.SPAWN_RANGE);
++        }
++        if (players == null) return false;
++        ServerPlayer[] raw = players.getRawDataUnchecked();
++        int size = players.size();
++        java.util.Objects.checkFromIndexSize(0, size, raw.length);
++        for (int i = 0; i < size; ++i) {
++            if (this.youer$canSpawnNear(raw[i], pos, reducedRange)) return true;
++        }
++        return false;
+     }
+ 
 @@ -945,13 +_,17 @@
          }
      }
