@@ -26,6 +26,7 @@ on:
           - wide-tickets
           - profile
           - tune
+          - workers
       accept_eula:
         description: "I accept https://aka.ms/MinecraftEULA for this disposable test run"
         type: boolean
@@ -54,9 +55,9 @@ jobs:
       id: select
       env:
         SUITE: >-
-          ${{ (github.event_name == 'push' && github.event.before == 'fc6a0aed0c442b4b776d152d03aa3049fc7c4a65' && contains(github.event.head_commit.message, 'Verify-Server: ephemeral')) && 'integration' || inputs.suite || 'build' }}
+          ${{ (github.event_name == 'push' && github.event.before == '7d6ae390f5303c0792313be566994bf56c420423' && contains(github.event.head_commit.message, 'Verify-Server: ephemeral')) && 'workers' || inputs.suite || 'build' }}
         ACCEPT_EULA: >-
-          ${{ (github.event_name == 'push' && github.event.before == 'fc6a0aed0c442b4b776d152d03aa3049fc7c4a65' && contains(github.event.head_commit.message, 'Verify-Server: ephemeral')) || inputs.accept_eula }}
+          ${{ (github.event_name == 'push' && github.event.before == '7d6ae390f5303c0792313be566994bf56c420423' && contains(github.event.head_commit.message, 'Verify-Server: ephemeral')) || inputs.accept_eula }}
       run: |
         python3 - <<'PY'
         import json
@@ -68,13 +69,12 @@ jobs:
         speed = ["paired-bukkit", "paired-neo", "paired-players"]
         if suite != "build" and os.environ["ACCEPT_EULA"] != "true":
             raise SystemExit("Server checks require explicit acceptance of https://aka.ms/MinecraftEULA")
-        if suite not in acceptance + ["build", "acceptance", "integration", "speed", "tickets", "wide-tickets", "profile", "tune"]:
+        if suite not in acceptance + ["build", "acceptance", "integration", "speed", "tickets", "wide-tickets", "profile", "tune", "workers"]:
             raise SystemExit("Unknown test suite")
         groups = {"build": [], "integration": ["compatibility", "client"], "speed": speed,
+                  "workers": ["workers-bukkit", "workers-neo", "workers-read", "workers-players"],
                   "acceptance": acceptance + speed}
         selected = groups.get(suite, [suite])
-        if suite == "integration" and os.environ["GITHUB_EVENT_NAME"] == "push":
-            selected = ["compatibility","client","terrain"]
         jobs = [dict(suite=name,
                      original=name in {"compatibility", "benchmark", "players", "terrain", "biomes",
                                        "players-reverse", "benchmark-reverse", "paired-neo", "paired-players"},
@@ -336,6 +336,30 @@ jobs:
         python3 -u .github/scripts/benchmark_chunks.py --accept-eula \
           --youer projects/youer/build/libs/*-server.jar --fixtures projects/youer/build/benchmark \
           --tune --drivers bukkit neo --support --rounds 5 --side 10
+
+    - name: Compare two and three workers with the same server binary
+      if: startsWith(matrix.suite, 'workers-')
+      timeout-minutes: 130
+      shell: bash
+      env:
+        CHECK: ${{ matrix.suite }}
+      run: |
+        common=(--accept-eula --compare-workers 3 --pairs 6 --youer projects/youer/build/libs/*-server.jar
+                --fixtures projects/youer/build/benchmark)
+        case "$CHECK" in
+          workers-players)
+            python3 -u .github/scripts/check_players.py "${common[@]}" --drivers bukkit
+            ;;
+          workers-read)
+            python3 -u .github/scripts/benchmark_chunks.py "${common[@]}" --servers youer --support \
+              --drivers bukkit --direct --resident --rounds 7 --side 10
+            ;;
+          workers-bukkit|workers-neo)
+            python3 -u .github/scripts/benchmark_chunks.py "${common[@]}" --servers youer --support \
+              --drivers "${CHECK#workers-}" --generation --rounds 7 --side 10
+            ;;
+          *) exit 2 ;;
+        esac
 
     - name: Measure gains over the classic scheduler in alternating JVM order
       if: startsWith(matrix.suite, 'paired-')

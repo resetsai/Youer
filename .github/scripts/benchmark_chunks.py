@@ -400,6 +400,31 @@ def summarize(rows, capacity):
             "collision_ns": median("collision", "ns_per_op"), "collision_bytes": median("collision", "bytes_per_op")}
 
 
+def parse_comparison(parser):
+    parser.add_argument("--compare-workers", type=int, choices=(1, 3, 4),
+                        help="Pair this JVM worker count against two workers on the same Youer JAR")
+    args = parser.parse_args()
+    if args.compare_workers:
+        if args.control or args.pairs % 2:
+            parser.error("--compare-workers needs even pairs and no --control")
+        args.control = args.youer
+    return args
+
+
+def paired_settings(candidate, control, options):
+    if not candidate:
+        return options, 2
+    count = 2 if control else candidate
+    return options + (f"-DMoonrise.WorkerThreadCount={count}",), count
+
+
+def verify_pair(first, second, workers):
+    if workers and first != second:
+        raise AssertionError("Worker comparisons must use the same binary")
+    if not workers and first == second:
+        raise AssertionError("Identical binaries in paired comparison")
+
+
 def compare_builds(args, results):
     """Use independent worlds for generation or copies of a common read fixture."""
     driver, = args.drivers
@@ -439,9 +464,10 @@ def compare_builds(args, results):
                         launch, digest = install(root, "youer", driver, params)
                         if phase != "write":
                             shutil.copytree(seed / "workload", root / "workload")
-                        rows = run(root, launch, "youer", phase, params, options)
-                        threads = worker_settings((root / (phase + ".log")).read_text(errors="replace"), options)
-                        if threads != {"workers": 2, "io": 1, "population": 1} or rows[-1]["errors"]:
+                        settings, expected = paired_settings(args.compare_workers, variant == "control", options)
+                        rows = run(root, launch, "youer", phase, params, settings)
+                        threads = worker_settings((root / (phase + ".log")).read_text(errors="replace"), settings)
+                        if threads != {"workers": expected, "io": 1, "population": 1} or rows[-1]["errors"]:
                             raise AssertionError(f"Unmatched configuration or invalid workload {label} {threads}")
                         result = dict(sha256=digest, threads=threads, summary=summarize(rows, params.capacity),
                                       resources=params.resources, raw=rows)
@@ -451,6 +477,9 @@ def compare_builds(args, results):
                         print(kind, "RESULT", label, result["summary"], flush=True)
                         Path("benchmark-results.json").write_text(json.dumps(results, indent=2) + "\n")
         for phase in phases:
+            for i in range(args.pairs):
+                verify_pair(results["results"][f"{phase}/{i}/control"]["sha256"],
+                            results["results"][f"{phase}/{i}/current"]["sha256"], args.compare_workers)
             for metric in metrics:
                 ratios = []
                 for i in range(args.pairs):
@@ -489,7 +518,7 @@ def main():
     parser.add_argument("--reverse", action="store_true", help="Reverse server and read-phase order on a repeat run")
     parser.add_argument("--matched", action="store_true", help="Also test Paper and Purpur with two verified worker threads")
     parser.add_argument("--tune", action="store_true", help="Compare worker counts using the same server binary")
-    args = parser.parse_args()
+    args = parse_comparison(parser)
     if args.hold_ticks and (not args.support or "bukkit" not in args.drivers or args.tune
                             or len(args.hold_ticks) != len(set(args.hold_ticks))):
         parser.error("--hold-ticks needs unique durations, --support and a Bukkit driver without --tune")
@@ -503,6 +532,7 @@ def main():
                     reverse=args.reverse, resident=args.resident, direct=args.direct, matched=args.matched,
                     hold_ticks=args.hold_ticks, matched_only=args.matched_only,
                     drivers=args.drivers, servers=args.servers, tuning=args.tune, original_neo_only=args.original_neo_only,
+                    compare_workers=args.compare_workers,
                     java=subprocess.check_output(["java", "-version"], stderr=subprocess.STDOUT, text=True))
     if Path("/proc/cpuinfo").exists():
         metadata["cpu"] = next(line for line in Path("/proc/cpuinfo").read_text().splitlines() if line.startswith("model name"))

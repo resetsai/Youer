@@ -4,11 +4,23 @@ from io import StringIO
 from unittest import TestCase, main
 from unittest.mock import patch
 
-from benchmark_chunks import callback_evidence
+from benchmark_chunks import callback_evidence, paired_settings, verify_pair
 from stream_chunks import balanced_trials
 
 
 class ReportTest(TestCase):
+    def test_worker_comparison(self):
+        opts = ("-Dbench.support=true",)
+        self.assertEqual(paired_settings(None, False, opts), (opts, 2))
+        self.assertEqual(paired_settings(3, True, opts), (opts + ("-DMoonrise.WorkerThreadCount=2",), 2))
+        self.assertEqual(paired_settings(3, False, opts), (opts + ("-DMoonrise.WorkerThreadCount=3",), 3))
+        verify_pair("a", "a", 3)
+        verify_pair("a", "b", None)
+        with self.assertRaises(AssertionError):
+            verify_pair("a", "b", 3)
+        with self.assertRaises(AssertionError):
+            verify_pair("a", "a", None)
+
     def test_confirmed_unload(self):
         template = "CHUNK_BENCH rejected phase=read reason=not loaded worldLoaded={} order(request,load,unload,callback)={}"
         cases = (("false", "31,32,34,35", True), ("true", "31,32,34,35", False),

@@ -16,7 +16,7 @@ import threading
 import time
 import uuid
 
-from benchmark_chunks import install, run, profile, worker_settings, parse
+from benchmark_chunks import install, run, profile, worker_settings, parse, parse_comparison, paired_settings, verify_pair
 from server_artifacts import install_releases
 from benchmark_cpu import cpu_capacity
 from chunk_client import read_int, session
@@ -372,7 +372,7 @@ def main():
         parser.add_argument("--" + option, type=Path, required=True)
     parser.add_argument("--servers", choices=("youer", "original", "paper", "purpur", "neoforge"), nargs="+")
     parser.add_argument("--layout", choices=("dense", "spread"), nargs="+", default=("spread", "dense"))
-    args = parser.parse_args()
+    args = parse_comparison(parser)
     if args.soak_minutes and (args.profile or args.control or args.servers != ["youer"] or args.drivers != ["bukkit"]
                               or len(args.layout) != 1):
         parser.error("--soak-minutes requires one layout, --servers youer --drivers bukkit, without --profile or --control")
@@ -384,7 +384,7 @@ def main():
     destination = Path("players-profile.json" if args.profile else "players-results.json")
     environment = dict(cpu=os.cpu_count(), capacity=cpu_capacity(), platform=platform.platform(), commit=os.getenv("GITHUB_SHA"),
                        players=CLIENTS, profiled=args.profile, reverse=args.reverse, entities=CLIENTS * PER_CLIENT, distance=4,
-                       soak_minutes=args.soak_minutes,
+                       soak_minutes=args.soak_minutes, compare_workers=args.compare_workers,
                        seed=417109, pairs=args.pairs if args.control else None, drivers=args.drivers, layouts=args.layout,
                        java=subprocess.check_output(["java", "-version"], stderr=subprocess.STDOUT, text=True))
     if Path("/proc/cpuinfo").exists():
@@ -409,12 +409,13 @@ def main():
                         clients = Clients(root, layout == "dense", args.soak_minutes)
                         settings = ("-Dbench.players=true", "-Dbench.dense=" + str(clients.dense).lower(),
                                     "-Dbench.session=" + clients.token, f"-Dbench.soakMinutes={args.soak_minutes}")
+                        settings, expected = paired_settings(args.compare_workers, flavor == "control", settings)
                         server = "youer" if flavor == "control" else flavor
                         output = run(root, launch, server, "players", args, settings, clients=clients)
                         entry["resources"] = args.resources
                         threads = entry["threads"] = worker_settings(output, settings)
                         if server in ("youer", "paper", "purpur") and (
-                                threads.get("workers") != 2 or threads.get("io") != 1):
+                                threads.get("workers") != expected or threads.get("io") != 1):
                             raise AssertionError(f"Unmatched worker settings {label}: {threads}")
                         entry.update(summarize(output, clients.results, args.soak_minutes))
                         if args.soak_minutes:
@@ -473,8 +474,7 @@ def main():
                         ratios = []
                         for n in range(1, args.pairs + 1):
                             old, new = pair("control", n), pair("youer", n)
-                            if old["jar_sha256"] == new["jar_sha256"]:
-                                raise AssertionError("Identical binaries in paired comparison")
+                            verify_pair(old["jar_sha256"], new["jar_sha256"], args.compare_workers)
                             ratios.append(new["summary"][phase][metric] / old["summary"][phase][metric])
                         print("PAIRED", layout, driver, phase, metric,
                               "new/control", [round(r, 4) for r in ratios],
