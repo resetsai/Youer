@@ -659,7 +659,7 @@
              }
          }
      }
-@@ -812,9 +_,7 @@
+@@ -812,16 +_,32 @@
                  return blockpos;
              } else {
                  BlockState blockstate = this.level().getBlockState(blockpos);
@@ -667,9 +667,36 @@
 -                        && !blockstate.is(BlockTags.WALLS)
 -                        && !(blockstate.getBlock() instanceof FenceGateBlock)
 +                return (!((double)p_216987_ <= 0.5) || !blockstate.collisionExtendsVertically(this.level(), blockpos, this))
-                     ? blockpos.atY(Mth.floor(this.position.y - (double)p_216987_))
+-                    ? blockpos.atY(Mth.floor(this.position.y - (double)p_216987_))
++                    ? this.youer$groundAt(blockpos, Mth.floor(this.position.y - (double)p_216987_))
                      : blockpos;
              }
+         } else {
+             int i = Mth.floor(this.position.x);
+             int j = Mth.floor(this.position.y - (double)p_216987_);
+             int k = Mth.floor(this.position.z);
+-            return new BlockPos(i, j, k);
++            return this.youer$groundAt(i, j, k);
+         }
+     }
++
++    private BlockPos youer$lastGround;
++
++    private BlockPos youer$groundAt(BlockPos support, int y) {
++        if (support.getClass() != BlockPos.class) return support.atY(y);
++        if (support.getY() == y) return support;
++        return this.youer$groundAt(support.getX(), y, support.getZ());
++    }
++
++    // Reuse only immutable coordinates. Re-evaluate the support, offset and
++    // modded collision rule each time, including after a same-block move.
++    private BlockPos youer$groundAt(int x, int y, int z) {
++        BlockPos at = this.blockPosition;
++        if (at.getY() == y && at.getX() == x && at.getZ() == z && at.getClass() == BlockPos.class) return at;
++        BlockPos previous = this.youer$lastGround;
++        if (previous != null && previous.getY() == y && previous.getX() == x && previous.getZ() == z) return previous;
++        return this.youer$lastGround = new BlockPos(x, y, z);
++    }
 @@ -1076,19 +_,19 @@
          return !blockstate.is(BlockTags.INSIDE_STEP_SOUND_BLOCKS) && !blockstate.is(BlockTags.COMBINATION_STEP_SOUND_BLOCKS) ? p_278049_ : blockpos;
      }

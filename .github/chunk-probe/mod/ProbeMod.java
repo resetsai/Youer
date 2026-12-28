@@ -1557,6 +1557,10 @@ public final class ProbeMod {
             super(level, POS.getX() + 0.5D, POS.getY() + 20, POS.getZ() + 0.5D);
         }
 
+        BlockPos ground(float offset) {
+            return this.getOnPos(offset);
+        }
+
         @Override public void tick() {
             ++calls;
         }
@@ -1611,6 +1615,23 @@ public final class ProbeMod {
     }
 
     private void checkEntityListeners(ServerLevel level) {
+        TickActor sample = new TickActor(level);
+        var retained = new java.util.ArrayList<BlockPos>();
+        var expected = new java.util.ArrayList<BlockPos>();
+        for (double x : new double[] { -16.001, -16.0, -0.001, 0.0, 0.99999, 1.0, 18.5 }) {
+            for (double y : new double[] { -1.0D, -0.999999D, 42.0D, 42.2D, 42.5000001D, 42.99D }) {
+                sample.setPos(x, y, -x);
+                for (float offset : new float[] { 1.0E-5F, 0.2F, 0.5F, 0.50001F, -0.25F }) {
+                    BlockPos actual = sample.ground(offset);
+                    if (actual.getClass() != BlockPos.class || actual != sample.ground(offset)) {
+                        throw new AssertionError("Expected stable immutable ground coordinates");
+                    }
+                    retained.add(actual);
+                    expected.add(BlockPos.containing(sample.getX(), sample.getY() - (double)offset, sample.getZ()));
+                }
+            }
+        }
+        if (!expected.equals(retained)) throw new AssertionError("Stale ground position");
         TickActor actor = new TickActor(level);
         actor.setAirSupply(114);
         CommonHooks.onLivingBreathe(actor, -5, -4);

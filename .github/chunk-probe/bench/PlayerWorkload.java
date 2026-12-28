@@ -122,7 +122,7 @@ abstract class PlayerWorkload {
             } else {
                 moving = true;
                 windows = 0;
-                warm = 140;
+                warm = 240;
                 System.out.println("PLAYER_BENCH MOVE");
             }
         }
@@ -163,7 +163,7 @@ abstract class PlayerWorkload {
 
     private boolean joined;
     private boolean clientsReady;
-    private int warm = 160;
+    private int warm = 400;
 
     final void tick() {
         if (done || wait-- > 0) return;
