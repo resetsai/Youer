@@ -2186,11 +2186,43 @@ public final class ProbeMod {
         private EquipmentSlot[] order;
         private ItemStack held;
         private int slotReads, effects;
-        private int sharedChanges;
+        private int sharedChanges, syncChanges;
 
         @Override public void onSyncedDataUpdated(net.minecraft.network.syncher.EntityDataAccessor<?> key) {
+            ++syncChanges;
             if (key == DATA_SHARED_FLAGS_ID) ++sharedChanges;
             super.onSyncedDataUpdated(key);
+        }
+
+        private void checkFrequentAttributes() {
+            var oxygen = net.minecraft.world.entity.ai.attributes.Attributes.OXYGEN_BONUS;
+            var speed = net.minecraft.world.entity.ai.attributes.Attributes.MOVEMENT_SPEED;
+            var attributes = this.getAttributes();
+            var air = this.getAttribute(oxygen);
+            var movement = this.getAttribute(speed);
+            var expected = net.minecraft.util.RandomSource.create(417109L);
+            this.random.setSeed(417109L);
+            for (int i = 0; i < 2048; ++i) {
+                double bonus = i % 4;
+                air.setBaseValue(bonus);
+                movement.setBaseValue(0.1D * (i % 7));
+                int cost = bonus > 0 && expected.nextDouble() >= 1.0 / (bonus + 1.0) ? 0 : 1;
+                if (this.decreaseAirSupply(100) != 100 - cost || this.getAttribute(oxygen) != air
+                        || this.getAttribute(speed) != movement || this.getAttributeValue(oxygen) != bonus
+                        || this.getAttributeValue(speed) != movement.getValue()) throw new AssertionError("Attribute drift " + i);
+            }
+            if (this.random.nextLong() != expected.nextLong()) throw new AssertionError("Breathing changed RNG order");
+            var alias = net.neoforged.neoforge.registries.DeferredHolder.create(oxygen.unwrapKey().orElseThrow());
+            attributes.registerAttribute(alias);
+            if (this.getAttribute(oxygen).getValue() != attributes.getValue(oxygen)) throw new AssertionError("Alias replacement");
+            attributes.registerAttribute(oxygen);
+            attributes.registerAttribute(speed);
+            if (air == this.getAttribute(oxygen) || movement == this.getAttribute(speed)) throw new AssertionError("Stale instance");
+            for (int value : new int[]{0, 0, 3, 3, 137, 137, 512, 0}) {
+                int changes = syncChanges + (this.getTicksFrozen() == value ? 0 : 1);
+                this.setTicksFrozen(value);
+                if (this.getTicksFrozen() != value || syncChanges != changes) throw new AssertionError("Frozen ticks " + value);
+            }
         }
 
         private void checkSharedFlags() {
@@ -2328,6 +2360,7 @@ public final class ProbeMod {
 
     private void checkEntityListeners(ServerLevel level) {
         TickActor sample = new TickActor(level);
+        new TickActor(level).checkFrequentAttributes();
         sample.checkSharedFlags();
         sample.checkEquipment(level);
         var retained = new java.util.ArrayList<BlockPos>();

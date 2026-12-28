@@ -8,7 +8,28 @@
  import com.mojang.logging.LogUtils;
  import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
  import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
-@@ -134,10 +_,19 @@
+@@ -24,4 +_,8 @@
+     private final Set<AttributeInstance> attributesToUpdate = new ObjectOpenHashSet<>();
+     private final AttributeSupplier supplier;
++    // Only the canonical holders used in breathing and freezing use these
++    // references. Never cache computed values or change modded holder equality.
++    private AttributeInstance youer$oxygen;
++    private AttributeInstance youer$movement;
+ 
+     public AttributeMap(AttributeSupplier p_22144_) {
+@@ -50,4 +_,10 @@
+     @Nullable
+     public AttributeInstance getInstance(Holder<Attribute> p_250010_) {
+-        return this.attributes.computeIfAbsent(p_250010_, p_326793_ -> this.supplier.createInstance(this::onAttributeModified, (Holder<Attribute>)p_326793_));
++        if (p_250010_ == Attributes.OXYGEN_BONUS && this.youer$oxygen != null) return this.youer$oxygen;
++        if (p_250010_ == Attributes.MOVEMENT_SPEED && this.youer$movement != null) return this.youer$movement;
++        AttributeInstance result = this.attributes.computeIfAbsent(p_250010_, p_326793_ ->
++            this.supplier.createInstance(this::onAttributeModified, (Holder<Attribute>)p_326793_));
++        if (p_250010_ == Attributes.OXYGEN_BONUS) this.youer$oxygen = result;
++        else if (p_250010_ == Attributes.MOVEMENT_SPEED) this.youer$movement = result;
++        return result;
+     }
+@@ -134,10 +_,21 @@
                      if (attributeinstance != null) {
                          attributeinstance.load(compoundtag);
                      }
@@ -26,6 +47,8 @@
 +    public void registerAttribute(Holder<Attribute> attributeBase) {
 +        AttributeInstance attributeModifiable = new AttributeInstance(attributeBase, AttributeInstance::getAttribute);
 +        attributes.put(attributeBase, attributeModifiable);
++        // A non-canonical key can also replace a canonical entry.
++        this.youer$oxygen = this.youer$movement = null;
 +    }
 +    // Paper - end - living entity allow attribute registration
  }

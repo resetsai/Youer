@@ -1382,7 +1382,7 @@
      }
  
      public int getAirSupply() {
-@@ -2336,7 +_,22 @@
+@@ -2336,14 +_,31 @@
      }
  
      public void setAirSupply(int p_20302_) {
@@ -1406,6 +1406,16 @@
      }
  
      public int getTicksFrozen() {
+         return this.entityData.get(DATA_TICKS_FROZEN);
+     }
+ 
+     public void setTicksFrozen(int p_146918_) {
+-        this.entityData.set(DATA_TICKS_FROZEN, p_146918_);
++        if (this.entityData.get(DATA_TICKS_FROZEN).intValue() != p_146918_) {
++            this.entityData.set(DATA_TICKS_FROZEN, p_146918_);
++        }
+     }
+ 
 @@ -2362,11 +_,44 @@
  
      public void thunderHit(ServerLevel p_19927_, LightningBolt p_19928_) {
