@@ -90,23 +90,25 @@ abstract class ServerChunkCacheMixin extends ChunkSource implements ChunkSystemS
     @Unique
     private ChunkAccess syncLoad(final int chunkX, final int chunkZ, final ChunkStatus toStatus) {
         final ChunkTaskScheduler chunkTaskScheduler = ((ChunkSystemServerLevel)this.level).moonrise$getChunkTaskScheduler();
-        final CompletableFuture<ChunkAccess> completable = new CompletableFuture<>();
-        chunkTaskScheduler.scheduleChunkLoad(
-                chunkX, chunkZ, toStatus, true, Priority.BLOCKING,
-                completable::complete
-        );
-
-        if (!completable.isDone() && chunkTaskScheduler.hasShutdown()) {
-            throw new IllegalStateException(
-                "Chunk system has shut down, cannot process chunk requests in world '" + ca.spottedleaf.moonrise.common.util.WorldUtil.getWorldName(this.level) + "' at "
-                    + "(" + chunkX + "," + chunkZ + ") status: " + toStatus
-            );
+        chunkTaskScheduler.ensureLoadsOpen(chunkX, chunkZ);
+        final boolean main = TickThread.isTickThreadFor(this.level, chunkX, chunkZ);
+        // Off-thread callers can outlive the main-thread queue during a world close.
+        final CompletableFuture<ChunkAccess> completable = main ? new CompletableFuture<>()
+                : this.level.getChunkSource().youerRequests.track();
+        if (!completable.isDone()) {
+            try {
+                chunkTaskScheduler.scheduleChunkLoad(chunkX, chunkZ, toStatus, true, Priority.BLOCKING, completable::complete);
+            } catch (RuntimeException | Error failure) {
+                completable.completeExceptionally(failure);
+                throw failure;
+            }
         }
 
-        if (TickThread.isTickThreadFor(this.level, chunkX, chunkZ)) {
+        if (main && !completable.isDone()) {
             ChunkTaskScheduler.pushChunkWait(this.level, chunkX, chunkZ);
             try {
-                this.mainThreadProcessor.managedBlock(completable::isDone);
+                this.mainThreadProcessor.managedBlock(() -> completable.isDone() || chunkTaskScheduler.hasShutdown());
+                if (!completable.isDone()) chunkTaskScheduler.ensureLoadsOpen(chunkX, chunkZ);
             } finally {
                 ChunkTaskScheduler.popChunkWait();
             }
@@ -224,7 +226,8 @@ abstract class ServerChunkCacheMixin extends ChunkSource implements ChunkSystemS
         final ChunkAccess ifPresent = chunkHolder == null ? null : chunkHolder.getChunkIfPresent(toStatus);
         if (needsFullScheduling || ifPresent == null) {
             // schedule
-            final CompletableFuture<ChunkResult<ChunkAccess>> ret = new CompletableFuture<>();
+            final CompletableFuture<ChunkResult<ChunkAccess>> ret = this.level.getChunkSource().youerRequests.track();
+            if (ret.isDone()) return ret;
             final Consumer<ChunkAccess> complete = (ChunkAccess chunk) -> {
                 if (chunk == null) {
                     ret.complete(ChunkHolder.UNLOADED_CHUNK);
@@ -233,11 +236,13 @@ abstract class ServerChunkCacheMixin extends ChunkSource implements ChunkSystemS
                 }
             };
 
-            ((ChunkSystemServerLevel)this.level).moonrise$getChunkTaskScheduler().scheduleChunkLoad(
-                chunkX, chunkZ, toStatus, true,
-                Priority.HIGHER,
-                complete
-            );
+            try {
+                ((ChunkSystemServerLevel)this.level).moonrise$getChunkTaskScheduler().scheduleChunkLoad(
+                    chunkX, chunkZ, toStatus, true, Priority.HIGHER, complete);
+            } catch (RuntimeException | Error failure) {
+                ret.completeExceptionally(failure);
+                throw failure;
+            }
 
             return ret;
         } else {

@@ -193,6 +193,10 @@ public final class ChunkHolderManager {
 
     public void close(final boolean save, final boolean halt) {
         TickThread.ensureTickThread("Closing world off-main");
+        if (this.taskScheduler.hasShutdown()) return;
+        // Seal cold loads before callbacks or executor shutdown. Existing holders
+        // and the independent region I/O scheduler remain available for saving.
+        this.taskScheduler.setShutdown(true);
         final var source = this.world.getChunkSource();
         net.neoforged.neoforge.server.command.GenerateCommand.cancelFor(source);
         source.youerRequests.close();
@@ -215,9 +219,12 @@ public final class ChunkHolderManager {
                     this.world.getChunkSource().getLightEngine()).starlight$getLightEngine().youer$invalidatePending();
             if (save) this.saveAllChunks(true, true, true);
         } finally {
-            MoonriseRegionFileIO.closeAndFlush(this.world);
+            this.closeRegionFiles(halt);
         }
+    }
 
+    private void closeRegionFiles(final boolean halt) {
+        MoonriseRegionFileIO.closeAndFlush(this.world);
         if (halt) {
             LOGGER.info("Waiting 60s for chunk I/O to halt for world '" + WorldUtil.getWorldName(this.world) + "'");
             boolean haltIODone = this.taskScheduler.haltIO(true, TimeUnit.SECONDS.toNanos(60L));
@@ -238,8 +245,6 @@ public final class ChunkHolderManager {
                 LOGGER.error("Failed to close '" + type.name() + "' regionfile cache for world '" + WorldUtil.getWorldName(this.world) + "'", ex);
             }
         }
-
-        this.taskScheduler.setShutdown(true);
     }
 
     void ensureInAutosave(final NewChunkHolder holder) {
@@ -1068,6 +1073,7 @@ public final class ChunkHolderManager {
             return ret;
         }
 
+        this.taskScheduler.ensureLoadsOpen(chunkX, chunkZ);
         final AtomicBoolean isCompleted = new AtomicBoolean();
         final Thread waiter = Thread.currentThread();
         final Long entityLoadId = ChunkTaskScheduler.getNextEntityLoadId();
@@ -1150,6 +1156,7 @@ public final class ChunkHolderManager {
             return ret;
         }
 
+        this.taskScheduler.ensureLoadsOpen(chunkX, chunkZ);
         final AtomicReference<PoiChunk> completed = new AtomicReference<>();
         final AtomicBoolean isCompleted = new AtomicBoolean();
         final Thread waiter = Thread.currentThread();

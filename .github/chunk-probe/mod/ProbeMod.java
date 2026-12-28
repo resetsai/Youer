@@ -368,6 +368,7 @@ public final class ProbeMod {
         }
         if (shuttingDown && WRITE && event.getLevel() == probedLevel && event.getChunk() instanceof LevelChunk chunk
                 && chunk.getPos().equals(LATE_CHUNK)) {
+            checkClosingLoads(probedLevel, chunk);
             // Light workers have halted. This deliberately creates one last cross-border update.
             if (probedLevel.getBrightness(LightLayer.BLOCK, LATE.east()) != 10) mark("FAIL missing shutdown light");
             chunk.getAuxLightManager(LATE_CHUNK).removeLightAt(LATE);
@@ -382,6 +383,31 @@ public final class ProbeMod {
         if (!target(event)) return;
         if (!((ServerLevel)event.getLevel()).getServer().isSameThread()) mark("FAIL unload thread");
         mark("UNLOAD");
+    }
+
+    private static void checkClosingLoads(ServerLevel level, LevelChunk present) {
+        var scheduler = ((ca.spottedleaf.moonrise.patches.chunk_system.level.ChunkSystemServerLevel)(Object)level)
+                .moonrise$getChunkTaskScheduler();
+        var manager = scheduler.chunkHolderManager;
+        int x = 31521, z = -31602;
+        for (Runnable request : new Runnable[]{
+                () -> level.getChunk(x, z),
+                () -> scheduler.syncLoadNonFull(x, z, ChunkStatus.EMPTY),
+                () -> manager.getOrCreateEntityChunk(x, z, false),
+                () -> manager.loadPoiChunk(x, z)}) {
+            try {
+                request.run();
+                throw new AssertionError("Cold load accepted during shutdown");
+            } catch (IllegalStateException expected) {
+                if (!expected.getMessage().startsWith("Chunk loading closed")) throw expected;
+            }
+        }
+        expectFailure(level.getChunkSource().getChunkFuture(x, z, ChunkStatus.FULL, true),
+                java.util.concurrent.RejectedExecutionException.class);
+        if (manager.getChunkHolder(x, z) != null || level.getChunk(LATE_CHUNK.x, LATE_CHUNK.z) != present) {
+            throw new AssertionError("Closing requests changed chunk ownership");
+        }
+        mark("CLOSED_LOADS");
     }
 
     private boolean migrated;

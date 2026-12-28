@@ -281,6 +281,13 @@ public final class ChunkTaskScheduler {
         this.shutdown = shutdown;
     }
 
+    public void ensureLoadsOpen(final int x, final int z) {
+        if (this.shutdown) {
+            throw new IllegalStateException("Chunk loading closed for " + ca.spottedleaf.moonrise.common.util.WorldUtil.getWorldName(this.world)
+                    + " at (" + x + "," + z + ")");
+        }
+    }
+
     public ChunkTaskScheduler(final ServerLevel world) {
         this.world = world;
         // must be >= region shift (in paper, doesn't exist) and must be >= ticket propagator section shift
@@ -361,6 +368,7 @@ public final class ChunkTaskScheduler {
     public void scheduleTickingState(final int chunkX, final int chunkZ, final FullChunkStatus toStatus,
                                      final boolean addTicket, final Priority priority,
                                      final Consumer<LevelChunk> onComplete) {
+        this.ensureLoadsOpen(chunkX, chunkZ);
         final int radius = toStatus.ordinal() - 1; // 0 -> BORDER, 1 -> TICKING, 2 -> ENTITY_TICKING
 
         if (!TickThread.isTickThreadFor(this.world, chunkX, chunkZ, Math.max(0, radius))) {
@@ -537,29 +545,21 @@ public final class ChunkTaskScheduler {
             return loaded;
         }
 
-        if (this.hasShutdown()) {
-            throw new IllegalStateException(
-                "Chunk system has shut down, cannot process chunk requests in world '" + ca.spottedleaf.moonrise.common.util.WorldUtil.getWorldName(this.world) + "' at "
-                    + "(" + chunkX + "," + chunkZ + ") status: " + status
-            );
-        }
-
+        this.ensureLoadsOpen(chunkX, chunkZ);
         final Long ticketId = getNextNonFullLoadId();
         final int ticketLevel = getTicketLevel(status);
         this.chunkHolderManager.addTicketAtLevel(NON_FULL_CHUNK_LOAD, chunkX, chunkZ, ticketLevel, ticketId);
-        this.chunkHolderManager.processTicketUpdates();
-
-        this.beginChunkLoadForNonFullSync(chunkX, chunkZ, status, Priority.BLOCKING);
-
-        // we could do a simple spinwait here, since we do not need to process tasks while performing this load
-        // but we process tasks only because it's a better use of the time spent
-        this.world.getChunkSource().mainThreadProcessor.managedBlock(() -> {
-            return ((ChunkSystemServerLevel)this.world).moonrise$getSpecificChunkIfLoaded(chunkX, chunkZ, status) != null;
-        });
-
-        loaded = ((ChunkSystemServerLevel)this.world).moonrise$getSpecificChunkIfLoaded(chunkX, chunkZ, status);
-
-        this.chunkHolderManager.removeTicketAtLevel(NON_FULL_CHUNK_LOAD, chunkX, chunkZ, ticketLevel, ticketId);
+        try {
+            this.chunkHolderManager.processTicketUpdates();
+            this.ensureLoadsOpen(chunkX, chunkZ);
+            this.beginChunkLoadForNonFullSync(chunkX, chunkZ, status, Priority.BLOCKING);
+            this.world.getChunkSource().mainThreadProcessor.managedBlock(() ->
+                this.hasShutdown() || ((ChunkSystemServerLevel)this.world).moonrise$getSpecificChunkIfLoaded(chunkX, chunkZ, status) != null);
+            this.ensureLoadsOpen(chunkX, chunkZ);
+            loaded = ((ChunkSystemServerLevel)this.world).moonrise$getSpecificChunkIfLoaded(chunkX, chunkZ, status);
+        } finally {
+            this.chunkHolderManager.removeTicketAtLevel(NON_FULL_CHUNK_LOAD, chunkX, chunkZ, ticketLevel, ticketId);
+        }
 
         if (loaded == null) {
             throw new IllegalStateException("Expected chunk to be loaded for status " + status);
@@ -570,6 +570,7 @@ public final class ChunkTaskScheduler {
 
     public void scheduleChunkLoad(final int chunkX, final int chunkZ, final ChunkStatus toStatus, final boolean addTicket,
                                   final Priority priority, final Consumer<ChunkAccess> onComplete) {
+        this.ensureLoadsOpen(chunkX, chunkZ);
         if (!TickThread.isTickThreadFor(this.world, chunkX, chunkZ)) {
             this.scheduleChunkTask(chunkX, chunkZ, () -> {
                 ChunkTaskScheduler.this.scheduleChunkLoad(chunkX, chunkZ, toStatus, addTicket, priority, onComplete);
