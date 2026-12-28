@@ -5,3 +5,6 @@ license="GPL-3.0-only"
 modId="youer_probe"
 version="1.0.0"
 displayName="Youer Chunk Integration Probe"
+
+[[mixins]]
+config="youer-probe.mixins.json"

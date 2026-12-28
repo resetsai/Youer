@@ -157,7 +157,7 @@ def boot(root, phase, port, releases, migrate=False):
                 or "Failed to set block via adapter" in output or "This WorldEdit version does not fully support" in output):
             failures.append("WorldEdit failed to use the 1.21 native adapter")
     if phase == "write":
-        required |= {"WATCH", "SEND_DEPENDENCIES", "TICK_SNAPSHOT", "UNLIT", "CLOSED_LOADS", "REPAIR", "CANCEL", "NATIVE_LIGHT", "COMBINED_LIGHT", "REPAIR_GAP", "DRAIN_REPAIRS", "EDITED", "LOGIN_DENY", "LOGIN_ALLOW", "PLAYER_DENY", "PLAYER_ALLOW", "PLAYER_CHANGED"}
+        required |= {"WATCH", "SEND_DEPENDENCIES", "TICK_SNAPSHOT", "TICK_AFTER_SPAWN", "UNLIT", "CLOSED_LOADS", "REPAIR", "CANCEL", "NATIVE_LIGHT", "COMBINED_LIGHT", "REPAIR_GAP", "DRAIN_REPAIRS", "EDITED", "LOGIN_DENY", "LOGIN_ALLOW", "PLAYER_DENY", "PLAYER_ALLOW", "PLAYER_CHANGED"}
         required |= {"EDGE_SEEDED", "COLD_EMITTER_SEEDED", "EDGE_VALUES", "COLD_PARTIAL", "BORDER_OVERRIDE", "COLD_METADATA", "LIGHT_ATTACH", "EMPTY_FORCE", "ACTIVATION_DISTANCE"}
         if any(events.count(f"UNLOAD_REMOVAL_{i}") != 1 for i in range(2)):
             failures.append("Expected block entity removals at unload and shutdown")

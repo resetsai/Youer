@@ -4,7 +4,7 @@ gradle.projectsEvaluated {
     if (server == null) return
     def fixture = gradle.rootProject.file('.github/chunk-probe')
     def compile = server.tasks.register('compileChunkProbe', JavaCompile) {
-        source = server.fileTree(fixture) { include 'ChunkProbe.java', 'mod/*.java' }
+        source = server.fileTree(fixture) { include 'ChunkProbe.java', 'mod/**/*.java' }
         classpath = server.sourceSets.main.compileClasspath + server.sourceSets.main.output
         destinationDirectory.set(server.layout.buildDirectory.dir('probe/classes'))
         options.compilerArgs.add('-proc:none')
@@ -13,6 +13,7 @@ gradle.projectsEvaluated {
     def mod = server.tasks.register('chunkProbeModJar', Jar) {
         from(compile) { include 'ci/modprobe/**' }
         from(new File(fixture, 'mod/neoforge.mods.toml')) { into 'META-INF' }
+        from(new File(fixture, 'mod/youer-probe.mixins.json'))
         archiveFileName.set('ChunkProbeMod.jar')
         destinationDirectory.set(server.layout.buildDirectory.dir('probe'))
     }
@@ -33,9 +34,9 @@ gradle.projectsEvaluated {
     }
     def neo = server.tasks.register('chunkBenchmarkModJar', Jar) {
         from(benchmark) { include 'ci/benchmark/PlayerWorkload*.class', 'ci/benchmark/ChunkWorkload*.class', 'ci/benchmark/NeoBenchmark*.class', 'ci/benchmark/TerrainCheck*.class' }
-        from(new File(fixture, 'mod/neoforge.mods.toml')) {
+        from(new File(fixture, 'bench/neoforge.mods.toml')) {
             into 'META-INF'
-            filter { it.replace('youer_probe', 'chunk_benchmark').replace('Youer Chunk Integration Probe', 'Chunk Benchmark') }
+            expand(modId: 'chunk_benchmark', displayName: 'Chunk Benchmark')
         }
         from(new File(fixture, 'bench/accesstransformer.cfg')) { into 'META-INF' }
         archiveFileName.set('NeoBenchmark.jar')
@@ -51,9 +52,9 @@ gradle.projectsEvaluated {
     }
     def mount = server.tasks.register('mountProbeJar', Jar) {
         from(benchmark) { include 'ci/mount/**' }
-        from(new File(fixture, 'mod/neoforge.mods.toml')) {
+        from(new File(fixture, 'bench/neoforge.mods.toml')) {
             into 'META-INF'
-            filter { it.replace('youer_probe', 'mount_probe').replace('Youer Chunk Integration Probe', 'Vehicle Restore Probe') }
+            expand(modId: 'mount_probe', displayName: 'Vehicle Restore Probe')
         }
         archiveFileName.set('MountProbe.jar')
         destinationDirectory.set(server.layout.buildDirectory.dir('benchmark'))

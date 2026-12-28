@@ -3302,6 +3302,9 @@ public final class ProbeMod {
                 } else mark("FORCE");
             }
             case 2 -> {
+                // Keep the chunk block-ticking after POST_TELEPORT expires. It
+                // must still leave the player/forced tick set in an empty area.
+                source.addRegionTicket(TickSnapshotTest.TYPE, TARGET, 1, -1402, false);
                 if (!source.chunkMap.distanceManager.shouldForceTicks(TARGET.toLong())) mark("FAIL missing forced ticket");
             }
             case 8 -> {
@@ -3309,7 +3312,16 @@ public final class ProbeMod {
                 if (source.chunkMap.distanceManager.shouldForceTicks(TARGET.toLong())) mark("FAIL expired ticket still forced");
                 inhabited = chunk.getInhabitedTime();
             }
-            case 12 -> mark(chunk.getInhabitedTime() == inhabited ? "EXPIRE" : "FAIL still ticking after expiry");
+            case 12 -> {
+                var scheduler = ((ca.spottedleaf.moonrise.patches.chunk_system.level.ChunkSystemServerLevel)(Object)level)
+                        .moonrise$getChunkTaskScheduler();
+                var holder = scheduler.chunkHolderManager.getChunkHolder(TARGET.x, TARGET.z).vanillaChunkHolder;
+                if (holder.getTickingChunk() != chunk || source.chunkMap.anyPlayerCloseEnoughForSpawning(TARGET)) {
+                    throw new AssertionError("Missing isolated ticking chunk");
+                }
+                source.removeRegionTicket(TickSnapshotTest.TYPE, TARGET, 1, -1402, false);
+                mark(chunk.getInhabitedTime() == inhabited ? "EXPIRE" : "FAIL still ticking after expiry");
+            }
         }
         if (stage == 3) return;
         if (stage == 0) verifyLoadStages(level);
