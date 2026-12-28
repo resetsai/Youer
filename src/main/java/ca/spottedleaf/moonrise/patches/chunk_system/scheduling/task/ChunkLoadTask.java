@@ -7,7 +7,7 @@ import ca.spottedleaf.concurrentutil.lock.ReentrantAreaLock;
 import ca.spottedleaf.concurrentutil.util.ConcurrentUtil;
 import ca.spottedleaf.concurrentutil.util.Priority;
 import ca.spottedleaf.moonrise.patches.chunk_system.ChunkSystemConverters;
-import ca.spottedleaf.moonrise.patches.chunk_system.ChunkSystemFeatures;
+import com.mohistmc.youer.chunk.SectionPalettes;
 import ca.spottedleaf.moonrise.patches.chunk_system.io.MoonriseRegionFileIO;
 import ca.spottedleaf.moonrise.patches.chunk_system.level.poi.PoiChunk;
 import ca.spottedleaf.moonrise.patches.chunk_system.scheduling.ChunkTaskScheduler;
@@ -281,7 +281,7 @@ public final class ChunkLoadTask extends ChunkProgressionTask {
         }
     }
 
-    private static final class ChunkDataLoadTask extends CallbackDataLoadTask<CompoundTag, ChunkAccess> {
+    private static final class ChunkDataLoadTask extends CallbackDataLoadTask<SectionPalettes.Prepared, ChunkAccess> {
         private ChunkDataLoadTask(final ChunkTaskScheduler scheduler, final ServerLevel world, final int chunkX,
                                     final int chunkZ, final Priority priority) {
             super(scheduler, world, chunkX, chunkZ, MoonriseRegionFileIO.RegionFileType.CHUNK_DATA, priority);
@@ -308,7 +308,7 @@ public final class ChunkLoadTask extends ChunkProgressionTask {
         }
 
         @Override
-        protected TaskResult<ChunkAccess, Throwable> completeOnMainOffMain(final CompoundTag data, final Throwable throwable) {
+        protected TaskResult<ChunkAccess, Throwable> completeOnMainOffMain(final SectionPalettes.Prepared data, final Throwable throwable) {
             if (throwable != null) {
                 return new TaskResult<>(null, throwable);
             }
@@ -316,10 +316,7 @@ public final class ChunkLoadTask extends ChunkProgressionTask {
                 return new TaskResult<>(this.getEmptyChunk(), null);
             }
 
-            if (ChunkSystemFeatures.supportsAsyncChunkDeserialization()) {
-                return this.deserialize(data);
-            }
-            // need to deserialize on main thread
+            // Construction and observable callbacks always run on the server thread.
             return null;
         }
 
@@ -331,7 +328,7 @@ public final class ChunkLoadTask extends ChunkProgressionTask {
         }
 
         @Override
-        protected TaskResult<CompoundTag, Throwable> runOffMain(final CompoundTag data, final Throwable throwable) {
+        protected TaskResult<SectionPalettes.Prepared, Throwable> runOffMain(final CompoundTag data, final Throwable throwable) {
             if (throwable != null) {
                 // A failed read must never become an empty terrain generation request.
                 return new TaskResult<>(null, throwable);
@@ -345,19 +342,7 @@ public final class ChunkLoadTask extends ChunkProgressionTask {
                 // run converters
                 final CompoundTag converted = this.world.getChunkSource().chunkMap.upgradeChunkTag(data, new ChunkPos(this.chunkX, this.chunkZ));
 
-                return new TaskResult<>(converted, null);
-            } catch (final Throwable thr2) {
-                // A failed read must never become an empty terrain generation request.
-                return new TaskResult<>(null, thr2);
-            }
-        }
-
-        private TaskResult<ChunkAccess, Throwable> deserialize(final CompoundTag data) {
-            try {
-                final ChunkAccess deserialized = ChunkSerializer.read(
-                        this.world, this.world.getPoiManager(), this.world.getChunkSource().chunkMap.storageInfo(), new ChunkPos(this.chunkX, this.chunkZ), data
-                );
-                return new TaskResult<>(deserialized, null);
+                return new TaskResult<>(converted == null ? null : SectionPalettes.prepare(converted), null);
             } catch (final Throwable thr2) {
                 // A failed read must never become an empty terrain generation request.
                 return new TaskResult<>(null, thr2);
@@ -365,12 +350,16 @@ public final class ChunkLoadTask extends ChunkProgressionTask {
         }
 
         @Override
-        protected TaskResult<ChunkAccess, Throwable> runOnMain(final CompoundTag data, final Throwable throwable) {
-            // data != null && throwable == null
-            if (ChunkSystemFeatures.supportsAsyncChunkDeserialization()) {
-                throw new UnsupportedOperationException();
+        protected TaskResult<ChunkAccess, Throwable> runOnMain(final SectionPalettes.Prepared prepared, final Throwable throwable) {
+            try (var input = prepared.enter()) {
+                final ChunkAccess deserialized = ChunkSerializer.read(
+                        this.world, this.world.getPoiManager(), this.world.getChunkSource().chunkMap.storageInfo(), new ChunkPos(this.chunkX, this.chunkZ), input.root()
+                );
+                return new TaskResult<>(deserialized, null);
+            } catch (final Throwable thr2) {
+                // A failed read must never become an empty terrain generation request.
+                return new TaskResult<>(null, thr2);
             }
-            return this.deserialize(data);
         }
     }
 

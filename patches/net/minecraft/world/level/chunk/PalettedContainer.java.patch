@@ -1,6 +1,6 @@
 --- a/net/minecraft/world/level/chunk/PalettedContainer.java
 +++ b/net/minecraft/world/level/chunk/PalettedContainer.java
-@@ -190,6 +_,42 @@
+@@ -190,6 +_,44 @@
          }
      }
  
@@ -37,7 +37,9 @@
 +            }
 +        }
 +        // The source tag remains visible to ChunkDataEvent.Load.
-+        return new PalettedContainer<>(ids, strategy, config, new SimpleBitStorage(bits, strategy.size(), raw.clone()), entries);
++        long[] owned = strategy == Strategy.SECTION_STATES
++                ? com.mohistmc.youer.chunk.SectionPalettes.copyForLoad(raw, bits) : raw.clone();
++        return new PalettedContainer<>(ids, strategy, config, new SimpleBitStorage(bits, strategy.size(), owned), entries);
 +    }
 +
      private static <T> DataResult<PalettedContainer<T>> unpack(
@@ -168,7 +170,7 @@
 +            if (bits > 0 && bits <= 8 && current.storage instanceof SimpleBitStorage storage) {
 +                // A section uses at most 256 local ids. Count them directly, including
 +                // short final words. Keep the sparse map for the global registry.
-+                int[] counts = com.mohistmc.youer.chunk.PaletteCounts.count(storage.getRaw(), bits, storage.getSize());
++                int[] counts = com.mohistmc.youer.chunk.SectionPalettes.frequencies(storage.getRaw(), bits, storage.getSize());
 +                for (int id = 0; id < counts.length; ++id) {
 +                    int count = counts[id];
 +                    if (count != 0) p_63100_.accept(current.palette.valueFor(id), count);

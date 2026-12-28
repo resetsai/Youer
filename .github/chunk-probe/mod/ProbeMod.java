@@ -1334,6 +1334,59 @@ public final class ProbeMod {
         }
     }
 
+    private static void verifyPreparedPalette(CompoundTag palette, int size) {
+        int bits = Math.max(4, 32 - Integer.numberOfLeadingZeros(size - 1));
+        var root = new CompoundTag();
+        var list = new net.minecraft.nbt.ListTag();
+        root.put("sections", list);
+        for (int i = 0; i < 4; ++i) {
+            var section = new CompoundTag();
+            section.putByte("Y", (byte)-3); // Repeated coordinates must not share storage.
+            section.put("block_states", palette.copy());
+            list.add(section);
+        }
+        var prepared = java.util.concurrent.CompletableFuture.supplyAsync(() -> SectionPalettes.prepare(root)).join();
+        try (var outer = prepared.enter()) {
+            var first = list.getCompound(0).getCompound("block_states");
+            var original = first.getLongArray("data");
+            long[] owned = SectionPalettes.copyForLoad(original, bits);
+            if (owned == original || !java.util.Arrays.equals(original, owned)) throw new AssertionError("Prepared alias");
+            try (var nested = SectionPalettes.prepare(root.copy()).enter()) {
+                var other = nested.root().getList("sections", 10).getCompound(0).getCompound("block_states");
+                var decoded = SectionPalettes.blocks(other);
+                var seen = new java.util.IdentityHashMap<BlockState, Integer>();
+                decoded.count(seen::put);
+                if (seen.size() != size || !seen.containsValue(4097 - size)) throw new AssertionError("Nested counts " + size);
+            }
+            int[] counted = SectionPalettes.frequencies(owned, bits, 4096);
+            if (counted[0] != 4097 - size || java.util.Arrays.stream(counted).sum() != 4096) {
+                throw new AssertionError("Wrong prepared count " + size);
+            }
+            var second = list.getCompound(1).getCompound("block_states");
+            java.util.Arrays.fill(second.getLongArray("data"), 0L);
+            var modified = SectionPalettes.blocks(second);
+            var only = new java.util.IdentityHashMap<BlockState, Integer>();
+            modified.count(only::put);
+            if (only.size() != 1 || !only.containsValue(4096)) throw new AssertionError("Stale prepared palette");
+            var third = list.getCompound(2).getCompound("block_states");
+            var loaded = SectionPalettes.blocks(third);
+            loaded.getAndSet(0, 0, 0, Block.BLOCK_STATE_REGISTRY.byId(1));
+            var changed = new java.util.IdentityHashMap<BlockState, Integer>();
+            loaded.count(changed::put);
+            if (!Integer.valueOf(2).equals(changed.get(Block.BLOCK_STATE_REGISTRY.byId(1)))) {
+                throw new AssertionError("Stale counts after a section edit");
+            }
+            var fourth = list.getCompound(3).getCompound("block_states");
+            var stable = SectionPalettes.blocks(fourth);
+            java.util.Arrays.fill(fourth.getLongArray("data"), -1L);
+            if (stable.get(0, 0, 0) != Block.BLOCK_STATE_REGISTRY.byId(0)) throw new AssertionError("Mutable event alias");
+        }
+        try {
+            prepared.enter();
+            throw new AssertionError("A load consumed the same arrays twice");
+        } catch (IllegalStateException expected) {}
+    }
+
     private void verifyPalette(ServerLevel level) {
         verifyOrderedFour();
         var ids = Block.BLOCK_STATE_REGISTRY;
@@ -1362,6 +1415,7 @@ public final class ProbeMod {
                 throw new AssertionError("Wrong packed palette size at " + count);
             }
             var tag = (CompoundTag)ChunkSerializer.BLOCK_STATE_CODEC.encodeStart(NbtOps.INSTANCE, palette).getOrThrow();
+            if (count > 1 && count <= 256) verifyPreparedPalette(tag, count);
             var direct = SectionPalettes.writeBlocks(palette);
             if (!tag.equals(direct)) throw new AssertionError("Wrong block encoding at " + count);
             direct.getList("palette", 10).getCompound(0).putString("Name", "missing:mutated");

@@ -37,6 +37,107 @@ public final class SectionPalettes {
 
     private SectionPalettes() {}
 
+    // The existing worker that upgrades the root tag owns the input until
+    // publication. Only primitive palette data crosses this boundary. Block
+    // lookup, modded isEmpty/ticking checks and all load hooks stay on main.
+    private record Words(long[] source, long[] copy, int bits, int[] counts) {}
+    private Prepared active;
+
+    public static final class Prepared implements AutoCloseable {
+        private final CompoundTag root;
+        private final Words[] sections;
+        private int cursor;
+        private int size;
+        private Words pending;
+        private Prepared outer;
+        private boolean entered;
+
+        private Prepared(CompoundTag root, int capacity) {
+            this.root = root;
+            this.sections = capacity == 0 ? null : new Words[capacity];
+        }
+
+        public CompoundTag root() {
+            return root;
+        }
+
+        public Prepared enter() {
+            if (entered) throw new IllegalStateException("Prepared chunk already consumed");
+            var cache = LOCAL.get();
+            outer = cache.active;
+            cache.active = this;
+            entered = true;
+            return this;
+        }
+
+        @Override public void close() {
+            var cache = LOCAL.get();
+            if (cache.active != this) throw new IllegalStateException("Unbalanced palette read");
+            cache.active = outer;
+            outer = null;
+            pending = null;
+        }
+
+        // Match by backing-array identity, not section Y or palette name.
+        // Another serializer or a nested load can reorder or edit the NBT.
+        private long[] acquire(long[] raw, int bits) {
+            for (int i = cursor; i < size; ++i) {
+                Words candidate = sections[i];
+                if (candidate.source != raw) continue;
+                cursor = i + 1;
+                if (candidate.bits != bits || !java.util.Arrays.equals(raw, candidate.copy)) break;
+                pending = candidate;
+                return candidate.copy;
+            }
+            return raw.clone();
+        }
+    }
+
+    public static Prepared prepare(CompoundTag root) {
+        ListTag sections = root.getList("sections", Tag.TAG_COMPOUND);
+        int size = sections.size();
+        // Fall back to the normal height-filtering decoder for oversized input.
+        if (size > 256) return new Prepared(root, 0);
+        Prepared result = new Prepared(root, size);
+        for (int i = 0; i < size; ++i) {
+            CompoundTag section = sections.getCompound(i);
+            if (!section.contains("block_states", Tag.TAG_COMPOUND)) continue;
+            CompoundTag data = section.getCompound("block_states");
+            if (!data.contains("data", Tag.TAG_LONG_ARRAY)) continue;
+            int entries = data.getList("palette", Tag.TAG_COMPOUND).size();
+            if (entries < 2 || entries > 256) continue;
+            int bits = Math.max(4, 32 - Integer.numberOfLeadingZeros(entries - 1));
+            int width = 64 / bits;
+            long[] raw = data.getLongArray("data");
+            if (raw.length != (4096 + width - 1) / width) continue;
+            long[] copy = raw.clone();
+            // Count all IDs, including invalid ones. The original palette
+            // lookup must report invalid IDs on the same thread as before.
+            int[] counts = PaletteCounts.count(copy, bits, 4096);
+            result.sections[result.size++] = new Words(raw, copy, bits, counts);
+        }
+        return result;
+    }
+
+    public static long[] copyForLoad(long[] raw, int bits) {
+        Prepared prepared = LOCAL.get().active;
+        return prepared == null ? raw.clone() : prepared.acquire(raw, bits);
+    }
+
+    public static int[] frequencies(long[] words, int bits, int size) {
+        if (size == 4096) {
+            Prepared active = LOCAL.get().active;
+            if (active != null) {
+                Words data = active.pending;
+                if (data != null && data.copy == words && data.bits == bits) {
+                    active.pending = null;
+                    if (java.util.Arrays.equals(data.source, words)) return data.counts;
+                }
+            }
+        }
+        return PaletteCounts.count(words, bits, size);
+    }
+
     private CompoundTag encode(BlockState state) {
         int hash = System.identityHashCode(state);
         int slot = (hash ^ (hash >>> 16)) & (SLOTS - 1);
