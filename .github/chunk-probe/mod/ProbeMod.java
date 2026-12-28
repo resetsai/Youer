@@ -1593,6 +1593,12 @@ public final class ProbeMod {
                     expected[i >> 4] |= (long)mapped << shift;
                 }
                 var palette = net.minecraft.world.level.chunk.PalettedContainer.youer$unpackLocal(ids, strategy, entries, packed);
+                for (int index = 0; index < 4096; ++index) {
+                    int id = (int)(packed[index / 16] >>> (4 * (index % 16))) & 15;
+                    if (palette.get(index & 15, index >>> 8, index >>> 4 & 15) != entries.get(id)) {
+                        throw new AssertionError("Wrong block at " + index + " of " + n + " mode " + mode);
+                    }
+                }
                 var save = palette.youer$packForSave(ids, strategy);
                 if (!save.entries().equals(used) || !java.util.Arrays.equals(save.data(), used.size() == 1 ? null : expected)) {
                     throw new AssertionError("Wrong packed section n=" + n + " mode=" + mode);
@@ -1609,6 +1615,20 @@ public final class ProbeMod {
         invalid[255] = 15L << 60;
         var malformed = net.minecraft.world.level.chunk.PalettedContainer.youer$unpackLocal(
                 ids, strategy, java.util.List.of(ids.byId(0), ids.byId(1)), invalid);
+        try {
+            malformed.get(15, 15, 15);
+            throw new AssertionError("Read an invalid palette ID");
+        } catch (RuntimeException expected) {
+            // The local palette does not have a state at ID fifteen.
+        }
+        for (int y : new int[]{-1, 16}) {
+            try {
+                malformed.get(0, y, 0);
+                throw new AssertionError("Accepted invalid Y " + y);
+            } catch (IllegalArgumentException expected) {
+                // Invalid indices must still use SimpleBitStorage's range checks.
+            }
+        }
         try {
             malformed.youer$packForSave(ids, strategy);
             throw new AssertionError("Accepted invalid final nibble");

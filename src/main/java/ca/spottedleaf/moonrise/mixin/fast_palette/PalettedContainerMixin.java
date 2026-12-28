@@ -3,6 +3,8 @@ package ca.spottedleaf.moonrise.mixin.fast_palette;
 
 import ca.spottedleaf.moonrise.patches.fast_palette.FastPalette;
 import ca.spottedleaf.moonrise.patches.fast_palette.FastPaletteData;
+import net.minecraft.util.BitStorage;
+import net.minecraft.util.SimpleBitStorage;
 import net.minecraft.world.level.chunk.PaletteResize;
 import net.minecraft.world.level.chunk.PalettedContainer;
 import net.minecraft.world.level.chunk.PalettedContainerRO;
@@ -117,6 +119,14 @@ abstract class PalettedContainerMixin<T> implements PaletteResize<T>, PalettedCo
     @Overwrite
     public T get(final int index) {
         final PalettedContainer.Data<T> data = this.data;
-        return this.readPalette(data, data.storage().get(index));
+        final BitStorage storage = data.storage();
+        if (storage.getClass() == SimpleBitStorage.class && storage.getBits() == 4
+                && index >= 0 && index < storage.getSize()) {
+            // Sixteen non-straddling IDs per word. Shifts of longs use only
+            // the low six bits. Leave validation and other layouts to BitStorage.
+            final long word = storage.getRaw()[index >>> 4];
+            return this.readPalette(data, (int)(word >>> (index << 2)) & 15);
+        }
+        return this.readPalette(data, storage.get(index));
     }
 }
