@@ -145,6 +145,10 @@ public final class ProbeMod {
     private static final class WideSource extends WaterFluid.Source {
         int calls;
         int choice;
+        @Override protected boolean isRandomlyTicking() { return true; }
+        @Override protected void randomTick(Level level, BlockPos pos, FluidState state, net.minecraft.util.RandomSource random) {
+            if (recordedTicks != null) recordedTicks.add(pos);
+        }
         @Override public Fluid getSource() {
             if (choice == 1) return net.minecraft.world.level.material.Fluids.LAVA;
             if (choice == 2) return this;
@@ -192,9 +196,12 @@ public final class ProbeMod {
     }
 
     private static Runnable onRandomTick;
+    private static java.util.List<BlockPos> recordedTicks;
     private static final Supplier<Block> TICKER = BLOCKS.register("ticker", () ->
             new Block(BlockBehaviour.Properties.of().randomTicks()) {
+                @Override public FluidState getFluidState(BlockState state) { return WIDE.get().defaultFluidState(); }
                 @Override public void randomTick(BlockState state, ServerLevel level, BlockPos pos, net.minecraft.util.RandomSource random) {
+                    if (recordedTicks != null) recordedTicks.add(pos);
                     var action = onRandomTick;
                     onRandomTick = null;
                     if (action != null) action.run();
@@ -1863,6 +1870,54 @@ public final class ProbeMod {
         }
     }
 
+    private static BlockPos expectedDraw(LevelChunk chunk, int section, int state) {
+        int bits = state >> 2;
+        return new BlockPos(chunk.getPos().getMinBlockX() + (bits & 15),
+                (chunk.getSectionYFromSectionIndex(section) << 4) + (bits >> 16 & 15),
+                chunk.getPos().getMinBlockZ() + (bits >> 8 & 15));
+    }
+
+    private static void checkRandomPositions(ServerLevel level, BlockState dual) {
+        var outer = new LevelChunk(level, new ChunkPos(-304, 202));
+        var nested = new LevelChunk(level, new ChunkPos(306, -202));
+        var fluidOnly = VALVE.get().defaultBlockState();
+        for (int i = 0; i < 4096; ++i) {
+            outer.getSections()[1].setBlockState(i & 15, i >> 8, i >> 4 & 15, dual, false);
+            nested.getSections()[8].setBlockState(i & 15, i >> 8, i >> 4 & 15, fluidOnly, false);
+        }
+        try {
+            var sequence = Level.class.getDeclaredField("randValue");
+            sequence.setAccessible(true);
+            int state = sequence.getInt(level);
+            recordedTicks = new java.util.ArrayList<>();
+            onRandomTick = () -> level.tickChunk(nested, 1);
+            level.tickChunk(outer, 64);
+            if (recordedTicks.size() != 129) throw new AssertionError("Block/fluid draws " + recordedTicks.size());
+            int cursor = 0;
+            for (int i = 0; i < 64; ++i) {
+                state = state * 3 + 1013904223;
+                var block = recordedTicks.get(cursor++);
+                if (block.getClass() != BlockPos.class || !block.equals(expectedDraw(outer, 1, state))) {
+                    throw new AssertionError("Incorrect or mutable outer draw " + i + " at " + block);
+                }
+                if (i == 0) {
+                    state = state * 3 + 1013904223;
+                    var inner = recordedTicks.get(cursor++);
+                    if (inner.getClass() != BlockPos.class || !inner.equals(expectedDraw(nested, 8, state))) {
+                        throw new AssertionError("Incorrect nested fluid position " + inner);
+                    }
+                }
+                if (block != recordedTicks.get(cursor++)) throw new AssertionError("Split block/fluid position");
+            }
+            if (sequence.getInt(level) != state) throw new AssertionError("Random tick sequence changed");
+        } catch (ReflectiveOperationException e) {
+            throw new AssertionError(e);
+        } finally {
+            recordedTicks = null;
+            onRandomTick = null;
+        }
+    }
+
     private static void tickSections(ServerLevel level) {
         var config = level.paperConfig().environment;
         boolean snow = config.disableIceAndSnow, thunder = config.disableThunder;
@@ -1904,6 +1959,7 @@ public final class ProbeMod {
             onRandomTick = () -> high.setBlockState(0, 0, 0, water);
             assertTickDraws(level, a, 2);
             if (onRandomTick != null) throw new AssertionError("Skipped replacement or same-tick activation");
+            checkRandomPositions(level, ticker);
             mark("TICK_DRAWS");
         } finally {
             onRandomTick = null;

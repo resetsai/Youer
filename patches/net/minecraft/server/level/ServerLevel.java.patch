@@ -647,6 +647,39 @@
              LevelChunkSection[] alevelchunksection = p_8715_.getSections();
  
              for (int j1 = 0; j1 < alevelchunksection.length; j1++) {
+@@ -517,15 +_,21 @@
+ 
+                     for (int l = 0; l < p_8716_; l++) {
+-                        BlockPos blockpos1 = this.getBlockRandomPos(i, k, j, 15);
+-                        profilerfiller.push("randomTick");
+-                        BlockState blockstate = levelchunksection.getBlockState(blockpos1.getX() - i, blockpos1.getY() - k, blockpos1.getZ() - j);
+-                        if (blockstate.isRandomlyTicking()) {
+-                            blockstate.randomTick(this, blockpos1, this.random);
+-                        }
+-
+-                        FluidState fluidstate = blockstate.getFluidState();
+-                        if (fluidstate.isRandomlyTicking()) {
+-                            fluidstate.randomTick(this, blockpos1, this.random);
+-                        }
++                        // Keep the mod-visible position draw. Only expose an immutable
++                        // callback position on a hit, shared by both random ticks.
++                        BlockPos draw = this.getBlockRandomPos(i, k, j, 15);
++                        profilerfiller.push("randomTick");
++                        int x = draw.getX(), y = draw.getY(), z = draw.getZ();
++                        BlockState blockstate = levelchunksection.getBlockState(x - i, y - k, z - j);
++                        BlockPos callbackPos = null;
++                        if (blockstate.isRandomlyTicking()) {
++                            callbackPos = new BlockPos(x, y, z);
++                            blockstate.randomTick(this, callbackPos, this.random);
++                        }
++
++                        FluidState fluidstate = blockstate.getFluidState();
++                        if (fluidstate.isRandomlyTicking()) {
++                            if (callbackPos == null) callbackPos = new BlockPos(x, y, z);
++                            fluidstate.randomTick(this, callbackPos, this.random);
++                        }
+ 
+                         profilerfiller.pop();
 @@ -535,6 +_,7 @@
          }
  
