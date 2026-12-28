@@ -87,23 +87,6 @@ jobs:
     - name: Build with Gradle Wrapper
       run: ./gradlew youerJar
 
-    - name: Check patch offsets in the generated source archive
-      run: |
-        python3 - <<'PY'
-        import pathlib, zipfile, zlib
-        windows = {"EnchantmentHelper": (120, 330), "XoroshiroRandomSource": (1, 150),
-                   "DensityFunctions": (1, 1400), "NoiseChunk": (1, 540), "Level": (1, 1500),
-                   "LivingEntity": (1, 3500), "FlowingFluid": (1, 600)}
-        for path in pathlib.Path(".").rglob("base-sources.jar"):
-            with zipfile.ZipFile(path) as jar:
-                for name in jar.namelist():
-                    clazz = pathlib.Path(name).stem
-                    if clazz in windows and name.startswith("net/minecraft/") and name.endswith(".java"):
-                        first, last = windows[clazz]
-                        rows = jar.read(name).splitlines()[first - 1:last]
-                        print("LINES", clazz, first, "".join("%08x" % zlib.crc32(row) for row in rows))
-        PY
-
     - name: Check packaged server for reporting integrations
       run: python3 .github/scripts/check_server_reporting.py projects/youer/build/libs/*-server.jar
 
@@ -188,7 +171,7 @@ jobs:
       timeout-minutes: 90
       run: |
         ./gradlew --no-configuration-cache -I .github/chunk-probe/probe.gradle :youer:chunkBenchmarkJar
-        python3 -u .github/scripts/stream_chunks.py --accept-eula --window 64 \
+        python3 -u .github/scripts/stream_chunks.py --accept-eula --window 64 --profile --lifetime ticket \
           --youer projects/youer/build/libs/*-server.jar --fixtures projects/youer/build/benchmark
 
     - name: Preserve continuous read samples

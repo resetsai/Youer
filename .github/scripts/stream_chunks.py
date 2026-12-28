@@ -7,7 +7,7 @@ import shutil
 import statistics
 import tempfile
 
-from benchmark_chunks import install, run, worker_settings
+from benchmark_chunks import install, profile, run, worker_settings
 from check_regions import check_terrain
 
 
@@ -66,11 +66,15 @@ def measure(directory, snapshot, args, flavor, reverse, unload):
                     or not 0 < row["steady_ms"] <= row["elapsed_ms"] <= row["release_ms"] < row["observed_ms"]
                     or not 1024 <= row["full"] - row["repeats"] <= 1600):
                 raise AssertionError(f"Invalid stream row {row}")
-        return {"sha256": jar, "threads": threads, "warmup": rows[0], "samples": rows[1:-1]}
+        result = {"sha256": jar, "threads": threads, "warmup": rows[0], "samples": rows[1:-1]}
+        if args.profile:
+            result["profile"] = profile(root / "stream.jfr", require_worker=False)
+        return result
 
 
 def summarize(data, unload, servers, window):
-    # A JVM is one trial. Never combine a successful server with a missing peer.
+    # Retain complete multi-server comparisons and report each independent matched pair.
+    # A failed trial must never be treated as a zero, repeated or silently dropped.
     grouped = {}
     for trial in data:
         if trial["unload"] == unload:
@@ -78,11 +82,19 @@ def summarize(data, unload, servers, window):
     pairs = [samples for samples in grouped.values() if all(server in samples for server in servers)]
     for hold in (5, 20):
         for other in servers[1:]:
+            valid = {index: pair for index, pair in grouped.items() if "youer" in pair and other in pair}
             def total(pair, flavor, field):
                 return sum(r[field] for r in pair[flavor] if r["hold"] == hold)
-            print("STREAM PAIRED youer/", other, "unload", unload, "hold", hold, {
-                field: [round(total(pair, other, field) / total(pair, "youer", field), 4) for pair in pairs]
-                for field in ("steady_ms", "elapsed_ms", "release_ms", "observed_ms", "observed_cpu_ms")}, flush=True)
+            print("STREAM PAIRED youer/", other, "unload", unload, "hold", hold, "pairs", sorted(valid), {
+                field: [round(total(valid[i], other, field) / total(valid[i], "youer", field), 4) for i in sorted(valid)]
+                for field in ("steady_ms", "elapsed_ms", "release_ms", "observed_ms", "observed_cpu_ms",
+                              "observed_main_ms", "main_bytes")}, flush=True)
+            for name in ("youer", other):
+                if valid:
+                    print("STREAM MATCHED", name, "vs", other if name == "youer" else "youer",
+                          "unload", unload, "hold", hold, "stages", 2 * len(valid), "steady_s",
+                          round((1024 - 2 * window) * 2 * len(valid) * 1000 /
+                                sum(total(p, name, "steady_ms") for p in valid.values()), 3), flush=True)
     for flavor in servers:
         samples = [sample for pair in pairs for sample in pair[flavor]]
         for hold in (5, 20):
@@ -113,15 +125,20 @@ def main():
     parser.add_argument("--control", type=Path)
     parser.add_argument("--window", type=int, default=128, choices=(32, 64, 128, 256))
     parser.add_argument("--pairs", type=int, default=2, choices=(2, 4))
+    parser.add_argument("--profile", action="store_true", help="Collect method and allocation samples after warmup")
+    parser.add_argument("--lifetime", choices=("both", "ticket", "unload"), default="both")
     args = parser.parse_args()
-    args.rounds, args.side, args.profile = 20, 16, False
+    args.rounds, args.side = 20, 16
+    profiling = args.profile
+    args.profile = False
     servers = ["youer", "control"] if args.control else ["youer", "paper", "purpur"]
-    results = {"trials": [], "failures": [], "window": args.window}
+    results = {"trials": [], "failures": [], "window": args.window, "profiled": profiling, "lifetime": args.lifetime}
     print("STREAM WINDOW", args.window, flush=True)
     with tempfile.TemporaryDirectory(prefix="youer-stream-") as tmp:
         directory = Path(tmp)
         snapshot = fixture(directory, args, results)
-        for unload in (False, True):
+        args.profile = profiling
+        for unload in {"both": (False, True), "ticket": (False,), "unload": (True,)}[args.lifetime]:
             for pair in range(args.pairs):
                 reverse = bool(pair % 2)
                 offset = (pair // 2 + int(unload)) % len(servers)

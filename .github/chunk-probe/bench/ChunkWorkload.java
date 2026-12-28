@@ -40,23 +40,35 @@ public abstract class ChunkWorkload {
     protected final boolean support = Boolean.getBoolean("bench.support");
     private int preparing = -1;
     private int fullLoads, freshLoads;
-    private jdk.jfr.Recording recording;
+    private final Profile profile = new Profile(phase);
 
-    private void startProfile() {
-        recording = new jdk.jfr.Recording();
-        recording.enable("jdk.ExecutionSample").withPeriod(java.time.Duration.ofMillis(5)).withStackTrace();
-        recording.enable("jdk.ObjectAllocationSample").with("throttle", "120/s").withStackTrace();
-        recording.start();
-    }
+    static final class Profile {
+        private final String phase;
 
-    private void endProfile() throws java.io.IOException {
-        if (recording == null) return;
-        try (var active = recording) {
-            active.stop();
-            active.dump(java.nio.file.Path.of(phase + ".jfr"));
+        Profile(String phase) {
+            this.phase = phase;
         }
-        recording = null;
+
+        private jdk.jfr.Recording recording;
+
+        void start() {
+            if (!Boolean.getBoolean("bench.profile")) return;
+            recording = new jdk.jfr.Recording();
+            recording.enable("jdk.ExecutionSample").withPeriod(java.time.Duration.ofMillis(5)).withStackTrace();
+            recording.enable("jdk.ObjectAllocationSample").with("throttle", "120/s").withStackTrace();
+            recording.start();
+        }
+
+        void finish() throws java.io.IOException {
+            if (recording == null) return;
+            try (var active = recording) {
+                active.stop();
+                active.dump(java.nio.file.Path.of(phase + ".jfr"));
+            }
+            recording = null;
+        }
     }
+
     private int failures;
 
     protected abstract void request(int x, int z, boolean urgent, Consumer<Boolean> completion);
@@ -373,7 +385,7 @@ public abstract class ChunkWorkload {
             }
             if (round < ROUNDS) {
                 if (batch == null) {
-                    if (round == 0 && Boolean.getBoolean("bench.profile")) startProfile();
+                    if (round == 0) profile.start();
                     tickSamples = 0;
                     batch = new Batch();
                     batch.submit();
@@ -383,7 +395,7 @@ public abstract class ChunkWorkload {
                     batch = null;
                     ++round;
                     if (round == ROUNDS) {
-                        endProfile();
+                        profile.finish();
                         pinTargets(true);
                         remainingWait = 130;
                     }

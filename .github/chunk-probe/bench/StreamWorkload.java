@@ -29,6 +29,7 @@ final class StreamWorkload implements Listener {
     private boolean stopped;
     private volatile Throwable failure;
     private Stage current;
+    private final ChunkWorkload.Profile profile = new ChunkWorkload.Profile("stream");
     private final Stage[] stages = new Stage[5];
 
     StreamWorkload(BukkitBenchmark plugin, World world) {
@@ -77,12 +78,14 @@ final class StreamWorkload implements Listener {
             if (delay-- > 0) return;
             if (current == null) {
                 if (next == stages.length) {
+                    profile.finish();
                     for (Stage s : stages) s.report();
                     System.out.println("CHUNK_BENCH done phase=stream errors=0");
                     stopped = true;
                     Bukkit.shutdown();
                     return;
                 }
+                if (next == 1) profile.start();
                 current = stages[next++];
                 current.start();
             }
