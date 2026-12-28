@@ -2355,7 +2355,38 @@ public final class ProbeMod {
         mark("EMPTY_FORCE");
     }
 
+    private int activationSteps;
+
+    private void probeActivationDistance(ServerLevel level) {
+        if (activationSteps == 2 || level.players().size() != 1) return;
+        var player = level.players().getFirst();
+        if (!player.getGameProfile().getName().equals("WarpCI")) return;
+        var bukkit = player.getBukkitEntity();
+        boolean reset = activationSteps == 1;
+        if (reset ? level == probedLevel || bukkit.getSimulationDistance() != 3 || bukkit.getViewDistance() != 3
+                  : level != probedLevel || level.getWorld().getSimulationDistance() != 4 || bukkit.getSimulationDistance() != 2) return;
+
+        int previous = level.spigotConfig.animalActivationRange;
+        level.spigotConfig.animalActivationRange = 32;
+        var cow = new net.minecraft.world.entity.animal.Cow(net.minecraft.world.entity.EntityType.COW, level);
+        try {
+            cow.setPos(player.getX() + 28.0D, player.getY(), player.getZ());
+            level.getChunkAt(cow.blockPosition());
+            if (!level.addFreshEntity(cow) || cow.defaultActivationState) throw new AssertionError("Distance probe not visible");
+            cow.activatedTick = Integer.MIN_VALUE;
+            org.spigotmc.ActivationRange.activateEntities(level);
+            boolean active = cow.activatedTick == net.minecraft.server.MinecraftServer.currentTick;
+            if (active != reset) throw new AssertionError("Activation did not follow simulation distance " + bukkit.getSimulationDistance());
+            ++activationSteps;
+            if (reset) mark("ACTIVATION_DISTANCE");
+        } finally {
+            cow.discard();
+            level.spigotConfig.animalActivationRange = previous;
+        }
+    }
+
     private void tick(LevelTickEvent.Post event) {
+        if (WRITE && event.getLevel() instanceof ServerLevel visible) probeActivationDistance(visible);
         if (WRITE && emptyTicks >= 0 && event.getLevel() instanceof ServerLevel idle
                 && "probe-warp".equals(idle.getWorld().getName())) emptyWorld(idle);
         if (coldStage == 1 && event.getLevel() == probedLevel) coldReload(probedLevel);

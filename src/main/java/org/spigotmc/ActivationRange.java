@@ -200,7 +200,6 @@ public class ActivationRange
         maxRange = Math.max( maxRange, waterActivationRange );
         maxRange = Math.max( maxRange, villagerActivationRange );
         // Paper end
-        maxRange = Math.min( ( world.spigotConfig.simulationDistance << 4 ) - 8, maxRange );
 
         if (world.players().isEmpty()) return;
         ActivationPass pass = SCRATCH.get();
@@ -226,7 +225,11 @@ public class ActivationRange
                 int height = world.getHeight();
                 AABB bounds = player.getBoundingBox();
                 entities.clear();
-                world.getEntities(ALL_ENTITIES, bounds.inflate(maxRange, height, maxRange), ACCEPT_ALL, entities);
+                int simulation = player instanceof net.minecraft.server.level.ServerPlayer serverPlayer
+                        ? ca.spottedleaf.moonrise.common.util.ChunkSystem.getTickViewDistance(serverPlayer)
+                        : world.spigotConfig.simulationDistance;
+                int radius = Math.min((simulation << 4) - 8, maxRange);
+                world.getEntities(ALL_ENTITIES, bounds.inflate(radius, height, radius), ACCEPT_ALL, entities);
                 largest = Math.max(largest, entities.size());
                 boolean tickMarkers = world.paperConfig().entities.markers.tick;
                 for (int i = 0; i < entities.size(); ++i) {
