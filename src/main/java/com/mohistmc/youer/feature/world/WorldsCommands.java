@@ -405,9 +405,12 @@ public class WorldsCommands extends Command {
                             all.teleport(MinecraftServer.getServer().overworld().world.getSpawnLocation()); // use overworld
                         }
                         try {
-                            WorldConfig.removeWorld(worldName);
-                            Bukkit.unloadWorld(w, true);
                             File deleteWorld = w.getWorldFolder();
+                            if (!Bukkit.unloadWorld(w, true)) {
+                                player.sendMessage(I18n.as("worldmanage.prefix") + I18n.as("worldcommands.world.delUnsuccessful"));
+                                return false;
+                            }
+                            WorldConfig.removeWorldEntry(w.getName());
                             WorldManager.deleteDir(deleteWorld);
                             player.sendMessage(I18n.as("worldmanage.prefix") + I18n.as("worldcommands.world.delSuccessful"));
                             return true;
@@ -456,8 +459,10 @@ public class WorldsCommands extends Command {
                 for (Player all2 : world.getPlayers()) {
                     WorldConfig.getSpawn(Bukkit.getUnsafe().getMainLevelName(), all2);
                 }
-                Bukkit.unloadWorld(world, true);
-                WorldConfig.removeWorld(worldName);
+                if (!Bukkit.unloadWorld(world, true)) {
+                    return false;
+                }
+                WorldConfig.removeWorldEntry(world.getName());
                 player.sendMessage(I18n.as("worldmanage.prefix") + I18n.as("worldcommands.world.worldUnload"));
                 return true;
             }

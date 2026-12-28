@@ -268,6 +268,7 @@ def boot(root, phase, port, releases, migrate=False):
             or (releases and output.count(f"CHUNK_PROBE WORLDEDIT {phase}") != 1)
             or (releases and output.count(f"CHUNK_PROBE MOD_PROPERTIES {phase}") != 1)
             or (releases and "CHUNK_PROBE TRANSITIONS" not in output)
+            or (releases and phase == "write" and "CHUNK_PROBE GUARDED_COMMANDS" not in output)
             or (releases and "CHUNK_PROBE COMPOSE" not in output)
             or (releases and "CHUNK_PROBE ENTITY_TASKS" not in output)
             or (releases and "CHUNK_PROBE STALE_TRANSFER" not in output)

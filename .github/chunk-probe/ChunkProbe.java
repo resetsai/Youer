@@ -256,7 +256,32 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
         });
     }
 
+    private World guardedWorld;
+    private int refusedUnloads;
+
+    private void checkWorldCommands(org.bukkit.entity.Player player) {
+        var command = new com.mohistmc.youer.feature.world.WorldsCommands("worlds");
+        var config = com.mohistmc.youer.feature.world.WorldConfig.config;
+        String name = guardedWorld.getName();
+        String key = "worlds." + name;
+        config.set(key + ".probe", 1234);
+        for (String action : new String[] {"unload", "delete"}) {
+            require(!command.execute(player, "worlds", new String[] {action, name})
+                    && Bukkit.getWorld(name) == guardedWorld && config.getInt(key + ".probe") == 1234
+                    && guardedWorld.getWorldFolder().isDirectory(), "Cancelled " + action + " changed a live world");
+        }
+        guardedWorld = null;
+        require(refusedUnloads == 2 && command.execute(player, "worlds", new String[] {"unload", name})
+                && Bukkit.getWorld(name) == null && !config.contains(key), "Wrong world command cleanup");
+        getLogger().info("CHUNK_PROBE GUARDED_COMMANDS");
+    }
+
     @EventHandler public void duringUnload(org.bukkit.event.world.WorldUnloadEvent event) {
+        if (event.getWorld() == guardedWorld) {
+            ++refusedUnloads;
+            event.setCancelled(true);
+            return;
+        }
         if (unloadingPlayer == null || event.getWorld() != warpWorld) return;
         var player = unloadingPlayer;
         unloadingPlayer = null;
@@ -483,7 +508,10 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
         }
         if (!event.getPlayer().getName().equals("ChunkCI")) return;
         joined = true;
-        later(3, () -> openVirtual(event.getPlayer()));
+        later(3, () -> {
+            if (guardedWorld != null) checkWorldCommands(event.getPlayer());
+            openVirtual(event.getPlayer());
+        });
         Chunk origin = world.getChunkAt(31, 5);
         long before = origin.getInhabitedTime();
         later(25, () -> {
@@ -1570,6 +1598,11 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
             require(!world.isChunkGenerated(8192, 8192), "Missing terrain reported as generated");
             require(loads == 1 && unloads == 1 && entityLoads == 1 && entityUnloads == 1, "Unbalanced chunk events");
             if (write) {
+                if (Boolean.getBoolean("youer.probe.releases")) {
+                    guardedWorld = Bukkit.createWorld(new org.bukkit.WorldCreator("probe-guard")
+                            .copy(world));
+                    require(guardedWorld != null && guardedWorld != world, "Missing command guard world");
+                }
                 require(world.addPluginChunkTicket(31, 5, this), "Cannot pin login chunk");
                 visible = world.spawn(new Location(world, 508.5, -60, 82.5), ArmorStand.class);
                 hidden = world.spawn(new Location(world, 509.5, -60, 82.5), ArmorStand.class);

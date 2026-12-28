@@ -410,15 +410,18 @@ public class WorldConfig {
     }
 
     public static void removeWorld(String w) {
-        if (Bukkit.getWorld(w) != null) {
-            World world = Bukkit.getWorld(w);
-            if (world != null) {
-                if (config.getString("worlds." + world.getName()) != null) {
-                    config.set("worlds." + world.getName(), null);
-                    clearWorldCache(world.getName());
-                    init();
-                }
-            }
+        World world = Bukkit.getWorld(w);
+        if (world != null) {
+            removeWorldEntry(world.getName());
+        }
+    }
+
+    // A successful unload has already detached the world from Bukkit's name map.
+    static void removeWorldEntry(String name) {
+        if (config.contains("worlds." + name)) {
+            config.set("worlds." + name, null);
+            clearWorldCache(name);
+            init();
         }
     }
 
