@@ -1163,6 +1163,23 @@ public final class ProbeMod {
                 .moonrise$getChunkTaskScheduler();
         var holder = scheduler.chunkHolderManager.getChunkHolder(TARGET.x, TARGET.z).vanillaChunkHolder;
         if (holder.getQueueLevel() != holder.getTicketLevel()) throw new AssertionError("Wrong mailbox priority");
+        var chunk = level.getChunk(TARGET.x, TARGET.z);
+        if (holder.getFullChunkNow() != chunk || holder.currentlyLoading != null || chunk.getSkyLightSources() != null) {
+            throw new AssertionError("Wrong published holder or light owner");
+        }
+        try {
+            for (String name : new String[] {"startedWork", "futures", "task", "generationRefCount",
+                    "pendingFullStateConfirmation", "sendSync", "saveSync"}) {
+                var field = (switch (name) {
+                    case "startedWork", "futures", "task", "generationRefCount" -> net.minecraft.server.level.GenerationChunkHolder.class;
+                    default -> net.minecraft.server.level.ChunkHolder.class;
+                }).getDeclaredField(name);
+                field.setAccessible(true);
+                if (field.get(holder) != null) throw new AssertionError("Vanilla scheduling state retained: " + name);
+            }
+        } catch (ReflectiveOperationException ex) {
+            throw new AssertionError("Missing compatibility fields", ex);
+        }
         var done = new java.util.concurrent.CompletableFuture<Void>();
         var seen = new java.util.concurrent.atomic.AtomicInteger();
         java.util.function.IntConsumer check = bit -> {

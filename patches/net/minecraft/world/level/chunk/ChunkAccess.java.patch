@@ -35,6 +35,15 @@
  
      public ChunkAccess(
          ChunkPos p_187621_,
+@@ -100,5 +_,7 @@
+         this.postProcessing = new ShortList[p_187623_.getSectionsCount()];
+         this.blendingData = p_187627_;
+-        this.skyLightSources = new ChunkSkyLightSources(p_187623_);
++        if (!(this instanceof ca.spottedleaf.moonrise.patches.starlight.chunk.StarlightChunk)) {
++            this.skyLightSources = new ChunkSkyLightSources(p_187623_);
++        }
+         if (p_187626_ != null) {
+             if (this.sections.length == p_187626_.length) {
 @@ -109,7 +_,11 @@
          }
  

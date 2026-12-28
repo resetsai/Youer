@@ -28,9 +28,7 @@ import org.spongepowered.asm.mixin.Overwrite;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
-import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.Redirect;
-import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
@@ -42,24 +40,6 @@ abstract class ChunkHolderMixin extends GenerationChunkHolder implements ChunkSy
     @Shadow
     @Final
     private ChunkHolder.PlayerProvider playerProvider;
-
-    @Shadow
-    private volatile CompletableFuture<ChunkResult<LevelChunk>> fullChunkFuture;
-
-    @Shadow
-    private volatile CompletableFuture<ChunkResult<LevelChunk>> tickingChunkFuture;
-
-    @Shadow
-    private volatile CompletableFuture<ChunkResult<LevelChunk>> entityTickingChunkFuture;
-
-    @Shadow
-    private CompletableFuture<?> pendingFullStateConfirmation;
-
-    @Shadow
-    private CompletableFuture<?> sendSync;
-
-    @Shadow
-    private CompletableFuture<?> saveSync;
 
     public ChunkHolderMixin(ChunkPos chunkPos) {
         super(chunkPos);
@@ -160,25 +140,6 @@ abstract class ChunkHolderMixin extends GenerationChunkHolder implements ChunkSy
 
     @Unique
     private static final ServerPlayer[] EMPTY_PLAYER_ARRAY = new ServerPlayer[0];
-
-    /**
-     * @reason Initialise our fields
-     * @author Spottedleaf
-     */
-    @Inject(
-            method = "<init>",
-            at = @At(
-                    value = "RETURN"
-            )
-    )
-    private void initFields(final CallbackInfo ci) {
-        this.fullChunkFuture = null;
-        this.tickingChunkFuture = null;
-        this.entityTickingChunkFuture = null;
-        this.pendingFullStateConfirmation = null;
-        this.sendSync = null;
-        this.saveSync = null;
-    }
 
     /**
      * @reason Chunk system is not built on futures anymore, use {@link ChunkTaskScheduler}

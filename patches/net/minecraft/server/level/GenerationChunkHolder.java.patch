@@ -1,10 +1,27 @@
 --- a/net/minecraft/server/level/GenerationChunkHolder.java
 +++ b/net/minecraft/server/level/GenerationChunkHolder.java
-@@ -33,6 +_,7 @@
-     private final AtomicReferenceArray<CompletableFuture<ChunkResult<ChunkAccess>>> futures = new AtomicReferenceArray<>(CHUNK_STATUSES.size());
-     private final AtomicReference<ChunkGenerationTask> task = new AtomicReference<>();
-     private final AtomicInteger generationRefCount = new AtomicInteger();
+@@ -30,10 +_,17 @@
+     @Nullable
+     private volatile ChunkStatus highestAllowedStatus;
+-    private final AtomicReference<ChunkStatus> startedWork = new AtomicReference<>();
+-    private final AtomicReferenceArray<CompletableFuture<ChunkResult<ChunkAccess>>> futures = new AtomicReferenceArray<>(CHUNK_STATUSES.size());
+-    private final AtomicReference<ChunkGenerationTask> task = new AtomicReference<>();
+-    private final AtomicInteger generationRefCount = new AtomicInteger();
+-
+-    public GenerationChunkHolder(ChunkPos p_347689_) {
+-        this.pos = p_347689_;
++    private final AtomicReference<ChunkStatus> startedWork;
++    private final AtomicReferenceArray<CompletableFuture<ChunkResult<ChunkAccess>>> futures;
++    private final AtomicReference<ChunkGenerationTask> task;
++    private final AtomicInteger generationRefCount;
 +    public net.minecraft.world.level.chunk.LevelChunk currentlyLoading; // Forge: Used to bypass future chain when loading chunks.
- 
-     public GenerationChunkHolder(ChunkPos p_347689_) {
-         this.pos = p_347689_;
++
++    public GenerationChunkHolder(ChunkPos p_347689_) {
++        this.pos = p_347689_;
++        // The server scheduler owns generation and reference counts for its ChunkHolders.
++        boolean managed = this instanceof ca.spottedleaf.moonrise.patches.chunk_system.level.chunk.ChunkSystemChunkHolder;
++        this.startedWork = managed ? null : new AtomicReference<>();
++        this.futures = managed ? null : new AtomicReferenceArray<>(CHUNK_STATUSES.size());
++        this.task = managed ? null : new AtomicReference<>();
++        this.generationRefCount = managed ? null : new AtomicInteger();
+     }

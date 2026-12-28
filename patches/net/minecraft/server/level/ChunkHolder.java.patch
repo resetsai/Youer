@@ -1,5 +1,37 @@
 --- a/net/minecraft/server/level/ChunkHolder.java
 +++ b/net/minecraft/server/level/ChunkHolder.java
+@@ -35,6 +_,6 @@
+     private final LevelHeightAccessor levelHeightAccessor;
+-    private volatile CompletableFuture<ChunkResult<LevelChunk>> fullChunkFuture = UNLOADED_LEVEL_CHUNK_FUTURE;
+-    private volatile CompletableFuture<ChunkResult<LevelChunk>> tickingChunkFuture = UNLOADED_LEVEL_CHUNK_FUTURE;
+-    private volatile CompletableFuture<ChunkResult<LevelChunk>> entityTickingChunkFuture = UNLOADED_LEVEL_CHUNK_FUTURE;
++    private volatile CompletableFuture<ChunkResult<LevelChunk>> fullChunkFuture;
++    private volatile CompletableFuture<ChunkResult<LevelChunk>> tickingChunkFuture;
++    private volatile CompletableFuture<ChunkResult<LevelChunk>> entityTickingChunkFuture;
+     private int oldTicketLevel;
+     private int ticketLevel;
+@@ -48,7 +_,7 @@
+     private final ChunkHolder.PlayerProvider playerProvider;
+     private boolean wasAccessibleSinceLastSave;
+-    private CompletableFuture<?> pendingFullStateConfirmation = CompletableFuture.completedFuture(null);
+-    private CompletableFuture<?> sendSync = CompletableFuture.completedFuture(null);
+-    private CompletableFuture<?> saveSync = CompletableFuture.completedFuture(null);
++    private CompletableFuture<?> pendingFullStateConfirmation;
++    private CompletableFuture<?> sendSync;
++    private CompletableFuture<?> saveSync;
+ 
+     public ChunkHolder(
+@@ -61,4 +_,10 @@
+     ) {
+         super(p_142986_);
++        if (!(this instanceof ca.spottedleaf.moonrise.patches.chunk_system.level.chunk.ChunkSystemChunkHolder)) {
++            this.fullChunkFuture = this.tickingChunkFuture = this.entityTickingChunkFuture = UNLOADED_LEVEL_CHUNK_FUTURE;
++            this.pendingFullStateConfirmation = CompletableFuture.completedFuture(null);
++            this.sendSync = CompletableFuture.completedFuture(null);
++            this.saveSync = CompletableFuture.completedFuture(null);
++        }
+         this.levelHeightAccessor = p_142988_;
+         this.lightEngine = p_142989_;
 @@ -71,6 +_,16 @@
          this.changedBlocksPerSection = new ShortSet[p_142988_.getSectionsCount()];
      }

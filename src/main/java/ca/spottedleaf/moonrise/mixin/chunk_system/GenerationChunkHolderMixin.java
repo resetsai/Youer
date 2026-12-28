@@ -1,4 +1,4 @@
-// From Tuinity/Moonrise @ 2eae1b1f (GPL-3.0). See LICENCE/Moonrise.md.
+// Adapted for Youer on 2026-12-27 from Tuinity/Moonrise @ 2eae1b1f (GPL-3.0). See LICENCE/Moonrise.md.
 package ca.spottedleaf.moonrise.mixin.chunk_system;
 
 import ca.spottedleaf.moonrise.patches.chunk_system.level.chunk.ChunkSystemChunkHolder;
@@ -17,47 +17,11 @@ import net.minecraft.world.level.chunk.status.ChunkStatus;
 import net.minecraft.world.level.chunk.status.ChunkStep;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Overwrite;
-import org.spongepowered.asm.mixin.Shadow;
-import org.spongepowered.asm.mixin.injection.At;
-import org.spongepowered.asm.mixin.injection.Inject;
-import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.atomic.AtomicInteger;
-import java.util.concurrent.atomic.AtomicReference;
-import java.util.concurrent.atomic.AtomicReferenceArray;
 
 @Mixin(GenerationChunkHolder.class)
 abstract class GenerationChunkHolderMixin {
-
-    @Shadow
-    private AtomicReference<ChunkStatus> startedWork;
-
-    @Shadow
-    private AtomicReferenceArray<CompletableFuture<ChunkResult<ChunkAccess>>> futures;
-
-    @Shadow
-    private AtomicReference<ChunkGenerationTask> task;
-
-    @Shadow
-    private AtomicInteger generationRefCount;
-
-    /**
-     * @reason Destroy old chunk system fields
-     * @author Spottedleaf
-     */
-    @Inject(
-            method = "<init>",
-            at = @At(
-                    value = "RETURN"
-            )
-    )
-    private void init(final CallbackInfo ci) {
-        this.startedWork = null;
-        this.futures = null;
-        this.task = null;
-        this.generationRefCount = null;
-    }
 
     /**
      * @reason Chunk system is not built on futures anymore
