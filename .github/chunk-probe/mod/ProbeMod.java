@@ -699,6 +699,18 @@ public final class ProbeMod {
     }
 
     private void watch(net.neoforged.neoforge.event.level.ChunkWatchEvent event) {
+        var player = event.getPlayer();
+        var pos = event.getPos();
+        var world = (ca.spottedleaf.moonrise.patches.chunk_system.level.ChunkSystemServerLevel)(Object)event.getLevel();
+        var holder = world.moonrise$getChunkTaskScheduler().chunkHolderManager.getChunkHolder(pos.x, pos.z);
+        boolean sent = event instanceof net.neoforged.neoforge.event.level.ChunkWatchEvent.Sent;
+        if (holder == null || world.moonrise$getPlayerChunkLoader().isChunkSent(player, pos.x, pos.z) != sent) {
+            throw new AssertionError("Wrong player send state " + pos + " " + event);
+        }
+        var viewers = (ca.spottedleaf.moonrise.patches.chunk_system.level.chunk.ChunkSystemChunkHolder)(Object)holder.vanillaChunkHolder;
+        if (viewers.moonrise$hasChunkBeenSent(player) != sent || viewers.moonrise$getPlayers(false).contains(player) != sent) {
+            throw new AssertionError("Wrong broadcast recipients " + pos + " " + event);
+        }
         if (event.getPlayer().getGameProfile().getName().equals("WatchCI")) {
             handoff(event);
             return;

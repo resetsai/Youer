@@ -293,7 +293,6 @@ public final class RegionizedPlayerChunkLoader {
         final PlayerChunkLoaderData loader = ((ChunkSystemServerPlayer)player).moonrise$getChunkLoader();
         if (loader == null || loader.removed || loader.world != this.world) return java.util.Set.of();
         final LongOpenHashSet keys = loader.sentChunks.clone();
-        if (loader.watching != null) keys.remove(loader.watching.getPos().toLong());
         return it.unimi.dsi.fastutil.longs.LongSets.unmodifiable(keys);
     }
 
@@ -304,7 +303,6 @@ public final class RegionizedPlayerChunkLoader {
         final var chunks = new it.unimi.dsi.fastutil.objects.ObjectOpenHashSet<org.bukkit.Chunk>(loader.sentChunks.size());
         for (final var it = loader.sentChunks.iterator(); it.hasNext();) {
             final long key = it.nextLong();
-            if (loader.watching != null && loader.watching.getPos().toLong() == key) continue;
             final int x = CoordinateUtils.getChunkX(key), z = CoordinateUtils.getChunkZ(key);
             final LevelChunk full = ((ChunkSystemLevel)this.world).moonrise$getFullChunkIfLoaded(x, z);
             chunks.add(full == null ? new org.bukkit.craftbukkit.CraftChunk(this.world, x, z) : full.youer$getBukkitChunk());
@@ -344,7 +342,7 @@ public final class RegionizedPlayerChunkLoader {
                 final PlayerChunkLoaderData loader = ((ChunkSystemServerPlayer)player).moonrise$getChunkLoader();
                 if (loader == null || loader.removed || loader.world != this.world) continue;
                 loader.update();
-                if (!loader.removed) loader.updateQueues(currTime);
+                if (!loader.removed && loader.watching == null) loader.updateQueues(currTime);
             }
         } finally {
             java.util.Arrays.fill(buffer, 0, count, null);
@@ -391,7 +389,6 @@ public final class RegionizedPlayerChunkLoader {
         }
 
         private boolean hasSent(final int x, final int z) {
-            if (this.watching != null && this.watching.getPos().x == x && this.watching.getPos().z == z) return false;
             final long key = CoordinateUtils.getChunkKey(x, z);
             return (key != 0L && this.recentSends[sendSlot(x, z)] == key) || this.sentChunks.contains(key);
         }
@@ -465,48 +462,48 @@ public final class RegionizedPlayerChunkLoader {
             this.delayedTicketOps.addLast(op);
         }
 
-        private void sendChunk(final int chunkX, final int chunkZ) {
-            final long key = CoordinateUtils.getChunkKey(chunkX, chunkZ);
-            if (this.sentChunks.add(key)) {
-                this.recentSends[sendSlot(chunkX, chunkZ)] = key;
-                ((ChunkSystemChunkHolder)((ChunkSystemServerLevel)this.world).moonrise$getChunkTaskScheduler().chunkHolderManager
-                        .getChunkHolder(chunkX, chunkZ).vanillaChunkHolder).moonrise$addReceivedChunk(this.player);
-
-                final LevelChunk chunk = ((ChunkSystemLevel)this.world).moonrise$getFullChunkIfLoaded(chunkX, chunkZ);
-
-                // Watch is synchronous. A mod may replace the player, move it
-                // to another dimension or withdraw this watch before returning.
-                final LevelChunk previous = this.watching;
-                this.watching = chunk;
-                try {
-                    PlatformHooks.get().onChunkWatch(this.world, chunk, this.player);
-                } finally {
-                    this.watching = previous;
-                }
-                if (this.removed || this.player.serverLevel() != this.world || this.player.connection.player != this.player
-                        || ((ChunkSystemServerPlayer)this.player).moonrise$getChunkLoader() != this || !this.hasSent(chunkX, chunkZ)) {
+        private void sendChunk(final int chunkX, final int chunkZ, final LevelChunk chunk) {
+            // A Watch listener may synchronously move or replace the player.
+            // Keep this reservation out of both sent sets until it survives Watch.
+            this.watching = chunk;
+            try {
+                PlatformHooks.get().onChunkWatch(this.world, chunk, this.player);
+                if (this.watching != chunk || this.removed || this.player.serverLevel() != this.world
+                        || this.player.connection.player != this.player || this.player.isRemoved()
+                        || ((ChunkSystemServerPlayer)this.player).moonrise$getChunkLoader() != this) {
                     return;
                 }
-                PlayerChunkSender.sendChunk(this.player.connection, this.world, chunk);
-                return;
+            } finally {
+                this.watching = null;
             }
-            throw new IllegalStateException();
+
+            final long key = CoordinateUtils.getChunkKey(chunkX, chunkZ);
+            if (!this.sentChunks.add(key)) throw new IllegalStateException("Duplicate chunk send " + chunk.getPos());
+            this.recentSends[sendSlot(chunkX, chunkZ)] = key;
+            ((ChunkSystemChunkHolder)((ChunkSystemServerLevel)this.world).moonrise$getChunkTaskScheduler().chunkHolderManager
+                    .getChunkHolder(chunkX, chunkZ).vanillaChunkHolder).moonrise$addReceivedChunk(this.player);
+            PlayerChunkSender.sendChunk(this.player.connection, this.world, chunk);
+        }
+
+        private boolean isPendingSend(final long key) {
+            return this.watching != null && this.watching.getPos().toLong() == key;
         }
 
         private void sendUnloadChunk(final int chunkX, final int chunkZ) {
-            if (!this.sentChunks.remove(CoordinateUtils.getChunkKey(chunkX, chunkZ))) {
-                return;
-            }
-            this.sendUnloadChunkRaw(chunkX, chunkZ);
+            final long key = CoordinateUtils.getChunkKey(chunkX, chunkZ);
+            if (this.isPendingSend(key) || this.sentChunks.remove(key)) this.sendUnloadChunkRaw(chunkX, chunkZ);
         }
 
         private void sendUnloadChunkRaw(final int chunkX, final int chunkZ) {
-            // Both the area-map and the rounded view-distance boundary remove sentChunks first.
-            this.recentSends[sendSlot(chunkX, chunkZ)] = 0L;
             final ChunkPos pos = new ChunkPos(chunkX, chunkZ);
-            final boolean beforeSend = this.watching != null && this.watching.getPos().equals(pos);
-            ((ChunkSystemChunkHolder)((ChunkSystemServerLevel)this.world).moonrise$getChunkTaskScheduler().chunkHolderManager
-                .getChunkHolder(chunkX, chunkZ).vanillaChunkHolder).moonrise$removeReceivedChunk(this.player);
+            final boolean beforeSend = this.isPendingSend(pos.toLong());
+            if (beforeSend) {
+                this.watching = null;
+            } else {
+                this.recentSends[sendSlot(chunkX, chunkZ)] = 0L;
+                ((ChunkSystemChunkHolder)((ChunkSystemServerLevel)this.world).moonrise$getChunkTaskScheduler().chunkHolderManager
+                        .getChunkHolder(chunkX, chunkZ).vanillaChunkHolder).moonrise$removeReceivedChunk(this.player);
+            }
             PlatformHooks.get().onChunkUnWatch(this.world, pos, this.player);
             if (beforeSend || this.player.serverLevel() != this.world || this.player.connection.player != this.player) {
                 return;
@@ -914,7 +911,7 @@ public final class RegionizedPlayerChunkLoader {
                 }
                 this.sendQueue.dequeueLong();
 
-                this.sendChunk(pendingSendX, pendingSendZ);
+                this.sendChunk(pendingSendX, pendingSendZ, chunk);
 
                 if (this.removed || sendingVersion != this.queueVersion) {
                     // sendChunk may invoke plugin logic
@@ -1084,7 +1081,7 @@ public final class RegionizedPlayerChunkLoader {
                 // the dist <= view check
                 final boolean sendChunk = (squareDistance <= (sendViewDistance + 1))
                     && wantChunkLoaded(currentChunkX, currentChunkZ, chunkX, chunkZ, sendViewDistance);
-                final boolean sentChunk = sendChunk ? this.sentChunks.contains(chunk) : this.sentChunks.remove(chunk);
+                final boolean sentChunk = this.isPendingSend(chunk) || (sendChunk ? this.sentChunks.contains(chunk) : this.sentChunks.remove(chunk));
 
                 if (!sendChunk && sentChunk) {
                     // have sent the chunk, but don't want it anymore

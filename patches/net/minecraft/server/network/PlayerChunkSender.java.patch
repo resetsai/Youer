@@ -12,7 +12,7 @@
          }
      }
  
-@@ -74,9 +_,19 @@
+@@ -74,9 +_,20 @@
      }
  
      public static void sendChunk(ServerGamePacketListenerImpl p_295237_, ServerLevel p_294963_, LevelChunk p_295144_) {
@@ -24,7 +24,8 @@
 +        if (io.papermc.paper.event.packet.PlayerChunkLoadEvent.getHandlerList().getRegisteredListeners().length > 0) {
 +            var receiver = p_295237_.player;
 +            new io.papermc.paper.event.packet.PlayerChunkLoadEvent(p_295144_.youer$getBukkitChunk(), receiver.getBukkitEntity()).callEvent();
-+            if (p_295237_.player != receiver || receiver.serverLevel() != p_294963_ || receiver.isRemoved()) return;
++            if (p_295237_.player != receiver || receiver.serverLevel() != p_294963_ || receiver.isRemoved()
++                    || !receiver.getBukkitEntity().isChunkSent(p_295144_.getPos().toLong())) return;
 +        }
 +        // Paper end - PlayerChunkLoadEvent
          ChunkPos chunkpos = p_295144_.getPos();
