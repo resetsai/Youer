@@ -463,6 +463,18 @@ public final class ChunkEntitySlices {
         private BasicEntityList<Entity>[] entitiesBySection;
         private int count;
 
+        // Vanilla includes four blocks below the box for tall entities.
+        // Moonrise also searches above it. Keep both when a mod raises the radius.
+        private int minQuerySection(final AABB box, final double radius) {
+            if (radius > EntityLookup.SPARSE_QUERY_RADIUS) return this.slices.minSection;
+            return Mth.clamp(Mth.floor(box.minY - Math.max(4.0, radius)) >> 4, this.slices.minSection, this.slices.maxSection);
+        }
+
+        private int maxQuerySection(final AABB box, final double radius) {
+            if (radius > EntityLookup.SPARSE_QUERY_RADIUS) return this.slices.maxSection;
+            return Mth.clamp(Mth.floor(box.maxY + radius) >> 4, this.slices.minSection, this.slices.maxSection);
+        }
+
         public EntityCollectionBySection(final ChunkEntitySlices slices) {
             this.slices = slices;
         }
@@ -506,10 +518,9 @@ public final class ChunkEntitySlices {
             }
 
             final int minSection = this.slices.minSection;
-            final int maxSection = this.slices.maxSection;
-
-            final int min = Mth.clamp(Mth.floor(box.minY - 2.0) >> 4, minSection, maxSection);
-            final int max = Mth.clamp(Mth.floor(box.maxY + 2.0) >> 4, minSection, maxSection);
+            final double radius = this.slices.world.getMaxEntityRadius();
+            final int min = this.minQuerySection(box, radius);
+            final int max = this.maxQuerySection(box, radius);
 
             final BasicEntityList<Entity>[] entitiesBySection = this.entitiesBySection;
 
@@ -557,10 +568,9 @@ public final class ChunkEntitySlices {
             }
 
             final int minSection = this.slices.minSection;
-            final int maxSection = this.slices.maxSection;
-
-            final int min = Mth.clamp(Mth.floor(box.minY - 2.0) >> 4, minSection, maxSection);
-            final int max = Mth.clamp(Mth.floor(box.maxY + 2.0) >> 4, minSection, maxSection);
+            final double radius = this.slices.world.getMaxEntityRadius();
+            final int min = this.minQuerySection(box, radius);
+            final int max = this.maxQuerySection(box, radius);
 
             final BasicEntityList<Entity>[] entitiesBySection = this.entitiesBySection;
 
@@ -601,10 +611,9 @@ public final class ChunkEntitySlices {
             }
 
             final int minSection = this.slices.minSection;
-            final int maxSection = this.slices.maxSection;
-
-            final int min = Mth.clamp(Mth.floor(box.minY - 2.0) >> 4, minSection, maxSection);
-            final int max = Mth.clamp(Mth.floor(box.maxY + 2.0) >> 4, minSection, maxSection);
+            final double radius = this.slices.world.getMaxEntityRadius();
+            final int min = this.minQuerySection(box, radius);
+            final int max = this.maxQuerySection(box, radius);
 
             final BasicEntityList<Entity>[] entitiesBySection = this.entitiesBySection;
 
@@ -652,10 +661,9 @@ public final class ChunkEntitySlices {
             }
 
             final int minSection = this.slices.minSection;
-            final int maxSection = this.slices.maxSection;
-
-            final int min = Mth.clamp(Mth.floor(box.minY - 2.0) >> 4, minSection, maxSection);
-            final int max = Mth.clamp(Mth.floor(box.maxY + 2.0) >> 4, minSection, maxSection);
+            final double radius = this.slices.world.getMaxEntityRadius();
+            final int min = this.minQuerySection(box, radius);
+            final int max = this.maxQuerySection(box, radius);
 
             final BasicEntityList<Entity>[] entitiesBySection = this.entitiesBySection;
 

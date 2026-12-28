@@ -3154,6 +3154,7 @@ public final class ProbeMod {
             newActor |= entry == replacement;
         }
         if (!oldActor || !newActor) throw new AssertionError("Lost actor across snapshot invalidation");
+        IndexTest.sparse(level, replacement);
         replacement.discard();
         if (lookup.getAll() == after) throw new AssertionError("Snapshot not invalidated on removal");
         alone = null;

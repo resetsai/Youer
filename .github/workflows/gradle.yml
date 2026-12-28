@@ -54,9 +54,9 @@ jobs:
       id: select
       env:
         SUITE: >-
-          ${{ (github.event_name == 'push' && github.event.before == 'bc764b63f5e38b90e698ec722a05a87784eb57b8' && contains(github.event.head_commit.message, 'Verify-Server: ephemeral')) && 'integration' || inputs.suite || 'build' }}
+          ${{ (github.event_name == 'push' && github.event.before == '216c45d30bfa1451c51248ce1412f6fa82c84d56' && contains(github.event.head_commit.message, 'Verify-Server: ephemeral')) && 'integration' || inputs.suite || 'build' }}
         ACCEPT_EULA: >-
-          ${{ (github.event_name == 'push' && github.event.before == 'bc764b63f5e38b90e698ec722a05a87784eb57b8' && contains(github.event.head_commit.message, 'Verify-Server: ephemeral')) || inputs.accept_eula }}
+          ${{ (github.event_name == 'push' && github.event.before == '216c45d30bfa1451c51248ce1412f6fa82c84d56' && contains(github.event.head_commit.message, 'Verify-Server: ephemeral')) || inputs.accept_eula }}
       run: |
         python3 - <<'PY'
         import json
@@ -243,6 +243,27 @@ jobs:
       run: |
         python3 .github/scripts/test_chunk_server.py --accept-eula --releases --legacy "$RUNNER_TEMP/original" projects/youer/build/libs/*-server.jar projects/youer/build/probe/ChunkProbe.jar
 
+    - name: Fetch control bc764b63 for the entity radius regression
+      if: matrix.suite == 'compatibility' && github.event_name == 'push' && github.event.before == '216c45d30bfa1451c51248ce1412f6fa82c84d56'
+      uses: actions/download-artifact@v5
+      with:
+        name: Youer-1.21.1-server
+        github-token: ${{ github.token }}
+        run-id: 52324949610
+        path: ${{ runner.temp }}/control
+
+    - name: Verify that the new entity radius assertion detects the previous behavior
+      if: matrix.suite == 'compatibility' && github.event_name == 'push' && github.event.before == '216c45d30bfa1451c51248ce1412f6fa82c84d56'
+      timeout-minutes: 12
+      shell: bash
+      run: |
+        log="$RUNNER_TEMP/control.log"
+        if python3 .github/scripts/test_chunk_server.py --accept-eula --releases --legacy "$RUNNER_TEMP/original" "$RUNNER_TEMP"/control/*-server.jar projects/youer/build/probe/ChunkProbe.jar > "$log" 2>&1; then
+          echo "The old server also passed this test"
+          exit 1
+        fi
+        grep -F 'CHUNK_PROBE ENTITY_RADIUS tall=false wide=false' "$log" || { tail -n 150 "$log"; exit 1; }
+
     - name: Check a modded NeoForge desktop client and both servers on loopback
       if: matrix.suite == 'client'
       timeout-minutes: 50
@@ -348,19 +369,19 @@ jobs:
           --youer projects/youer/build/libs/*-server.jar --fixtures projects/youer/build/benchmark \
           --baseline "$RUNNER_TEMP/$BASELINE" --pairs 8
 
-    - name: Fetch pinned Youer control bc764b63
+    - name: Fetch pinned Youer control 216c45d3
       if: matrix.suite == 'pair-players'
       uses: actions/download-artifact@v5
       with:
         name: Youer-1.21.1-server
         github-token: ${{ github.token }}
-        run-id: 52324949610
+        run-id: 52325325444
         path: ${{ runner.temp }}/control
 
     - name: Compare players on alternating JVMs
       if: matrix.suite == 'pair-players'
       env:
-        CONTROL_SHA: bc764b63f5e38b90e698ec722a05a87784eb57b8
+        CONTROL_SHA: 216c45d30bfa1451c51248ce1412f6fa82c84d56
       timeout-minutes: 115
       run: |
         python3 -u .github/scripts/check_players.py --drivers bukkit --accept-eula \

@@ -108,6 +108,57 @@ final class IndexTest {
         if (!candidates.equals(List.of(right, overlap))) throw new AssertionError("Limited entity lookup");
     }
 
+    private static void radius(ServerLevel level, ChunkPos source) {
+        double x = source.getMaxBlockX() + 0.875, y = 127.875, z = source.getMinBlockZ() + 0.125;
+        var stand = new ArmorStand(level, x, y, z);
+        if (!level.addFreshEntity(stand)) throw new AssertionError("Missing wide entity");
+        try {
+            // Its feet are in the section below the query. Vanilla scans four
+            // blocks downwards even before any mod registers a larger radius.
+            stand.setBoundingBox(new AABB(x - 0.5, y, z - 0.5, x + 0.5, y + 2.7, z + 0.5));
+            var top = new AABB(x, y + 2.3, z, x + 0.1, y + 2.5, z + 0.1);
+            boolean tall = level.getEntities((Entity)null, top, e -> e == stand).equals(List.of(stand));
+
+            double radius = 6.25;
+            level.increaseMaxEntityRadius(radius);
+            stand.setBoundingBox(new AABB(x - radius, y - radius, z - radius, x + radius, y + radius, z + radius));
+            // All three faces cross a section boundary. Rounding the radius
+            // down before expanding the query must not lose this entity.
+            var corner = new AABB(x + 6.15, y + 6.15, z - 6.2, x + 6.2, y + 6.2, z - 6.15);
+            boolean wide = level.getEntities((Entity)null, corner, e -> e == stand).equals(List.of(stand));
+            System.out.println("CHUNK_PROBE ENTITY_RADIUS tall=" + tall + " wide=" + wide);
+            if (!tall || !wide || !level.getEntitiesOfClass(ArmorStand.class, corner, e -> e == stand).equals(List.of(stand))) {
+                throw new AssertionError("Lost entity across section boundary");
+            }
+            List<ArmorStand> result = new ArrayList<>();
+            level.getEntities(EntityType.ARMOR_STAND, corner, e -> e == stand, result, 0);
+            if (!result.isEmpty()) throw new AssertionError("Zero query limit");
+            level.getEntities(EntityType.ARMOR_STAND, corner, e -> e == stand, result, 1);
+            level.getEntities(EntityType.ARMOR_STAND, corner, e -> e == stand, result, 1);
+            if (!result.equals(List.of(stand))) throw new AssertionError("Bounded type query");
+            if (!level.getEntities(stand, corner, e -> e == stand).isEmpty()
+                    || !level.getEntities((Entity)null, corner.move(0.25, 0, 0), e -> e == stand).isEmpty()) {
+                throw new AssertionError("Broad phase leaked into exact intersection");
+            }
+        } finally {
+            stand.discard();
+        }
+    }
+
+    static void sparse(ServerLevel level, Entity entity) {
+        // This is a separate disposable world. A huge registered radius must
+        // cost at most a traversal of the populated regions.
+        level.increaseMaxEntityRadius(8192.5);
+        var box = entity.getBoundingBox().inflate(0.1);
+        if (!level.getEntities((Entity)null, box, e -> e == entity).equals(List.of(entity))) {
+            throw new AssertionError("Missing entity in sparse query");
+        }
+        List<Entity> seen = new ArrayList<>();
+        var lookup = ((ChunkSystemServerLevel)(Object)level).moonrise$getEntityLookup();
+        lookup.getEntities(Entity.class, null, box, seen, e -> e == entity, 1);
+        if (!seen.equals(List.of(entity))) throw new AssertionError("Sparse query limit");
+    }
+
     private static void removeOnMove(ServerLevel level, ChunkPos source) {
         var stand = new ArmorStand(level, source.getMinBlockX() + 3.5, 65, source.getMinBlockZ() + 5.5);
         if (!level.addFreshEntity(stand)) throw new AssertionError("Missing section move fixture");
@@ -151,6 +202,7 @@ final class IndexTest {
 
     static void verify(ServerLevel level, ChunkPos source) {
         removeOnMove(level, source);
+        radius(level, source);
         activation(level);
         var slices = empty(level);
         var stand = new ArmorStand(level, 5.5, 65.0, 3.5);

@@ -639,11 +639,38 @@ public abstract class EntityLookup implements LevelEntityGetter<Entity> {
         return slices;
     }
 
+    // A mod can raise this world's search radius without an upper bound.
+    // Beyond eight regions in each direction, walk populated regions only.
+    static final double SPARSE_QUERY_RADIUS = 8.0 * 16.0 * REGION_SIZE;
+
+    private void queryLoadedRegions(final Predicate<ChunkEntitySlices> stop) {
+        final var keys = new it.unimi.dsi.fastutil.longs.LongArrayList(this.regions.size());
+        // Retain signed Z then signed X order for predicates and limited results.
+        this.regions.forEachKey(key -> keys.add(key ^ 0x80000000L));
+        java.util.Arrays.sort(keys.elements(), 0, keys.size());
+        for (int i = 0; i < keys.size(); ++i) {
+            final ChunkSlicesRegion region = this.regions.get(keys.getLong(i) ^ 0x80000000L);
+            if (region == null) continue;
+            for (int idx = 0; idx < REGION_SIZE * REGION_SIZE; ++idx) {
+                final ChunkEntitySlices chunk = region.get(idx);
+                if (chunk != null && chunk.status.isOrAfter(FullChunkStatus.FULL) && stop.test(chunk)) return;
+            }
+        }
+    }
+
     public void getEntitiesWithoutDragonParts(final Entity except, final AABB box, final List<Entity> into, final Predicate<? super Entity> predicate) {
-        final int minChunkX = (Mth.floor(box.minX) - 2) >> 4;
-        final int minChunkZ = (Mth.floor(box.minZ) - 2) >> 4;
-        final int maxChunkX = (Mth.floor(box.maxX) + 2) >> 4;
-        final int maxChunkZ = (Mth.floor(box.maxZ) + 2) >> 4;
+        final double radius = this.world.getMaxEntityRadius();
+        if (radius > SPARSE_QUERY_RADIUS) {
+            this.queryLoadedRegions(chunk -> {
+                chunk.getEntitiesWithoutDragonParts(except, box, into, predicate);
+                return false;
+            });
+            return;
+        }
+        final int minChunkX = Mth.floor(box.minX - radius) >> 4;
+        final int minChunkZ = Mth.floor(box.minZ - radius) >> 4;
+        final int maxChunkX = Mth.floor(box.maxX + radius) >> 4;
+        final int maxChunkZ = Mth.floor(box.maxZ + radius) >> 4;
 
         final int minRegionX = minChunkX >> REGION_SHIFT;
         final int minRegionZ = minChunkZ >> REGION_SHIFT;
@@ -679,10 +706,18 @@ public abstract class EntityLookup implements LevelEntityGetter<Entity> {
     }
 
     public void getEntities(final Entity except, final AABB box, final List<Entity> into, final Predicate<? super Entity> predicate) {
-        final int minChunkX = (Mth.floor(box.minX) - 2) >> 4;
-        final int minChunkZ = (Mth.floor(box.minZ) - 2) >> 4;
-        final int maxChunkX = (Mth.floor(box.maxX) + 2) >> 4;
-        final int maxChunkZ = (Mth.floor(box.maxZ) + 2) >> 4;
+        final double radius = this.world.getMaxEntityRadius();
+        if (radius > SPARSE_QUERY_RADIUS) {
+            this.queryLoadedRegions(chunk -> {
+                chunk.getEntities(except, box, into, predicate);
+                return false;
+            });
+            return;
+        }
+        final int minChunkX = Mth.floor(box.minX - radius) >> 4;
+        final int minChunkZ = Mth.floor(box.minZ - radius) >> 4;
+        final int maxChunkX = Mth.floor(box.maxX + radius) >> 4;
+        final int maxChunkZ = Mth.floor(box.maxZ + radius) >> 4;
 
         final int minRegionX = minChunkX >> REGION_SHIFT;
         final int minRegionZ = minChunkZ >> REGION_SHIFT;
@@ -718,10 +753,18 @@ public abstract class EntityLookup implements LevelEntityGetter<Entity> {
     }
 
     public void getHardCollidingEntities(final Entity except, final AABB box, final List<Entity> into, final Predicate<? super Entity> predicate) {
-        final int minChunkX = (Mth.floor(box.minX) - 2) >> 4;
-        final int minChunkZ = (Mth.floor(box.minZ) - 2) >> 4;
-        final int maxChunkX = (Mth.floor(box.maxX) + 2) >> 4;
-        final int maxChunkZ = (Mth.floor(box.maxZ) + 2) >> 4;
+        final double radius = this.world.getMaxEntityRadius();
+        if (radius > SPARSE_QUERY_RADIUS) {
+            this.queryLoadedRegions(chunk -> {
+                chunk.getHardCollidingEntities(except, box, into, predicate);
+                return false;
+            });
+            return;
+        }
+        final int minChunkX = Mth.floor(box.minX - radius) >> 4;
+        final int minChunkZ = Mth.floor(box.minZ - radius) >> 4;
+        final int maxChunkX = Mth.floor(box.maxX + radius) >> 4;
+        final int maxChunkZ = Mth.floor(box.maxZ + radius) >> 4;
 
         final int minRegionX = minChunkX >> REGION_SHIFT;
         final int minRegionZ = minChunkZ >> REGION_SHIFT;
@@ -758,10 +801,18 @@ public abstract class EntityLookup implements LevelEntityGetter<Entity> {
 
     public <T extends Entity> void getEntities(final EntityType<?> type, final AABB box, final List<? super T> into,
                                                final Predicate<? super T> predicate) {
-        final int minChunkX = (Mth.floor(box.minX) - 2) >> 4;
-        final int minChunkZ = (Mth.floor(box.minZ) - 2) >> 4;
-        final int maxChunkX = (Mth.floor(box.maxX) + 2) >> 4;
-        final int maxChunkZ = (Mth.floor(box.maxZ) + 2) >> 4;
+        final double radius = this.world.getMaxEntityRadius();
+        if (radius > SPARSE_QUERY_RADIUS) {
+            this.queryLoadedRegions(chunk -> {
+                chunk.getEntities(type, box, (List)into, (Predicate)predicate);
+                return false;
+            });
+            return;
+        }
+        final int minChunkX = Mth.floor(box.minX - radius) >> 4;
+        final int minChunkZ = Mth.floor(box.minZ - radius) >> 4;
+        final int maxChunkX = Mth.floor(box.maxX + radius) >> 4;
+        final int maxChunkZ = Mth.floor(box.maxZ + radius) >> 4;
 
         final int minRegionX = minChunkX >> REGION_SHIFT;
         final int minRegionZ = minChunkZ >> REGION_SHIFT;
@@ -798,10 +849,18 @@ public abstract class EntityLookup implements LevelEntityGetter<Entity> {
 
     public <T extends Entity> void getEntities(final Class<? extends T> clazz, final Entity except, final AABB box, final List<? super T> into,
                                                final Predicate<? super T> predicate) {
-        final int minChunkX = (Mth.floor(box.minX) - 2) >> 4;
-        final int minChunkZ = (Mth.floor(box.minZ) - 2) >> 4;
-        final int maxChunkX = (Mth.floor(box.maxX) + 2) >> 4;
-        final int maxChunkZ = (Mth.floor(box.maxZ) + 2) >> 4;
+        final double radius = this.world.getMaxEntityRadius();
+        if (radius > SPARSE_QUERY_RADIUS) {
+            this.queryLoadedRegions(chunk -> {
+                chunk.getEntities(clazz, except, box, into, predicate);
+                return false;
+            });
+            return;
+        }
+        final int minChunkX = Mth.floor(box.minX - radius) >> 4;
+        final int minChunkZ = Mth.floor(box.minZ - radius) >> 4;
+        final int maxChunkX = Mth.floor(box.maxX + radius) >> 4;
+        final int maxChunkZ = Mth.floor(box.maxZ + radius) >> 4;
 
         final int minRegionX = minChunkX >> REGION_SHIFT;
         final int minRegionZ = minChunkZ >> REGION_SHIFT;
@@ -840,10 +899,15 @@ public abstract class EntityLookup implements LevelEntityGetter<Entity> {
 
     public void getEntitiesWithoutDragonParts(final Entity except, final AABB box, final List<Entity> into, final Predicate<? super Entity> predicate,
                                               final int maxCount) {
-        final int minChunkX = (Mth.floor(box.minX) - 2) >> 4;
-        final int minChunkZ = (Mth.floor(box.minZ) - 2) >> 4;
-        final int maxChunkX = (Mth.floor(box.maxX) + 2) >> 4;
-        final int maxChunkZ = (Mth.floor(box.maxZ) + 2) >> 4;
+        final double radius = this.world.getMaxEntityRadius();
+        if (radius > SPARSE_QUERY_RADIUS) {
+            this.queryLoadedRegions(chunk -> chunk.getEntitiesWithoutDragonParts(except, box, into, predicate, maxCount));
+            return;
+        }
+        final int minChunkX = Mth.floor(box.minX - radius) >> 4;
+        final int minChunkZ = Mth.floor(box.minZ - radius) >> 4;
+        final int maxChunkX = Mth.floor(box.maxX + radius) >> 4;
+        final int maxChunkZ = Mth.floor(box.maxZ + radius) >> 4;
 
         final int minRegionX = minChunkX >> REGION_SHIFT;
         final int minRegionZ = minChunkZ >> REGION_SHIFT;
@@ -882,10 +946,15 @@ public abstract class EntityLookup implements LevelEntityGetter<Entity> {
 
     public void getEntities(final Entity except, final AABB box, final List<Entity> into, final Predicate<? super Entity> predicate,
                             final int maxCount) {
-        final int minChunkX = (Mth.floor(box.minX) - 2) >> 4;
-        final int minChunkZ = (Mth.floor(box.minZ) - 2) >> 4;
-        final int maxChunkX = (Mth.floor(box.maxX) + 2) >> 4;
-        final int maxChunkZ = (Mth.floor(box.maxZ) + 2) >> 4;
+        final double radius = this.world.getMaxEntityRadius();
+        if (radius > SPARSE_QUERY_RADIUS) {
+            this.queryLoadedRegions(chunk -> chunk.getEntities(except, box, into, predicate, maxCount));
+            return;
+        }
+        final int minChunkX = Mth.floor(box.minX - radius) >> 4;
+        final int minChunkZ = Mth.floor(box.minZ - radius) >> 4;
+        final int maxChunkX = Mth.floor(box.maxX + radius) >> 4;
+        final int maxChunkZ = Mth.floor(box.maxZ + radius) >> 4;
 
         final int minRegionX = minChunkX >> REGION_SHIFT;
         final int minRegionZ = minChunkZ >> REGION_SHIFT;
@@ -924,10 +993,15 @@ public abstract class EntityLookup implements LevelEntityGetter<Entity> {
 
     public <T extends Entity> void getEntities(final EntityType<?> type, final AABB box, final List<? super T> into,
                                                final Predicate<? super T> predicate, final int maxCount) {
-        final int minChunkX = (Mth.floor(box.minX) - 2) >> 4;
-        final int minChunkZ = (Mth.floor(box.minZ) - 2) >> 4;
-        final int maxChunkX = (Mth.floor(box.maxX) + 2) >> 4;
-        final int maxChunkZ = (Mth.floor(box.maxZ) + 2) >> 4;
+        final double radius = this.world.getMaxEntityRadius();
+        if (radius > SPARSE_QUERY_RADIUS) {
+            this.queryLoadedRegions(chunk -> chunk.getEntities(type, box, (List)into, (Predicate)predicate, maxCount));
+            return;
+        }
+        final int minChunkX = Mth.floor(box.minX - radius) >> 4;
+        final int minChunkZ = Mth.floor(box.minZ - radius) >> 4;
+        final int maxChunkX = Mth.floor(box.maxX + radius) >> 4;
+        final int maxChunkZ = Mth.floor(box.maxZ + radius) >> 4;
 
         final int minRegionX = minChunkX >> REGION_SHIFT;
         final int minRegionZ = minChunkZ >> REGION_SHIFT;
@@ -966,10 +1040,15 @@ public abstract class EntityLookup implements LevelEntityGetter<Entity> {
 
     public <T extends Entity> void getEntities(final Class<? extends T> clazz, final Entity except, final AABB box, final List<? super T> into,
                                                final Predicate<? super T> predicate, final int maxCount) {
-        final int minChunkX = (Mth.floor(box.minX) - 2) >> 4;
-        final int minChunkZ = (Mth.floor(box.minZ) - 2) >> 4;
-        final int maxChunkX = (Mth.floor(box.maxX) + 2) >> 4;
-        final int maxChunkZ = (Mth.floor(box.maxZ) + 2) >> 4;
+        final double radius = this.world.getMaxEntityRadius();
+        if (radius > SPARSE_QUERY_RADIUS) {
+            this.queryLoadedRegions(chunk -> chunk.getEntities(clazz, except, box, into, predicate, maxCount));
+            return;
+        }
+        final int minChunkX = Mth.floor(box.minX - radius) >> 4;
+        final int minChunkZ = Mth.floor(box.minZ - radius) >> 4;
+        final int maxChunkX = Mth.floor(box.maxX + radius) >> 4;
+        final int maxChunkZ = Mth.floor(box.maxZ + radius) >> 4;
 
         final int minRegionX = minChunkX >> REGION_SHIFT;
         final int minRegionZ = minChunkZ >> REGION_SHIFT;
