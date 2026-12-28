@@ -251,6 +251,30 @@ def main():
     if failures:
         raise SystemExit(f"Terrain checks failed: {failures}")
 
+    # Keep a taller data-pack dimension separate from all timing and digest worlds.
+    for flavor in ("neoforge", "youer"):
+        with tempfile.TemporaryDirectory(prefix="youer-height-") as directory:
+            root = Path(directory) / "server"
+            launch, _ = install(root, flavor, "neo", args)
+            pack = root / "workload/datapacks/heights"
+            definitions = pack / "data/minecraft/dimension_type"
+            definitions.mkdir(parents=True)
+            (pack / "pack.mcmeta").write_text(json.dumps({"pack": {"pack_format": 48, "description": "Height check"}}))
+            dimension = {
+                "min_y": -128, "height": 512, "logical_height": 512, "ambient_light": 0.0,
+                "bed_works": True, "coordinate_scale": 1.0, "effects": "minecraft:overworld",
+                "has_ceiling": False, "has_raids": True, "has_skylight": True,
+                "infiniburn": "#minecraft:infiniburn_overworld", "monster_spawn_block_light_limit": 0,
+                "monster_spawn_light_level": {"type": "minecraft:uniform", "min_inclusive": 0, "max_inclusive": 7},
+                "natural": True, "piglin_safe": False, "respawn_anchor_works": False, "ultrawarm": False,
+            }
+            (definitions / "overworld.json").write_text(json.dumps(dimension))
+            for phase in ("height-write", "height-read"):
+                if run(root, launch, flavor, phase, args, terrain=True) != ["-128 384 32"]:
+                    raise AssertionError(f"Height test failed on {flavor} {phase}")
+            summary[flavor]["height_restart"] = dict(min_y=-128, height=512, sections=32)
+            (out / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
+
 
 if __name__ == "__main__":
     main()

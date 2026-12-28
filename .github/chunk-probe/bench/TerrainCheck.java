@@ -407,9 +407,51 @@ final class TerrainCheck {
         }
     }
 
+    private void checkHeight(ServerLevel level) throws Exception {
+        final int min = -128, max = 384;
+        if (level.dimensionType().minY() != min || level.dimensionType().height() != max - min
+                || level.getMinBuildHeight() != min || level.getMaxBuildHeight() != max
+                || level.getHeight() != max - min || level.getSectionsCount() != 32
+                || level.getMinSection() != -8 || level.getMaxSection() != 24) {
+            throw new AssertionError("Wrong custom level bounds " + level.getMinBuildHeight() + ".." + level.getMaxBuildHeight());
+        }
+        var chunk = level.getChunk(-2, 3);
+        if (chunk.getSections().length != 32) throw new AssertionError("Wrong section array size");
+        for (int y = min - 17; y <= max + 17; ++y) {
+            var pos = new BlockPos(-29, y, 50);
+            int index = (y >> 4) + 8;
+            boolean outside = y < min || y >= max;
+            if (level.isOutsideBuildHeight(y) != outside || level.isOutsideBuildHeight(pos) != outside
+                    || level.getSectionIndex(y) != index || chunk.getSectionIndex(y) != index
+                    || level.getSectionIndexFromSectionY(y >> 4) != index
+                    || level.getSectionYFromSectionIndex(index) != (y >> 4)) {
+                throw new AssertionError("Wrong vertical section mapping at " + pos);
+            }
+            if (outside && (!level.getBlockState(pos).is(net.minecraft.world.level.block.Blocks.VOID_AIR)
+                    || !level.getFluidState(pos).isEmpty())) throw new AssertionError("Wrong outside state " + pos);
+        }
+        for (int y : new int[]{min, max - 1}) {
+            var pos = new BlockPos(-29, y, 50);
+            var expected = y == min ? net.minecraft.world.level.block.Blocks.EMERALD_BLOCK
+                    : net.minecraft.world.level.block.Blocks.LAPIS_BLOCK;
+            if ("height-write".equals(phase)) level.setBlock(pos, expected.defaultBlockState(), 18);
+            if (!level.getBlockState(pos).is(expected) || !chunk.getBlockState(pos).is(expected)) {
+                throw new AssertionError("Lost height marker " + pos);
+            }
+        }
+        Files.writeString(Path.of(phase + ".tsv"), "-128 384 32\n");
+        System.out.println("TERRAIN PASS " + phase + " bounds=-128..384 sections=32");
+        done = true;
+        level.getServer().halt(false);
+    }
+
     void tick(ServerLevel level, MethodHandle future, Runnable publish) {
         if (done || wait-- > 0) return;
         try {
+            if (phase.startsWith("height-")) {
+                checkHeight(level);
+                return;
+            }
             var source = level.getChunkSource();
             if (stage == null) {
                 if (index == CENTERS.length) {

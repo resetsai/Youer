@@ -50,6 +50,7 @@
     "fast_palette.PalettedContainer$DataMixin",
     "fast_palette.PalettedContainerMixin",
     "fast_palette.SingleValuePaletteMixin",
+    "getblock.LevelMixin",
     "starlight.blockstate.BlockStateBaseMixin",
     "starlight.chunk.ChunkAccessMixin",
     "starlight.chunk.EmptyLevelChunkMixin",
