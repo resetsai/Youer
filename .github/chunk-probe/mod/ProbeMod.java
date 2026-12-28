@@ -2313,7 +2313,7 @@ public final class ProbeMod {
                 if (observed.size() == 1) {
                     // Evict the same coordinate slots while the first callback
                     // is still using its position and change the next shape.
-                    fluid.visit(level, at.offset(16, 0, 0));
+                    fluid.visit(level, at.offset(8, 5, 2)); // 8 + 5 * 400 + 2 * 20 = 2048
                     level.setBlock(expected.get(1).below(), stone, 18);
                 }
             };

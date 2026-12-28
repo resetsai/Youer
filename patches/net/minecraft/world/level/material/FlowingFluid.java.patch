@@ -89,7 +89,7 @@
 +        BlockPos blockpos1 = neighbors.offset(p_76037_, Direction.UP);
          BlockState blockstate2 = p_256464_.getBlockState(blockpos1);
          FluidState fluidstate2 = blockstate2.getFluidState();
-@@ -194,36 +_,59 @@
+@@ -194,36 +_,61 @@
      }
  
 -    private boolean canPassThroughWall(Direction p_76062_, BlockGetter p_76063_, BlockPos p_76064_, BlockState p_76065_, BlockPos p_76066_, BlockState p_76067_) {
@@ -132,7 +132,7 @@
 +        private final BlockState[] from = new BlockState[SIZE];
 +        private final BlockState[] to = new BlockState[SIZE];
 +        private final byte[] results = new byte[SIZE];
-+        private final BlockPos[] positions = new BlockPos[16 * 16 * 4];
++        private final BlockPos[] positions = new BlockPos[2048];
 +
 +        // Nearby evaluations overlap. Only immutable coordinates are shared,
 +        // never states or callback results. A reentrant hook can evict a slot
@@ -146,7 +146,9 @@
 +            int x = pos.getX() + direction.getStepX();
 +            int y = pos.getY() + direction.getStepY();
 +            int z = pos.getZ() + direction.getStepZ();
-+            int index = (x & 15) | ((z & 15) << 4) | ((y & 3) << 8);
++            // A 16x16 pool checks two more positions on each edge. Use
++            // consecutive slots over a 20x20x5 window, even at negative XYZ.
++            int index = (x + 20 * z + 400 * y) & (positions.length - 1);
 +            BlockPos previous = positions[index];
 +            if (previous != null && previous.getX() == x && previous.getY() == y && previous.getZ() == z) return previous;
 +            return positions[index] = new BlockPos(x, y, z);
