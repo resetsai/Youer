@@ -313,7 +313,11 @@ public final class ChunkLoadTask extends ChunkProgressionTask {
                 return new TaskResult<>(null, throwable);
             }
             if (data == null) {
-                return new TaskResult<>(this.getEmptyChunk(), null);
+                try {
+                    return new TaskResult<>(this.getEmptyChunk(), null);
+                } catch (final Throwable failure) {
+                    return new TaskResult<>(null, failure);
+                }
             }
 
             // Construction and observable callbacks always run on the server thread.
@@ -342,7 +346,10 @@ public final class ChunkLoadTask extends ChunkProgressionTask {
                 // run converters
                 final CompoundTag converted = this.world.getChunkSource().chunkMap.upgradeChunkTag(data, new ChunkPos(this.chunkX, this.chunkZ));
 
-                return new TaskResult<>(converted == null ? null : SectionPalettes.prepare(converted), null);
+                if (converted == null) {
+                    throw new IllegalStateException("Data upgrade discarded terrain at " + this.chunkX + "," + this.chunkZ);
+                }
+                return new TaskResult<>(SectionPalettes.prepare(converted), null);
             } catch (final Throwable thr2) {
                 // A failed read must never become an empty terrain generation request.
                 return new TaskResult<>(null, thr2);

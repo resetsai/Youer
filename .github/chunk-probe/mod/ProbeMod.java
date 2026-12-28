@@ -1350,7 +1350,7 @@ public final class ProbeMod {
         var root = new CompoundTag();
         var list = new net.minecraft.nbt.ListTag();
         root.put("sections", list);
-        for (int i = 0; i < 4; ++i) {
+        for (int i = 0; i < 5; ++i) {
             var section = new CompoundTag();
             section.putByte("Y", (byte)-3); // Repeated coordinates must not share storage.
             section.put("block_states", palette.copy());
@@ -1360,8 +1360,7 @@ public final class ProbeMod {
         try (var outer = prepared.enter()) {
             var first = list.getCompound(0).getCompound("block_states");
             var original = first.getLongArray("data");
-            long[] owned = SectionPalettes.copyForLoad(original, bits);
-            if (owned == original || !java.util.Arrays.equals(original, owned)) throw new AssertionError("Prepared alias");
+            long[] owned = original.clone();
             try (var nested = SectionPalettes.prepare(root.copy()).enter()) {
                 var other = nested.root().getList("sections", 10).getCompound(0).getCompound("block_states");
                 var decoded = SectionPalettes.blocks(other);
@@ -1397,6 +1396,18 @@ public final class ProbeMod {
             var stable = SectionPalettes.blocks(fourth);
             java.util.Arrays.fill(fourth.getLongArray("data"), -1L);
             if (stable.get(0, 0, 0) != Block.BLOCK_STATE_REGISTRY.byId(0)) throw new AssertionError("Mutable event alias");
+            stable.count((state, count) -> {});
+            var fifth = list.getCompound(4).getCompound("block_states");
+            var both = SectionPalettes.blocks(fifth);
+            java.util.Arrays.fill(fifth.getLongArray("data"), 0L);
+            for (int i = 1; i < size; ++i) {
+                both.getAndSet(i & 15, i >>> 8, (i >>> 4) & 15, Block.BLOCK_STATE_REGISTRY.byId(0));
+            }
+            only.clear();
+            both.count(only::put);
+            if (only.size() != 1 || only.getOrDefault(Block.BLOCK_STATE_REGISTRY.byId(0), -1) != 4096) {
+                throw new AssertionError("Stale frequencies after identical source and container edits");
+            }
         }
         try {
             prepared.enter();

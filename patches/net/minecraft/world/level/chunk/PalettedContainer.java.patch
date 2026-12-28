@@ -1,6 +1,6 @@
 --- a/net/minecraft/world/level/chunk/PalettedContainer.java
 +++ b/net/minecraft/world/level/chunk/PalettedContainer.java
-@@ -190,6 +_,44 @@
+@@ -190,6 +_,43 @@
          }
      }
  
@@ -37,8 +37,7 @@
 +            }
 +        }
 +        // The source tag remains visible to ChunkDataEvent.Load.
-+        long[] owned = strategy == Strategy.SECTION_STATES
-+                ? com.mohistmc.youer.chunk.SectionPalettes.copyForLoad(raw, bits) : raw.clone();
++        long[] owned = raw.clone();
 +        return new PalettedContainer<>(ids, strategy, config, new SimpleBitStorage(bits, strategy.size(), owned), entries);
 +    }
 +

@@ -40,7 +40,7 @@ public final class SectionPalettes {
     // The existing worker that upgrades the root tag owns the input until
     // publication. Only primitive palette data crosses this boundary. Block
     // lookup, modded isEmpty/ticking checks and all load hooks stay on main.
-    private record Words(long[] source, long[] copy, int bits, int[] counts) {}
+    private record Words(long[] snapshot, int bits, int[] counts) {}
     private Prepared active;
 
     public static final class Prepared implements AutoCloseable {
@@ -48,7 +48,6 @@ public final class SectionPalettes {
         private final Words[] sections;
         private int cursor;
         private int size;
-        private Words pending;
         private Prepared outer;
         private boolean entered;
 
@@ -75,21 +74,6 @@ public final class SectionPalettes {
             if (cache.active != this) throw new IllegalStateException("Unbalanced palette read");
             cache.active = outer;
             outer = null;
-            pending = null;
-        }
-
-        // Match by backing-array identity, not section Y or palette name.
-        // Another serializer or a nested load can reorder or edit the NBT.
-        private long[] acquire(long[] raw, int bits) {
-            for (int i = cursor; i < size; ++i) {
-                Words candidate = sections[i];
-                if (candidate.source != raw) continue;
-                cursor = i + 1;
-                if (candidate.bits != bits || !java.util.Arrays.equals(raw, candidate.copy)) break;
-                pending = candidate;
-                return candidate.copy;
-            }
-            return raw.clone();
         }
     }
 
@@ -114,24 +98,22 @@ public final class SectionPalettes {
             // Count all IDs, including invalid ones. The original palette
             // lookup must report invalid IDs on the same thread as before.
             int[] counts = PaletteCounts.count(copy, bits, 4096);
-            result.sections[result.size++] = new Words(raw, copy, bits, counts);
+            result.sections[result.size++] = new Words(copy, bits, counts);
         }
         return result;
-    }
-
-    public static long[] copyForLoad(long[] raw, int bits) {
-        Prepared prepared = LOCAL.get().active;
-        return prepared == null ? raw.clone() : prepared.acquire(raw, bits);
     }
 
     public static int[] frequencies(long[] words, int bits, int size) {
         if (size == 4096) {
             Prepared active = LOCAL.get().active;
-            if (active != null) {
-                Words data = active.pending;
-                if (data != null && data.copy == words && data.bits == bits) {
-                    active.pending = null;
-                    if (java.util.Arrays.equals(data.source, words)) return data.counts;
+            if (active != null && active.cursor < active.size) {
+                // Both the exposed NBT and live storage may be edited, including
+                // identical edits to both. Compare against a private snapshot.
+                // Frequencies depend only on the integer lanes, so a reordered
+                // or nested call can consume a hit safely, or just miss the cache.
+                Words data = active.sections[active.cursor++];
+                if (data.bits == bits && java.util.Arrays.equals(data.snapshot, words)) {
+                    return data.counts;
                 }
             }
         }
