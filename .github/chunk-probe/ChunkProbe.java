@@ -421,7 +421,7 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
     private int trackerQuits;
 
     private void beginTracking() {
-        var stand = world.spawn(new Location(world, 142.5, -60, 138.5), ArmorStand.class,
+        var stand = world.spawn(new Location(world, 146.5, -60, 138.5), ArmorStand.class,
                 org.bukkit.event.entity.CreatureSpawnEvent.SpawnReason.CUSTOM, false, entity -> {
                     entity.setGravity(false);
                     entity.addScoreboardTag("probe-tracker-switch");
@@ -441,7 +441,7 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
 
     @EventHandler public void send(io.papermc.paper.event.packet.PlayerChunkLoadEvent event) {
         if (event.getPlayer().getName().startsWith("TrackCI") && event.getChunk().getWorld() == world
-                && event.getChunk().getX() == 8 && event.getChunk().getZ() == 8
+                && event.getChunk().getX() == 9 && event.getChunk().getZ() == 8
                 && observers.add(event.getPlayer()) && observers.size() == 3) {
             later(4, this::beginTracking);
         }
