@@ -6,7 +6,7 @@ import tempfile
 from pathlib import Path
 
 from benchmark_chunks import install, run
-from check_terrain import read_rows
+from check_terrain import diagnose, read_rows
 from server_artifacts import install_biomes
 
 
@@ -89,8 +89,20 @@ def main():
             difference["light"] = sum(other_light[key] != value for key, value in light.items())
             print("MODDED COMPARE", flavor, difference, "biome names", sorted(set(biomes) ^ set(other_biomes)),
                   "block names", sorted(set(blocks) ^ set(other_blocks)), flush=True)
-            if difference["biomes"] or difference["structures"] or difference["pieces"] or biomes != other_biomes:
-                errors.append(f"{flavor} divergent biomes or structures")
+            if any(difference[name] for name in ("biomes", "structures", "pieces", "postprocessing", "light")):
+                errors.append(f"{flavor} divergent terrain, structure or light data")
+            if biomes != other_biomes or blocks != other_blocks:
+                errors.append(f"{flavor} divergent mod registry entries")
+            if difference["blocks"]:
+                changed = [key for key, row in full.items() if row[0] != other[key][0]]
+                try:
+                    details = diagnose(out / "youer-states.gz", out / (flavor + "-states.gz"),
+                                       changed, flavor == "neoforge")
+                    print("MODDED BLOCK DETAILS", flavor, details, flush=True)
+                    if details["waterlogged_chests"]:
+                        errors.append(f"{flavor} unexpected chest positions {details['waterlogged_chests']}")
+                except (AssertionError, ValueError) as exc:
+                    errors.append(f"{flavor} {exc}")
     if errors:
         raise RuntimeError(errors)
 
