@@ -66,6 +66,82 @@ public final class AquiferCheck {
         System.out.println("AQUIFER PASS points=786432 ranks=3 ties=12");
     }
 
+    private static long candidate(int cx, int cy, int cz) {
+        int hash = cx * 457 + cy * 1063 + cz * 4999;
+        long x = 16L * cx + Math.floorMod(hash, 10);
+        long y = 12L * cy + Math.floorMod(hash >>> 8, 9);
+        long z = 16L * cz + Math.floorMod(hash >>> 16, 10);
+        return (x & 0x3ffffffL) << 38 | (z & 0x3ffffffL) << 12 | (y & 4095L);
+    }
+
+    private static final class Trace implements AquiferSearch.Source {
+        final AquiferSearch.Cells cells = new AquiferSearch.Cells(this);
+        final java.util.Set<Long> visited = new java.util.LinkedHashSet<>();
+        int count;
+        boolean fail, nested;
+
+        @Override public void sample(AquiferSearch into, int index, int x, int y, int z) {
+            if (index == 6 && nested) {
+                nested = false;
+                cells.get(x + 1, y + 3, z);
+            }
+            if (index == 8 && fail) {
+                fail = false;
+                throw new IllegalStateException("test failure");
+            }
+            long pos = candidate(x, y, z);
+            visited.add(pos);
+            ++count;
+            into.set(index, pos, (int)(pos >> 38), (int)(pos << 52 >> 52), (int)(pos << 26 >> 38));
+        }
+    }
+
+    private void compareCells(Trace trace, java.util.Set<Long> expected, int x, int y, int z) {
+        int gx = Math.floorDiv(x - 5, 16), gy = Math.floorDiv(y + 1, 12), gz = Math.floorDiv(z - 5, 16);
+        for (int i = 0; i < 12; ++i) {
+            points[i] = candidate(gx + i / 6, gy - 1 + i / 2 % 3, gz + i % 2);
+            if (expected != null) expected.add(points[i]);
+        }
+        reference(x, y, z);
+        var actual = trace.cells.get(gx, gy, gz);
+        actual.locate(x, y, z);
+        for (int k = 0; k < 3; ++k) {
+            if (selected[k] != actual.centre(k) || costs[k] != actual.distance(k)) {
+                throw new AssertionError("Wrong cached centre at " + x + " " + y + " " + z);
+            }
+        }
+    }
+
+    private void verifyCells() {
+        Trace trace = new Trace();
+        var expected = new java.util.LinkedHashSet<Long>();
+        int last = -1, changes = 0;
+        for (int ix = -4; ix < 0; ++ix) for (int iz = 0; iz < 4; ++iz) {
+            for (int y = 319; y >= -64; --y) for (int dx = 0; dx < 4; ++dx) for (int dz = 0; dz < 4; ++dz) {
+                int x = ix * 4 + dx, z = iz * 4 + dz;
+                int key = ((Math.floorDiv(y + 1, 12) + 10) << 2) | ((x - 5 >> 4) & 1) | (((z - 5 >> 4) & 1) << 1);
+                if (key != last) ++changes;
+                last = key;
+                compareCells(trace, expected, x, y, z);
+            }
+        }
+        if (!Arrays.equals(expected.toArray(), trace.visited.toArray()) || trace.count != 825 * 12 || changes != 14889) {
+            throw new AssertionError("Unexpected fill order or count " + changes + " " + trace.count);
+        }
+        trace.nested = true;
+        compareCells(trace, null, 29999972, -55, -29999972);
+        trace.fail = true;
+        try {
+            compareCells(trace, null, 29999972, 220, -29999972);
+            throw new AssertionError("Interrupted sample did not fail");
+        } catch (IllegalStateException expectedFailure) {
+            if (!"test failure".equals(expectedFailure.getMessage())) throw expectedFailure;
+        }
+        compareCells(trace, null, 29999972, -55, -29999972);
+        compareCells(trace, null, 29999972, 220, -29999972);
+        System.out.println("AQUIFER CELLS points=98304 previous=14889 cached=825 order=identical");
+    }
+
     private static volatile long sink;
     private double timed(boolean optimized, int seed, int run) {
         long sum = 0;
@@ -98,6 +174,7 @@ public final class AquiferCheck {
     public static void main(String[] args) {
         var check = new AquiferCheck();
         check.verify();
+        check.verifyCells();
         for (int run : new int[]{4, 16, 0}) check.compare(run);
     }
 

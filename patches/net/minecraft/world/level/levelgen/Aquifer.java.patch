@@ -1,6 +1,6 @@
 --- a/net/minecraft/world/level/levelgen/Aquifer.java
 +++ b/net/minecraft/world/level/levelgen/Aquifer.java
-@@ -136,7 +_,41 @@
+@@ -136,7 +_,27 @@
              int k = p_158030_ - this.minGridZ;
              return (j * this.gridSizeZ + k) * this.gridSizeX + i;
          }
@@ -10,33 +10,19 @@
 +        private final MutableDouble youer$pressure = new MutableDouble();
 +        private boolean youer$pressureInUse;
 +
-+        // One NoiseBasedAquifer belongs to one NoiseChunk. A 16 x 12 x 16 sampling cell
-+        // has the same twelve candidate centres for every block queried within it.
-+        private final com.mohistmc.youer.chunk.AquiferSearch youer$centres = new com.mohistmc.youer.chunk.AquiferSearch();
-+        private int youer$lastCell = -1;
++        private final com.mohistmc.youer.chunk.AquiferSearch.Cells youer$centres =
++                new com.mohistmc.youer.chunk.AquiferSearch.Cells(this::youer$sample);
 +
-+        private void youer$updateCentres(int x, int y, int z) {
-+            int cell = this.getIndex(x, y, z);
-+            if (cell == this.youer$lastCell) return;
-+            this.youer$lastCell = -1;
-+            int next = 0;
-+            // Keep the vanilla X/Y/Z traversal. Equal distances favour the later sample.
-+            for (int cx = x; cx <= x + 1; ++cx) {
-+                for (int cy = y - 1; cy <= y + 1; ++cy) {
-+                    for (int cz = z; cz <= z + 1; ++cz) {
-+                        int slot = this.getIndex(cx, cy, cz);
-+                        long centre = this.aquiferLocationCache[slot];
-+                        if (centre == Long.MAX_VALUE) {
-+                            RandomSource random = this.positionalRandomFactory.at(cx, cy, cz);
-+                            centre = BlockPos.asLong(cx * 16 + random.nextInt(10),
-+                                    cy * 12 + random.nextInt(9), cz * 16 + random.nextInt(10));
-+                            this.aquiferLocationCache[slot] = centre;
-+                        }
-+                        this.youer$centres.set(next++, centre, BlockPos.getX(centre), BlockPos.getY(centre), BlockPos.getZ(centre));
-+                    }
-+                }
++        private void youer$sample(com.mohistmc.youer.chunk.AquiferSearch into, int next, int cx, int cy, int cz) {
++            int slot = this.getIndex(cx, cy, cz);
++            long centre = this.aquiferLocationCache[slot];
++            if (centre == Long.MAX_VALUE) {
++                RandomSource random = this.positionalRandomFactory.at(cx, cy, cz);
++                centre = BlockPos.asLong(cx * 16 + random.nextInt(10),
++                        cy * 12 + random.nextInt(9), cz * 16 + random.nextInt(10));
++                this.aquiferLocationCache[slot] = centre;
 +            }
-+            this.youer$lastCell = cell;
++            into.set(next, centre, BlockPos.getX(centre), BlockPos.getY(centre), BlockPos.getZ(centre));
 +        }
 +
          @Nullable
@@ -99,14 +85,14 @@
 -                            }
 -                        }
 -                    }
-+                    this.youer$updateCentres(l, i1, j1);
-+                    this.youer$centres.locate(i, j, k);
-+                    k1 = this.youer$centres.distance(0);
-+                    l1 = this.youer$centres.distance(1);
-+                    i2 = this.youer$centres.distance(2);
-+                    j2 = this.youer$centres.centre(0);
-+                    k2 = this.youer$centres.centre(1);
-+                    l2 = this.youer$centres.centre(2);
++                    var centres = this.youer$centres.get(l, i1, j1);
++                    centres.locate(i, j, k);
++                    k1 = centres.distance(0);
++                    l1 = centres.distance(1);
++                    i2 = centres.distance(2);
++                    j2 = centres.centre(0);
++                    k2 = centres.centre(1);
++                    l2 = centres.centre(2);
  
                      Aquifer.FluidStatus aquifer$fluidstatus1 = this.getAquiferStatus(j2);
                      double d1 = similarity(k1, l1);

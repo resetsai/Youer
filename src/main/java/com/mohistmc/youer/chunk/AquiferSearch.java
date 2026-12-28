@@ -9,6 +9,50 @@ public final class AquiferSearch {
     private final int[] coordinates = new int[36];
     private final int[] ranked = new int[3];
 
+    private int gridX, gridY, gridZ;
+
+    @FunctionalInterface
+    public interface Source {
+        void sample(AquiferSearch into, int index, int x, int y, int z);
+    }
+
+    /**
+     * A 16-block chunk intersects at most two horizontal cells per axis.
+     * Keep all four active across the short rows within a noise cell.
+     * Coordinates are checked in full for partial chunks and nested queries.
+     */
+    public static final class Cells {
+        private final AquiferSearch[] active = new AquiferSearch[4];
+        private final Source source;
+
+        public Cells(Source source) {
+            this.source = source;
+        }
+
+        public AquiferSearch get(int x, int y, int z) {
+            int slot = (x & 1) | ((z & 1) << 1);
+            AquiferSearch cell = active[slot];
+            if (cell != null && x == cell.gridX && y == cell.gridY && z == cell.gridZ) return cell;
+
+            // Do not publish a partially sampled cell on re-entry or failure.
+            active[slot] = null;
+            if (cell == null) cell = new AquiferSearch();
+            int next = 0;
+            for (int cx = x; cx <= x + 1; ++cx) {
+                for (int cy = y - 1; cy <= y + 1; ++cy) {
+                    for (int cz = z; cz <= z + 1; ++cz) {
+                        source.sample(cell, next++, cx, cy, cz);
+                    }
+                }
+            }
+            cell.gridX = x;
+            cell.gridY = y;
+            cell.gridZ = z;
+            active[slot] = cell;
+            return cell;
+        }
+    }
+
     public void set(int index, long position, int x, int y, int z) {
         centres[index] = position;
         int offset = index * 3;
