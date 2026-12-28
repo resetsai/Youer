@@ -1845,6 +1845,8 @@ public final class ProbeMod {
 
     private void storage(ServerLevel level) {
         probedLevel = level;
+        RegionCacheTest.verify(level);
+        mark("CACHE_LIMIT");
         regionFailure(level);
         // A separate region, outside the terrain workload. The sentinel lives for this test only.
         var pos = new ChunkPos(420, 420);

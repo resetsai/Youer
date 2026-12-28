@@ -1,0 +1,94 @@
+package ci.modprobe;
+
+import ca.spottedleaf.moonrise.patches.chunk_system.io.ChunkSystemRegionFileStorage;
+import ca.spottedleaf.moonrise.patches.chunk_system.io.MoonriseRegionFileIO.RegionDataController.WriteData;
+import io.papermc.paper.configuration.GlobalConfiguration;
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.chunk.storage.RegionFileStorage;
+import net.minecraft.world.level.chunk.storage.RegionStorageInfo;
+
+final class RegionCacheTest {
+    private static ChunkPos pos(int index) {
+        return new ChunkPos(index * 32 - 1, -33);
+    }
+
+    private static CompoundTag value(int index) {
+        var tag = new CompoundTag();
+        tag.putInt("value", 100 + index);
+        return tag;
+    }
+
+    static void verify(ServerLevel level) {
+        var misc = GlobalConfiguration.get().misc;
+        int previous = misc.regionFileCacheSize;
+        try (var storage = new RegionFileStorage(new RegionStorageInfo("probe", level.dimension(), "chunk"),
+                Files.createTempDirectory(Path.of("."), "cache-"), false)) {
+            var cache = (ChunkSystemRegionFileStorage) (Object) storage;
+            misc.regionFileCacheSize = 8;
+            ChunkPos first = pos(0);
+            if (storage.read(first) != null || !cache.moonrise$doesRegionFileNotExistNoIO(first.x, first.z)
+                    || !storage.regionCache.isEmpty()) throw new AssertionError("Created a missing region");
+            for (int i = 0; i < 8; ++i) storage.write(pos(i), value(i));
+            if (cache.moonrise$doesRegionFileNotExistNoIO(first.x, first.z) || storage.regionCache.size() != 8) {
+                throw new AssertionError("Stale missing region or wrong initial limit");
+            }
+
+            misc.regionFileCacheSize = 4;
+            if (storage.getRegionFile(first) != cache.moonrise$getRegionFileIfLoaded(first.x, first.z)
+                    || storage.regionCache.size() != 4) throw new AssertionError("Cache did not shrink on access");
+            var absent = pos(20);
+            storage.write(absent, null);
+            if (cache.moonrise$getRegionFileIfExists(absent.x, absent.z) != null || storage.regionCache.size() != 4) {
+                throw new AssertionError("A miss evicted a valid region");
+            }
+            for (int i = 0; i < 8; ++i) {
+                var p = pos(i);
+                if (cache.moonrise$getRegionFileIfExists(p.x, p.z) == null || storage.regionCache.size() != 4) {
+                    throw new AssertionError("Existing read ignored the limit");
+                }
+            }
+
+            nestedWrite(storage, cache, 0);
+            if (storage.regionCache.size() != 4) throw new AssertionError("Released regions stayed pinned");
+            for (int i = 0; i < 8; ++i) {
+                if (!value(i < 6 ? i + 10 : i).equals(storage.read(pos(i)))) {
+                    throw new AssertionError("Lost write to region " + i);
+                }
+            }
+        } catch (IOException failure) {
+            throw new UncheckedIOException(failure);
+        } finally {
+            misc.regionFileCacheSize = previous;
+        }
+    }
+
+    private static void nestedWrite(RegionFileStorage storage, ChunkSystemRegionFileStorage cache, int i) throws IOException {
+        ChunkPos p = pos(i);
+        WriteData data = cache.moonrise$startWrite(p.x, p.z, value(i + 10));
+        cache.moonrise$finishWrite(p.x, p.z, new WriteData(data.input(), data.result(), data.output(), file -> {
+            if (i < 5) {
+                nestedWrite(storage, cache, i + 1);
+            } else {
+                if (storage.regionCache.size() != 6) throw new AssertionError("Active regions evicted");
+                CompletableFuture.runAsync(() -> {
+                    try {
+                        for (int other = 8; other < 16; ++other) storage.write(pos(other), value(other));
+                        if (!value(i).equals(storage.read(p))) throw new AssertionError("Concurrent read failed");
+                    } catch (IOException failure) {
+                        throw new UncheckedIOException(failure);
+                    }
+                }).orTimeout(10, TimeUnit.SECONDS).join();
+            }
+            if (cache.moonrise$getRegionFileIfLoaded(p.x, p.z) != file) throw new AssertionError("Lost active channel");
+            data.write().run(file);
+        }));
+    }
+}

@@ -16,3 +16,7 @@ The water and lava state tables in `FlowingFluid.java.patch` adapt the
 lookup strategy in Moonrise's `mixin/fluid/FlowingFluidMixin.java` at the
 same revision. Youer resolves the provider on each call and caches only
 the built-in fluids, preserving custom NeoForge fluid properties.
+
+The bounded cache for missing regions in Youer's `RegionFileCache` is
+adapted from Moonrise's `mixin/chunk_system/RegionFileStorageMixin.java`
+at the revision above. The synchronous and scheduled paths share the cache.
