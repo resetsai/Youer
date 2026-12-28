@@ -2844,6 +2844,7 @@ public final class ProbeMod {
         var manager = chunk.getAuxLightManager(TARGET);
         if (stage == 0) {
             if (Boolean.getBoolean("youer.probe.releases")) {
+                ModProperties.checkFastMap();
                 mark(net.neoforged.fml.ModList.get().isLoaded("ferritecore") ? "FERRITECORE" : "FAIL FerriteCore missing");
                 mark(net.neoforged.fml.ModList.get().isLoaded("modernfix") ? "MODERNFIX" : "FAIL ModernFix missing");
                 mark(net.neoforged.fml.ModList.get().isLoaded("lithium") ? "LITHIUM" : "FAIL Lithium missing");

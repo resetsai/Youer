@@ -16,6 +16,19 @@ final class ModProperties {
     private static final Mode SIGNAL = new Mode("off", "on");
     private static final Mode VOLUME = new Mode("low", "high");
 
+    private enum Tone { QUIET, LOUD }
+    private static final Property<Tone> TONE = new Property<>("tone", Tone.class) {
+        @Override public Collection<Tone> getPossibleValues() { return List.of(Tone.QUIET, Tone.LOUD); }
+        @Override public String getName(Tone value) { return value == Tone.QUIET ? "soft" : "bright"; }
+        @Override public Optional<Tone> getValue(String name) {
+            return switch (name) {
+                case "soft" -> Optional.of(Tone.QUIET);
+                case "bright" -> Optional.of(Tone.LOUD);
+                default -> Optional.empty();
+            };
+        }
+    };
+
     private static final class Mode extends Property<Integer> {
         private final List<String> names;
 
@@ -40,8 +53,27 @@ final class ModProperties {
         }
     }
 
+    static void checkFastMap() {
+        var state = net.minecraft.world.level.block.Blocks.OAK_STAIRS.defaultBlockState();
+        try {
+            var method = state.getClass().getMethod("getStateMap");
+            Object a = method.invoke(state);
+            Object b = method.invoke(state.cycle(BlockStateProperties.HORIZONTAL_FACING));
+            if (a == null || a != b || !a.getClass().getName().equals("malte0811.ferritecore.fastmap.FastMap")) {
+                throw new AssertionError("FerriteCore did not install shared neighbour lookup");
+            }
+        } catch (ReflectiveOperationException e) {
+            throw new AssertionError("FastMap missing on vanilla states", e);
+        }
+    }
+
     static void register(DeferredRegister.Blocks blocks) {
         blocks.register("signal", () -> new TestBlock() { @Override Mode mode() { return SIGNAL; } });
         blocks.register("volume", () -> new TestBlock() { @Override Mode mode() { return VOLUME; } });
+        blocks.register("tone", () -> new Block(BlockBehaviour.Properties.of()) {
+            @Override protected void createBlockStateDefinition(StateDefinition.Builder<Block, BlockState> builder) {
+                builder.add(TONE, BlockStateProperties.POWERED);
+            }
+        });
     }
 }

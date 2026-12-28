@@ -1043,6 +1043,9 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
     }
 
     private static String propertyName(int i) {
+        if (i >= 14) return "minecraft:carved_pumpkin[facing=" + (i == 14 ? "west" : "east") + "]";
+        if (i >= 12) return "minecraft:oak_log[axis=" + (i == 12 ? "x" : "z") + "]";
+        if (i >= 8) return "youer_probe:tone[powered=" + ((i & 1) != 0) + ",tone=" + (i < 10 ? "soft" : "bright") + "]";
         var modes = new String[]{"off", "on", "low", "high"};
         return "youer_probe:" + (i < 4 ? "signal" : "volume") + "[mode=" + modes[i >> 1]
                 + ",powered=" + ((i & 1) != 0) + "]";
@@ -1060,11 +1063,12 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
         var id = adapter.getClass().getMethod("getInternalBlockStateId", data);
         var roundTrip = adapter.getClass().getMethod("getInternalBlockStateId", state);
         var ids = new java.util.HashSet<Integer>();
-        Object[] states = new Object[8];
+        Object[] states = new Object[16];
         for (int i = 0; i < states.length; ++i) {
-            var input = Bukkit.createBlockData(propertyName(i));
+            var reference = Bukkit.createBlockData(propertyName(i));
+            var input = write ? reference : world.getBlockAt(-514 + (i & 3), 122, -514 + ((i >> 2) * 4)).getBlockData();
             var converted = convert.invoke(null, input);
-            var expected = (java.util.OptionalInt)id.invoke(adapter, input);
+            var expected = (java.util.OptionalInt)id.invoke(adapter, reference);
             var actual = (java.util.OptionalInt)roundTrip.invoke(adapter, converted);
             require(expected.isPresent() && expected.equals(actual) && ids.add(actual.getAsInt()),
                     "WorldEdit property conversion " + input + " -> " + converted + " ids=" + expected + "/" + actual);
@@ -1074,11 +1078,16 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
     }
 
     private void verifyProperties(boolean undone) {
-        for (int i = 0; i < 8; ++i) {
+        verifyProperties(undone, false);
+    }
+
+    private void verifyProperties(boolean undone, boolean flipped) {
+        for (int i = 0; i < 16; ++i) {
+            int target = flipped && i < 12 ? i ^ 2 : i;
             var actual = world.getBlockAt(-514 + (i & 3), 122, -514 + ((i >> 2) * 4));
             if (undone) require(actual.getType().isAir(), "WorldEdit left mod block " + i);
-            else require(actual.getBlockData().getAsString().equals(Bukkit.createBlockData(propertyName(i)).getAsString()),
-                    "Wrong mod properties " + propertyName(i) + " got " + actual.getBlockData());
+            else require(actual.getBlockData().getAsString().equals(Bukkit.createBlockData(propertyName(target)).getAsString()),
+                    "Wrong mod properties " + propertyName(target) + " got " + actual.getBlockData());
         }
     }
 
@@ -1096,6 +1105,12 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
             if (write) chunk.getPersistentDataContainer().set(key, PersistentDataType.INTEGER, 41 + i);
             corners[i] = chunk;
         }
+        Object[] props;
+        try {
+            props = propertyStates(plugin);
+        } catch (ReflectiveOperationException failure) {
+            throw new AssertionError("WorldEdit property conversion failed during " + phase, failure);
+        }
         if (write) {
             var loader = plugin.getClass().getClassLoader();
             try {
@@ -1110,7 +1125,6 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
                 var set = edit.getMethod("setBlock", vec, loader.loadClass("com.sk89q.worldedit.world.block.BlockStateHolder"));
                 var type = loader.loadClass("com.sk89q.worldedit.world.block.BlockTypes").getField("SEA_LANTERN").get(null);
                 var lamp = type.getClass().getMethod("getDefaultState").invoke(type);
-                Object[] props = propertyStates(plugin);
                 for (int pass = 0; pass < 2; ++pass) {
                     var history = (AutoCloseable)session.invoke(singleton, target);
                     try (history) {
@@ -1131,6 +1145,20 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
                         verifyCorners(Material.AIR);
                     }
                 }
+                // Change only a non-vanilla value, then require the exact original
+                // state and type to be recovered by the plugin's history.
+                var change = (AutoCloseable)session.invoke(singleton, target);
+                try (change) {
+                    for (int i = 0; i < 12; ++i) {
+                        var position = at.invoke(null, -514 + (i & 3), 122, -514 + ((i >> 2) * 4));
+                        require(Boolean.TRUE.equals(set.invoke(change, position, props[i ^ 2])), "Property-only edit " + i);
+                    }
+                }
+                verifyProperties(false, true);
+                try (var undo = (AutoCloseable)session.invoke(singleton, target)) {
+                    edit.getMethod("undo", edit).invoke(change, undo);
+                }
+                verifyProperties(false);
             } catch (Exception failure) {
                 throw new AssertionError("WorldEdit API failed", failure);
             }
