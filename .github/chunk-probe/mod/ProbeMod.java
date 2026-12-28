@@ -724,6 +724,9 @@ public final class ProbeMod {
                 java.util.List.of(LATE_CHUNK, LATE_CHUNK, beside, new ChunkPos(18970, 19030)), pos -> {
                     if (!level.getServer().isSameThread() || first.youer$deferLightSave || second.youer$deferLightSave
                             || !first.isLightCorrect() || !second.isLightCorrect()) {
+                        mark("FAIL premature publication " + pos + " main=" + level.getServer().isSameThread()
+                                + " defer=" + first.youer$deferLightSave + "/" + second.youer$deferLightSave
+                                + " trusted=" + first.isLightCorrect() + "/" + second.isLightCorrect());
                         throw new AssertionError("Premature light publication");
                     }
                     var earlier = savedWait.get();

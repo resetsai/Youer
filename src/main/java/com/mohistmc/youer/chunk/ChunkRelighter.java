@@ -37,6 +37,23 @@ public final class ChunkRelighter {
     private final CompletableFuture<Result> completion = MoonriseBridge.future();
     // Populated only by explicit waiters while linked under the bridge monitor.
     private ArrayList<CompletableFuture<Void>> waiters;
+    private Publication publication;
+
+    // A native callback may join a sibling handle while the server is still
+    // notifying the first one. Publish the outcome before invoking any callback
+    // so that such a join need not pump the next job in the same radius.
+    private static final class Publication {
+        Throwable failure;
+        volatile boolean ready;
+    }
+
+    private static final class NativeWaiter extends MoonriseBridge.ManagedFuture<Void> {
+        final Publication publication;
+        NativeWaiter(Publication publication) { this.publication = publication; }
+        @Override void publishIfReady() {
+            if (publication.ready) signal(this, publication.failure);
+        }
+    }
     private final Iterator<LinkedHashSet<ChunkPos>> groups;
     private final LongOpenHashSet targets;
     private final ArrayList<Held> held = new ArrayList<>(64);
@@ -114,7 +131,8 @@ public final class ChunkRelighter {
     CompletableFuture<Void> waitForCompletion() {
         // A mod may wait on an earlier handle from inside its own callback.
         // World close must also reject every waiter before releasing any pins.
-        var waiter = bridge.<Void>track();
+        if (allowProto && publication == null) publication = new Publication();
+        var waiter = allowProto ? bridge.track(new NativeWaiter(publication)) : bridge.<Void>track();
         if (!waiter.isDone()) {
             if (waiters == null) waiters = new ArrayList<>(2);
             waiters.add(waiter);
@@ -129,6 +147,10 @@ public final class ChunkRelighter {
 
     private void publishWaiters(Throwable failure) {
         if (waiters == null) return;
+        if (allowProto) {
+            publication.failure = failure;
+            publication.ready = true;
+        }
         // A command waiter may synchronously join the command result and vice
         // versa. Complete them independently, as for normal light tasks. Native
         // position callbacks must see all of their publication handles ready.

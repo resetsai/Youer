@@ -173,6 +173,9 @@ def boot(root, phase, port, releases, migrate=False):
             errors.append("Unexpected player transfer callbacks")
         relights = [line for line in output.splitlines() if "Relight callback failed at " in line]
         if len(relights) != 1 or "[23, 10]" not in relights[0] or "injected fixture relight callback failure" not in output:
+            for index, line in enumerate(output.splitlines()):
+                if "Relight callback failed at " in line:
+                    print(*output.splitlines()[index:index + 12], sep="\n")
             errors.append("Unexpected relight callbacks " + str(relights))
     if phase != "legacy":
         callbacks = [line for line in output.splitlines() if "Light completion failed at " in line]

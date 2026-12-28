@@ -99,7 +99,10 @@ public final class MoonriseBridge {
 
     public <T> CompletableFuture<T> track() {
         if (closed) return CompletableFuture.failedFuture(closedError());
-        CompletableFuture<T> request = future();
+        return track(future());
+    }
+
+    <T> CompletableFuture<T> track(CompletableFuture<T> request) {
         pending.add(request);
         request.whenComplete((ignored, error) -> pending.remove(request));
         if (closed) request.completeExceptionally(closedError());
@@ -367,7 +370,7 @@ public final class MoonriseBridge {
 
     /** Pump only when a caller explicitly waits on the server thread. Derived stages must
      * not keep an otherwise released world alive. Off-thread waiting stays with the JDK. */
-    private static class ManagedFuture<T> extends CompletableFuture<T> {
+    static class ManagedFuture<T> extends CompletableFuture<T> {
         private volatile java.lang.ref.WeakReference<Request<?>> root;
 
         Request<?> owner() { return root == null ? null : root.get(); }
@@ -379,7 +382,11 @@ public final class MoonriseBridge {
             return child;
         }
 
+        void publishIfReady() {}
+
         private void pump(boolean interruptible, boolean timed, long deadline) {
+            if (isDone()) return;
+            publishIfReady();
             if (isDone()) return;
             var server = net.minecraft.server.MinecraftServer.getServer();
             if (server == null || !server.isSameThread()) return;
