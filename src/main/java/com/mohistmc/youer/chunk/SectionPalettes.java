@@ -9,6 +9,7 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.NbtOps;
 import net.minecraft.nbt.NbtUtils;
+import net.minecraft.nbt.StringTag;
 import net.minecraft.nbt.Tag;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.level.biome.Biome;
@@ -24,16 +25,15 @@ import net.minecraft.world.level.chunk.PalettedContainerRO;
 public final class SectionPalettes {
     private static final int SLOTS = 256;
     private static final ThreadLocal<SectionPalettes> LOCAL = ThreadLocal.withInitial(SectionPalettes::new);
-    private final CompoundTag[] names = new CompoundTag[SLOTS];
+    private final Tag[] names = new Tag[SLOTS];
     private final BlockState[] states = new BlockState[SLOTS];
     // Multiple property sets can share one block name. This bounded second
     // level owns its canonical tags, never the NBT received by load events.
-    private record Decoded(CompoundTag tag, BlockState state) {}
+    private record Decoded(Tag tag, BlockState state) {}
     private final java.util.HashMap<CompoundTag, Decoded> variants = new java.util.HashMap<>();
 
-
     private final BlockState[] encodedStates = new BlockState[SLOTS];
-    private final CompoundTag[] encodedTags = new CompoundTag[SLOTS];
+    private final Tag[] encodedTags = new Tag[SLOTS];
 
     private SectionPalettes() {}
 
@@ -120,16 +120,30 @@ public final class SectionPalettes {
         return PaletteCounts.count(words, bits, size);
     }
 
+    // A name-only entry needs one immutable value. Keep the full canonical
+    // compound for variants and any unrecognized format.
+    private static Tag cachedForm(CompoundTag tag) {
+        return tag.getClass() == CompoundTag.class && tag.size() == 1 && tag.get("Name") instanceof StringTag name
+                ? name : tag;
+    }
+
     private CompoundTag encode(BlockState state) {
         int hash = System.identityHashCode(state);
         int slot = (hash ^ (hash >>> 16)) & (SLOTS - 1);
         // Only canonical built-in states are cached. Never let a save listener
         // change a later chunk or another palette entry through this cache.
-        if (encodedStates[slot] == state) return encodedTags[slot].copy();
+        if (encodedStates[slot] == state) {
+            Tag cached = encodedTags[slot];
+            if (cached instanceof CompoundTag tag) return tag.copy();
+            CompoundTag entry = new CompoundTag(1);
+            entry.put("Name", cached);
+            return entry;
+        }
         CompoundTag tag = (CompoundTag) BlockState.CODEC.encodeStart(NbtOps.INSTANCE, state).getOrThrow();
         if (tag.getString("Name").startsWith("minecraft:")) {
+            Tag cached = cachedForm(tag);
+            encodedTags[slot] = cached == tag ? tag.copy() : cached;
             encodedStates[slot] = state;
-            encodedTags[slot] = tag.copy();
         }
         return tag;
     }
@@ -175,7 +189,13 @@ public final class SectionPalettes {
         int hash = name.hashCode();
         int slot = (hash ^ (hash >>> 16)) & (SLOTS - 1);
         // No input NBT is retained: mod load events can mutate it after this method returns.
-        if (names[slot] != null && names[slot].equals(entry)) return states[slot];
+        Tag cached = names[slot];
+        if (cached instanceof StringTag) {
+            if (entry.getClass() == CompoundTag.class && entry.size() == 1
+                    && cached.equals(entry.get("Name"))) return states[slot];
+        } else if (cached != null && cached.equals(entry)) {
+            return states[slot];
+        }
         Decoded known = variants.get(entry);
         if (known != null) {
             names[slot] = known.tag();
@@ -187,8 +207,9 @@ public final class SectionPalettes {
             CompoundTag canonical = NbtUtils.writeBlockState(state);
             if (canonical.equals(entry)) {
                 if (variants.size() >= 2048) variants.clear();
-                variants.put(canonical, new Decoded(canonical, state));
-                names[slot] = canonical;
+                Tag form = cachedForm(canonical);
+                variants.put(canonical, new Decoded(form, state));
+                names[slot] = form;
                 states[slot] = state;
             }
         }

@@ -1704,6 +1704,7 @@ public final class ProbeMod {
     }
 
     private void verifyPalette(ServerLevel level) {
+        PaletteEntryTest.verify();
         verifyOrderedFour();
         var ids = Block.BLOCK_STATE_REGISTRY;
         var air = net.minecraft.world.level.block.Blocks.AIR.defaultBlockState();
