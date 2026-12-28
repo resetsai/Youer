@@ -65,19 +65,21 @@ final class MachineTest {
 
     private static final class Machine extends BlockEntity {
         int ticks, unloads, frozen;
-        final ItemStackHandler items = new ItemStackHandler(2) {
-            @Override protected void onContentsChanged(int slot) { Machine.this.setChanged(); }
-        };
+        // No onContentsChanged hook. The inventory bridge must mark direct edits dirty.
+        final ItemStackHandler items = new ItemStackHandler(2);
+        int energy;
 
         Machine(BlockPos pos, BlockState state) { super(TYPE.get(), pos, state); }
 
         @Override protected void saveAdditional(CompoundTag tag, HolderLookup.Provider r) {
             super.saveAdditional(tag, r);
             tag.put("MachineItems", items.serializeNBT(r));
+            tag.putInt("Energy", energy);
         }
         @Override protected void loadAdditional(CompoundTag tag, HolderLookup.Provider r) {
             super.loadAdditional(tag, r);
             items.deserializeNBT(r, tag.getCompound("MachineItems"));
+            energy = tag.getInt("Energy");
         }
         @Override public void onChunkUnloaded() {
             frozen = ticks;
@@ -101,6 +103,67 @@ final class MachineTest {
                 "inventory " + a + "/" + b);
         check(Integer.valueOf(84).equals(machine.getExistingDataOrNull(ProbeMod.TOKEN)), "missing attachment");
         check(cache.getCapability() == machine.items, "stale capability");
+    }
+
+    private org.bukkit.inventory.Inventory previous;
+
+    private void checkHandlers(ServerLevel level) {
+        var world = level.getWorld();
+        var container = new com.mohistmc.youer.bukkit.block.CraftModdedContainer(world, machine);
+        previous = container.getInventory();
+        check(previous.contains(org.bukkit.Material.EMERALD) && previous.getContents().length == 2, "Bukkit contents");
+        if (WRITE) {
+            check(previous.firstEmpty() == 1, "wrong empty slot");
+            var snapshot = new com.mohistmc.youer.bukkit.block.CraftModdedContainer(world, machine, new ItemStackHandler(2) {
+                @Override public ItemStack getStackInSlot(int slot) {
+                    if (slot == 1) throw new IllegalStateException("unreadable slot");
+                    return new ItemStack(Items.EMERALD, 12);
+                }
+            });
+            var detached = snapshot.copy();
+            detached.getSnapshotInventory().clear(0);
+            check(snapshot.getSnapshotInventory().getItem(0).getAmount() == 12, "aliased snapshot");
+            machine.items.setSize(3);
+            machine.items.setStackInSlot(1, new ItemStack(Items.IRON_INGOT, 7));
+            machine.items.setStackInSlot(2, new ItemStack(Items.QUARTZ, 9));
+            machine.energy = 257;
+            check(snapshot.update(false, false), "snapshot update");
+            check(machine.energy == 257 && machine.items.getSlots() == 3 && machine.items.getStackInSlot(0).getCount() == 12
+                    && machine.items.getStackInSlot(1).getCount() == 7 && machine.items.getStackInSlot(2).getCount() == 9,
+                    "snapshot overwrote private data, unreadable or new slots");
+            machine.items.setSize(2);
+            var chunk = level.getChunk(X, Z);
+            chunk.setUnsaved(false);
+            previous.setItem(0, new org.bukkit.inventory.ItemStack(org.bukkit.Material.EMERALD, 2));
+            check(chunk.isUnsaved(), "live handler edit not marked dirty");
+        }
+        check(machine.energy == 257, "missing private machine state");
+        var limited = new IItemHandler() {
+            int stored = 7;
+            @Override public int getSlots() { return 2; }
+            @Override public int getSlotLimit(int slot) { return 64; }
+            @Override public boolean isItemValid(int slot, ItemStack value) { return false; }
+            @Override public ItemStack getStackInSlot(int slot) {
+                return slot == 0 ? new ItemStack(Items.COAL, stored) : ItemStack.EMPTY;
+            }
+            @Override public ItemStack insertItem(int slot, ItemStack value, boolean simulate) { return value; }
+            @Override public ItemStack extractItem(int slot, int amount, boolean simulate) {
+                if (slot == 1) return ItemStack.EMPTY;
+                int taken = Math.min(2, Math.min(stored, amount));
+                if (!simulate) stored -= taken;
+                return new ItemStack(Items.COAL, taken);
+            }
+        };
+        var adapter = new com.mohistmc.youer.bukkit.inventory.YouerIItemHandlerInventory(limited, machine, null);
+        var bukkit = new org.bukkit.craftbukkit.inventory.CraftInventory(adapter);
+        bukkit.setItem(0, new org.bukkit.inventory.ItemStack(org.bukkit.Material.GOLD_INGOT, 1));
+        bukkit.clear(0);
+        check(limited.stored == 7, "unsafe replacement or partial clear");
+        var request = new org.bukkit.inventory.ItemStack(org.bukkit.Material.COAL, 4);
+        check(bukkit.addItem(request).get(0).getAmount() == 4 && limited.stored == 7, "rejected insert miscounted");
+        check(bukkit.removeItem(request).get(0).getAmount() == 2 && limited.stored == 5, "limited extraction");
+        check(bukkit.removeItemAnySlot(request).get(0).getAmount() == 2 && limited.stored == 3, "limited extraction in any slot");
+        System.out.println("CHUNK_PROBE MOD HANDLERS");
     }
 
     private void checkHopper(ServerLevel level) {
@@ -162,6 +225,7 @@ final class MachineTest {
                 if (machine.ticks < 2) return;
                 check(cache.getCapability() == machine.items, "wrong initial handler");
                 checkHopper(level);
+                checkHandlers(level);
                 System.setProperty(STEP, "plugin");
             }
             case "edited" -> {
@@ -191,6 +255,9 @@ final class MachineTest {
             case "fresh" -> {
                 if (machine.ticks < 3) return;
                 check(old.ticks == old.frozen && old.unloads == 1, "old instance resumed");
+                previous.setItem(0, new org.bukkit.inventory.ItemStack(org.bukkit.Material.COAL));
+                check(old.items.getStackInSlot(0).is(Items.EMERALD) && machine.energy == 257,
+                        "stale inventory was writable or machine state was reset");
                 verify();
                 System.setProperty(STEP, "verify");
             }

@@ -2,15 +2,14 @@ package com.mohistmc.youer.bukkit.block;
 
 import com.mohistmc.youer.bukkit.inventory.YouerIItemHandlerInventory;
 import io.papermc.paper.adventure.PaperAdventure;
+import java.util.BitSet;
 import net.minecraft.world.LockCode;
 import net.minecraft.world.SimpleContainer;
-import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.entity.BaseContainerBlockEntity;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.neoforged.neoforge.capabilities.Capabilities;
 import net.neoforged.neoforge.items.IItemHandler;
-import net.neoforged.neoforge.items.IItemHandlerModifiable;
 import org.bukkit.Location;
 import org.bukkit.World;
 import org.bukkit.block.Container;
@@ -37,7 +36,7 @@ public class CraftModdedContainer extends CraftBlockEntityState<BlockEntity> imp
      * Detached copy of the contents of an item handler backed block entity.
      * {@code null} for block entities that are a {@link net.minecraft.world.Container}.
      */
-    private final SimpleContainer snapshotItems;
+    private final HandlerSnapshot snapshotItems;
 
     public CraftModdedContainer(World world, BlockEntity tileEntity) {
         this(world, tileEntity, (tileEntity instanceof net.minecraft.world.Container) ? null : findItemHandler(tileEntity));
@@ -47,7 +46,7 @@ public class CraftModdedContainer extends CraftBlockEntityState<BlockEntity> imp
         super(world, tileEntity);
 
         this.itemHandler = itemHandler;
-        this.snapshotItems = (itemHandler != null) ? copyOf(itemHandler) : null;
+        this.snapshotItems = itemHandler == null || !this.isSnapshot() ? null : capture(itemHandler);
     }
 
     protected CraftModdedContainer(CraftModdedContainer state, Location location) {
@@ -55,7 +54,8 @@ public class CraftModdedContainer extends CraftBlockEntityState<BlockEntity> imp
 
         // a copy must not keep using the source block's live handler (#624)
         this.itemHandler = null;
-        this.snapshotItems = (state.snapshotItems != null) ? copyOf(state.snapshotItems) : null;
+        this.snapshotItems = state.snapshotItems != null ? state.snapshotItems.copy()
+                : state.itemHandler == null ? null : capture(state.itemHandler);
     }
 
     /**
@@ -98,40 +98,34 @@ public class CraftModdedContainer extends CraftBlockEntityState<BlockEntity> imp
         }
     }
 
-    /**
-     * Captures the current contents of an item handler, so block state snapshots do not alias
-     * the live block entity (#624).
-     */
-    private static SimpleContainer copyOf(IItemHandler handler) {
-        int slots;
-        try {
-            slots = handler.getSlots();
-        } catch (Throwable throwable) {
-            if (throwable instanceof ThreadDeath) {
-                throw (ThreadDeath) throwable;
-            }
-            return new SimpleContainer(0);
+    private record HandlerSnapshot(SimpleContainer slots, BitSet unreadable) {
+        HandlerSnapshot copy() {
+            int count = slots.getContainerSize();
+            SimpleContainer clone = new SimpleContainer(count);
+            for (int i = 0; i < count; ++i) clone.getContents().set(i, slots.getItem(i).copy());
+            return new HandlerSnapshot(clone, unreadable == null ? null : (BitSet)unreadable.clone());
         }
-
-        SimpleContainer container = new SimpleContainer(slots);
-        for (int slot = 0; slot < slots; slot++) {
-            try {
-                container.setItem(slot, handler.getStackInSlot(slot).copy());
-            } catch (Throwable throwable) {
-                if (throwable instanceof ThreadDeath) {
-                    throw (ThreadDeath) throwable;
-                }
-            }
-        }
-        return container;
     }
 
-    private static SimpleContainer copyOf(SimpleContainer source) {
-        SimpleContainer container = new SimpleContainer(source.getContainerSize());
-        for (int slot = 0; slot < source.getContainerSize(); slot++) {
-            container.setItem(slot, source.getItem(slot).copy());
+    private static HandlerSnapshot capture(IItemHandler handler) {
+        int count;
+        try {
+            count = handler.getSlots();
+        } catch (RuntimeException unavailable) {
+            return new HandlerSnapshot(new SimpleContainer(0), null);
         }
-        return container;
+        SimpleContainer slots = new SimpleContainer(count);
+        BitSet unreadable = null;
+        for (int i = 0; i < count; ++i) {
+            try {
+                // SimpleContainer.setItem clamps large modded stacks to a vanilla stack limit.
+                slots.getContents().set(i, handler.getStackInSlot(i).copy());
+            } catch (RuntimeException unavailable) {
+                if (unreadable == null) unreadable = new BitSet(count);
+                unreadable.set(i);
+            }
+        }
+        return new HandlerSnapshot(slots, unreadable);
     }
 
     @Override
@@ -151,7 +145,7 @@ public class CraftModdedContainer extends CraftBlockEntityState<BlockEntity> imp
     @Override
     public Inventory getSnapshotInventory() {
         if (this.snapshotItems != null) {
-            return new CraftInventory(this.snapshotItems);
+            return new CraftInventory(this.snapshotItems.slots);
         }
 
         if (this.itemHandler != null) {
@@ -245,74 +239,42 @@ public class CraftModdedContainer extends CraftBlockEntityState<BlockEntity> imp
 
     @Override
     protected void applyTo(BlockEntity tileEntity) {
-        super.applyTo(tileEntity);
-
-        // the nbt copy does not clear a custom name that is missing in the snapshot
-        if (tileEntity instanceof BaseContainerBlockEntity container) {
-            BlockEntity snapshot = this.getSnapshot();
-            if (snapshot instanceof BaseContainerBlockEntity snapshotContainer && snapshotContainer.name == null) {
-                container.name = null;
+        if (this.itemHandler != null || this.snapshotItems != null) {
+            if (tileEntity == null || tileEntity == this.getSnapshot() || tileEntity.isRemoved()) return;
+            // A mod's private NBT may contain its entire machine, including the slot
+            // layout and energy buffers. Replaying it would bypass the capability.
+            var source = this.getSnapshot().persistentDataContainer;
+            if (source != tileEntity.persistentDataContainer) {
+                tileEntity.persistentDataContainer.clear();
+                source.copyTo(tileEntity.persistentDataContainer, true);
             }
+            if (this.snapshotItems != null) this.applySnapshotItems(tileEntity);
+            return;
         }
-
-        // item handler contents are not part of the vanilla container snapshot, write them back
-        if (this.snapshotItems != null && tileEntity != this.getSnapshot()) {
-            this.applySnapshotItems(tileEntity);
+        super.applyTo(tileEntity);
+        if (tileEntity instanceof BaseContainerBlockEntity container
+                && this.getSnapshot() instanceof BaseContainerBlockEntity snapshot && snapshot.name == null) {
+            container.name = null;
         }
     }
 
     private void applySnapshotItems(BlockEntity tileEntity) {
         IItemHandler handler = findItemHandler(tileEntity);
-        if (handler == null) {
-            return;
-        }
-
-        int slots;
-        int captured;
+        if (handler == null) return;
+        int count;
         try {
-            slots = handler.getSlots();
-            captured = this.snapshotItems.getContainerSize();
-        } catch (Throwable throwable) {
-            if (throwable instanceof ThreadDeath) {
-                throw (ThreadDeath) throwable;
-            }
+            count = Math.min(handler.getSlots(), this.snapshotItems.slots.getContainerSize());
+        } catch (RuntimeException unavailable) {
             return;
         }
-
-        boolean changed = false;
-        for (int slot = 0; slot < slots; slot++) {
-            ItemStack stack = (slot < captured) ? this.snapshotItems.getItem(slot) : ItemStack.EMPTY;
+        for (int i = 0; i < count && !tileEntity.isRemoved(); ++i) {
+            if (this.snapshotItems.unreadable != null && this.snapshotItems.unreadable.get(i)) continue;
             try {
-                changed |= setHandlerStack(handler, slot, stack);
-            } catch (Throwable throwable) {
-                if (throwable instanceof ThreadDeath) {
-                    throw (ThreadDeath) throwable;
-                }
-                // a handler that does not support this slot must not break the update
+                YouerIItemHandlerInventory.replace(handler, i, this.snapshotItems.slots.getItem(i));
+            } catch (RuntimeException unavailable) {
+                // A filtered or newly unavailable slot cannot be written safely.
             }
         }
-
-        if (changed) {
-            tileEntity.setChanged();
-        }
-    }
-
-    private static boolean setHandlerStack(IItemHandler handler, int slot, ItemStack stack) {
-        if (ItemStack.matches(handler.getStackInSlot(slot), stack)) {
-            return false;
-        }
-
-        if (handler instanceof IItemHandlerModifiable modifiable) {
-            modifiable.setStackInSlot(slot, stack.copy());
-            return true;
-        }
-
-        // read-only handlers can only be changed through insert/extract
-        handler.extractItem(slot, Integer.MAX_VALUE, false);
-        if (!stack.isEmpty()) {
-            handler.insertItem(slot, stack.copy(), false);
-        }
-        return true;
     }
 
     @Override

@@ -1,6 +1,7 @@
 package com.mohistmc.youer.bukkit.inventory;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import net.minecraft.world.Container;
 import net.minecraft.world.entity.Entity;
@@ -8,9 +9,11 @@ import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.neoforged.neoforge.items.IItemHandler;
+import net.neoforged.neoforge.items.IItemHandlerModifiable;
 import org.apache.commons.lang3.tuple.Pair;
 import org.bukkit.Location;
 import org.bukkit.craftbukkit.entity.CraftHumanEntity;
+import org.bukkit.craftbukkit.inventory.CraftItemStack;
 import org.bukkit.craftbukkit.util.CraftLocation;
 import org.bukkit.entity.HumanEntity;
 import org.bukkit.inventory.InventoryHolder;
@@ -45,58 +48,124 @@ public class YouerIItemHandlerInventory implements Container {
     public YouerIItemHandlerInventory(Pair<IItemHandler, Object> input) {
         this(input.getLeft(), input.getRight());
     }
+
+    private boolean detached() {
+        return nmsOwner instanceof BlockEntity block && block.isRemoved()
+                || nmsOwner instanceof Entity entity && entity.isRemoved();
+    }
+
     @Override
     public int getContainerSize() {
-        return delegate.getSlots();
+        return detached() ? 0 : delegate.getSlots();
+    }
+
+    @Override
+    public List<ItemStack> getContents() {
+        int count = getContainerSize();
+        List<ItemStack> contents = new ArrayList<>(count);
+        for (int slot = 0; slot < count; ++slot) contents.add(getItem(slot));
+        return contents;
     }
 
     @Override
     public boolean isEmpty() {
-        for (int i = 0; i < delegate.getSlots(); i++) {
-            if (!delegate.getStackInSlot(i).isEmpty()) {
-                return false;
-            }
+        for (int i = 0, count = getContainerSize(); i < count; ++i) {
+            if (!delegate.getStackInSlot(i).isEmpty()) return false;
         }
         return true;
     }
 
     @Override
-    public ItemStack getItem(int p_18941_) {
-        return delegate.getStackInSlot(p_18941_).copy();
+    public ItemStack getItem(int slot) {
+        return detached() ? ItemStack.EMPTY : delegate.getStackInSlot(slot).copy();
     }
 
     @Override
-    public ItemStack removeItem(int p_18942_, int p_18943_) {
-        return delegate.extractItem(p_18942_, p_18943_, false);
+    public ItemStack removeItem(int slot, int amount) {
+        if (detached()) return ItemStack.EMPTY;
+        ItemStack taken = delegate.extractItem(slot, amount, false);
+        if (!taken.isEmpty()) setChanged();
+        return taken;
     }
 
     @Override
-    public ItemStack removeItemNoUpdate(int p_18951_) {
-        return delegate.extractItem(p_18951_, Integer.MAX_VALUE, false);
+    public ItemStack removeItemNoUpdate(int slot) {
+        return detached() ? ItemStack.EMPTY : delegate.extractItem(slot, Integer.MAX_VALUE, false);
     }
 
     @Override
-    public void setItem(int p_18944_, ItemStack p_18945_) {
-        if (!delegate.isItemValid(p_18944_, p_18945_)) {
-            return;
+    public void setItem(int slot, ItemStack value) {
+        if (!detached() && replace(delegate, slot, value)) setChanged();
+    }
+
+    /** Return true when the handler was mutated. Never extract and then try an unrelated insertion. */
+    public static boolean replace(IItemHandler handler, int slot, ItemStack value) {
+        ItemStack old = handler.getStackInSlot(slot);
+        if (ItemStack.matches(old, value)) return false;
+        boolean same = !old.isEmpty() && !value.isEmpty() && ItemStack.isSameItemSameComponents(old, value);
+        int delta = value.getCount() - old.getCount();
+        if (!value.isEmpty() && (!same || delta > 0)
+                && (!handler.isItemValid(slot, value) || value.getCount() > handler.getSlotLimit(slot))) return false;
+        if (handler instanceof IItemHandlerModifiable writable) {
+            writable.setStackInSlot(slot, value.copy());
+            return true;
         }
-        final var content = getItem(p_18944_);
-        final var take = delegate.extractItem(p_18944_, Integer.MAX_VALUE, true);
-        if (take.getCount() != content.getCount()) {
-            return;
+
+        // Without an explicit setter, swapping item types is not atomic.
+        // For quantity changes, simulate the requested delta before committing it.
+        if (!old.isEmpty() && !value.isEmpty() && !same) return false;
+        if (delta < 0) {
+            ItemStack simulated = handler.extractItem(slot, -delta, true);
+            if (simulated.getCount() != -delta || !ItemStack.isSameItemSameComponents(old, simulated)) return false;
+            return !handler.extractItem(slot, -delta, false).isEmpty();
         }
-        final var raw = delegate.extractItem(p_18944_, Integer.MAX_VALUE, false);
-        if (delegate.insertItem(p_18944_, p_18945_, true).isEmpty()) {
-            delegate.insertItem(p_18944_, p_18945_, false);
-            return;
+        if (delta == 0) return false;
+        ItemStack add = value.copyWithCount(delta);
+        if (!handler.insertItem(slot, add, true).isEmpty()) return false;
+        return handler.insertItem(slot, add, false).getCount() < delta;
+    }
+
+    /** Bounded traversal for filtered, output-only and rate-limited slots. */
+    public HashMap<Integer, org.bukkit.inventory.ItemStack> transfer(boolean insert, org.bukkit.inventory.ItemStack... requests) {
+        HashMap<Integer, org.bukkit.inventory.ItemStack> remaining = new HashMap<>();
+        boolean changed = false;
+        try {
+            for (int i = 0; i < requests.length; ++i) {
+                if (requests[i] == null) throw new IllegalArgumentException("ItemStack cannot be null");
+                ItemStack wanted = CraftItemStack.asNMSCopy(requests[i]);
+                int amount = wanted.getCount();
+                // Merge into matching stacks first. Each slot is visited at most once per pass.
+                for (int pass = 0; pass < (insert ? 2 : 1) && amount > 0; ++pass) {
+                    for (int slot = 0, n = getContainerSize(); slot < n && amount > 0 && !detached(); ++slot) {
+                        ItemStack current = delegate.getStackInSlot(slot);
+                        if (pass == 0 ? !ItemStack.isSameItemSameComponents(current, wanted) : !current.isEmpty()) continue;
+                        int moved;
+                        if (insert) {
+                            ItemStack rest = delegate.insertItem(slot, wanted.copyWithCount(amount), false);
+                            moved = amount - rest.getCount();
+                        } else {
+                            ItemStack taken = delegate.extractItem(slot, amount, false);
+                            moved = taken.getCount();
+                        }
+                        if (moved < 0 || moved > amount) throw new IllegalStateException("Invalid item transfer " + moved);
+                        if (moved != 0) {
+                            amount -= moved;
+                            changed = true;
+                        }
+                    }
+                }
+                if (amount > 0) remaining.put(i, CraftItemStack.asBukkitCopy(wanted.copyWithCount(amount)));
+            }
+        } finally {
+            if (changed) setChanged();
         }
-        delegate.insertItem(p_18944_, raw, false);
+        return remaining;
     }
 
     @Override
     public int getMaxStackSize() {
         int maxStack = 0;
-        for (int i = 0; i < delegate.getSlots(); i++) {
+        for (int i = 0, n = getContainerSize(); i < n; ++i) {
             final int limit = delegate.getSlotLimit(i);
             if (limit > maxStack) {
                 maxStack = limit;
@@ -107,6 +176,7 @@ public class YouerIItemHandlerInventory implements Container {
 
     @Override
     public void setChanged() {
+        if (detached()) return;
         if (original != null) {
             original.setChanged();
         } else if (nmsOwner != null) {
@@ -132,13 +202,18 @@ public class YouerIItemHandlerInventory implements Container {
 
     @Override
     public boolean canPlaceItem(int i, ItemStack arg) {
-        return delegate.isItemValid(i, arg);
+        return !detached() && delegate.isItemValid(i, arg);
     }
 
     @Override
     public void clearContent() {
-        for (int i = 0; i < delegate.getSlots(); i++) {
-            delegate.extractItem(i, Integer.MAX_VALUE, false);
+        boolean changed = false;
+        try {
+            for (int slot = 0, n = getContainerSize(); slot < n; ++slot) {
+                changed |= !removeItemNoUpdate(slot).isEmpty();
+            }
+        } finally {
+            if (changed) setChanged();
         }
     }
 

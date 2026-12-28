@@ -293,6 +293,9 @@ public class CraftInventory implements Inventory {
     @Override
     public HashMap<Integer, ItemStack> addItem(ItemStack... items) {
         Preconditions.checkArgument(items != null, "items cannot be null");
+        if (this.inventory instanceof com.mohistmc.youer.bukkit.inventory.YouerIItemHandlerInventory handler) {
+            return handler.transfer(true, items);
+        }
         HashMap<Integer, ItemStack> leftover = new HashMap<>();
 
         /* TODO: some optimization
@@ -371,7 +374,10 @@ public class CraftInventory implements Inventory {
     private HashMap<Integer, ItemStack> removeItem(boolean searchEntire, ItemStack... items) {
         // Paper end
         Preconditions.checkArgument(items != null, "items cannot be null");
-        HashMap<Integer, ItemStack> leftover = new HashMap<Integer, ItemStack>();
+        if (this.inventory instanceof com.mohistmc.youer.bukkit.inventory.YouerIItemHandlerInventory handler) {
+            return handler.transfer(false, items);
+        }
+        HashMap<Integer, ItemStack> leftover = new HashMap<>();
 
         // TODO: optimization
 
