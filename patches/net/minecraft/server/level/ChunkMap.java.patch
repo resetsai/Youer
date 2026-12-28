@@ -363,7 +363,7 @@
          protected DistanceManager(Executor p_140459_, Executor p_140460_) {
              super(p_140459_, p_140460_);
          }
-@@ -1227,10 +_,96 @@
+@@ -1227,10 +_,127 @@
          final Entity entity;
          private final int range;
          SectionPos lastSectionPos;
@@ -436,6 +436,41 @@
 +            }
 +        }
 +
++        private ServerPlayerConnection youer$preparing;
++
++        private boolean youer$inRange(ServerPlayer player) {
++            Vec3 viewer = player.position();
++            Vec3 target = this.entity.position();
++            double dx = viewer.x - target.x;
++            double dz = viewer.z - target.z;
++            double range = Math.min(this.getEffectiveRange(), ChunkMap.this.getPlayerViewDistance(player) * 16);
++            if (!(dx * dx + dz * dz <= range * range)) return false;
++            if (level.paperConfig().entities.trackingRangeY.enabled) {
++                double rangeY = level.paperConfig().entities.trackingRangeY.get(this.entity, -1);
++                double dy = viewer.y - target.y;
++                if (rangeY != -1 && !(dy * dy <= rangeY * rangeY)) return false;
++            }
++            var pos = this.entity.chunkPosition();
++            return this.entity.broadcastToPlayer(player) && ChunkMap.this.isChunkTracked(player, pos.x, pos.z)
++                    && player.getBukkitEntity().canSee(this.entity.getBukkitEntity());
++        }
++
++        private boolean youer$stillValid(ServerPlayer player, ServerPlayerConnection connection) {
++            return player.connection == connection && connection.getPlayer() == player
++                    && !player.isRemoved() && player.level() == ChunkMap.this.level
++                    && ChunkMap.this.isCurrentlyTracked(this) && this.entity.level() == ChunkMap.this.level
++                    && this.youer$inRange(player);
++        }
++
++        boolean youer$preparingFor(ServerEntity sender, ServerPlayerConnection connection) {
++            return this.serverEntity == sender && this.youer$preparing == connection;
++        }
++
++        boolean youer$publishPair(ServerPlayer player, ServerPlayerConnection connection) {
++            return this.youer$preparing == connection && this.youer$stillValid(player, connection)
++                    && this.seenBy.add(connection);
++        }
++
 +        private boolean youer$allowPairing(ServerPlayer player, ServerPlayerConnection connection) {
 +            if (this.youer$vetoed != null && this.youer$vetoed.contains(connection)) return false;
 +            if (io.papermc.paper.event.player.PlayerTrackEntityEvent.getHandlerList().getRegisteredListeners().length == 0) return true;
@@ -446,11 +481,7 @@
 +            try {
 +                cancelled = !new io.papermc.paper.event.player.PlayerTrackEntityEvent(player.getBukkitEntity(),
 +                        this.entity.getBukkitEntity()).callEvent();
-+                if (cancelled || player.connection != connection || player.isRemoved() || player.level() != ChunkMap.this.level
-+                        || !ChunkMap.this.isCurrentlyTracked(this) || this.entity.level() != ChunkMap.this.level) return false;
-+                var pos = this.entity.chunkPosition();
-+                return ChunkMap.this.isChunkTracked(player, pos.x, pos.z) && this.entity.broadcastToPlayer(player)
-+                        && player.getBukkitEntity().canSee(this.entity.getBukkitEntity());
++                return !cancelled && this.youer$stillValid(player, connection);
 +            } finally {
 +                if (!cancelled) this.youer$vetoed.remove(connection);
 +            }
@@ -462,52 +493,34 @@
              this.entity = p_140478_;
              this.range = p_140479_;
              this.lastSectionPos = SectionPos.of(p_140478_);
-@@ -1273,17 +_,43 @@
+@@ -1273,17 +_,22 @@
  
          public void updatePlayer(ServerPlayer p_140498_) {
              if (p_140498_ != this.entity) {
 -                Vec3 vec3 = p_140498_.position().subtract(this.entity.position());
-+                Vec3 viewer = p_140498_.position();
-+                Vec3 target = this.entity.position();
-+                double dx = viewer.x - target.x;
-+                double dz = viewer.z - target.z;
-                 int i = ChunkMap.this.getPlayerViewDistance(p_140498_);
-                 double d0 = (double)Math.min(this.getEffectiveRange(), i * 16);
+-                int i = ChunkMap.this.getPlayerViewDistance(p_140498_);
+-                double d0 = (double)Math.min(this.getEffectiveRange(), i * 16);
 -                double d1 = vec3.x * vec3.x + vec3.z * vec3.z;
-+                double d1 = dx * dx + dz * dz;
-                 double d2 = d0 * d0;
+-                double d2 = d0 * d0;
 -                boolean flag = d1 <= d2
 -                    && this.entity.broadcastToPlayer(p_140498_)
 -                    && ChunkMap.this.isChunkTracked(p_140498_, this.entity.chunkPosition().x, this.entity.chunkPosition().z);
-+                // Paper start - Configurable entity tracking range by Y
-+                boolean flag = d1 <= d2;
-+                if (flag && level.paperConfig().entities.trackingRangeY.enabled) {
-+                    double rangeY = level.paperConfig().entities.trackingRangeY.get(this.entity, -1);
-+                    if (rangeY != -1) {
-+                        double vec3d_dy = p_140498_.getY() - this.entity.getY();
-+                        flag = vec3d_dy * vec3d_dy <= rangeY * rangeY;
-+                    }
-+                }
-+                flag = flag && this.entity.broadcastToPlayer(p_140498_) && ChunkMap.this.isChunkTracked(p_140498_, this.entity.chunkPosition().x, this.entity.chunkPosition().z);
-+                // Paper end - Configurable entity tracking range by Y
-+                // CraftBukkit start - respect vanish API
-+                if (flag && !p_140498_.getBukkitEntity().canSee(this.entity.getBukkitEntity())) {  // Paper - only consider hits
-+                    flag = false;
-+                }
-+                // CraftBukkit end
-+
++                boolean flag = this.youer$inRange(p_140498_);
                  if (flag) {
 -                    if (this.seenBy.add(p_140498_.connection)) {
 -                        this.serverEntity.addPairing(p_140498_);
 +                    var connection = p_140498_.connection;
-+                    if (!this.seenBy.contains(connection) && this.youer$allowPairing(p_140498_, connection)
-+                            && this.seenBy.add(connection)) {
++                    if (this.youer$preparing == null && !this.seenBy.contains(connection)
++                            && this.youer$allowPairing(p_140498_, connection)) {
++                        this.youer$preparing = connection;
 +                        try {
 +                            this.serverEntity.addPairing(p_140498_);
 +                            if (this.seenBy.contains(connection)) this.serverEntity.onPlayerAdd();
 +                        } catch (RuntimeException | Error failure) {
 +                            this.seenBy.remove(connection);
 +                            throw failure;
++                        } finally {
++                            this.youer$preparing = null;
 +                        }
                      }
 -                } else if (this.seenBy.remove(p_140498_.connection)) {

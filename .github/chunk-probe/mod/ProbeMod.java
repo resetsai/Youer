@@ -317,14 +317,27 @@ public final class ProbeMod {
         });
         bus.addListener(this::tick);
         bus.addListener((net.neoforged.neoforge.event.entity.player.PlayerEvent.StartTracking event) -> {
+            if (event.getTarget().getTags().contains("probe-abandon-pair")) mark("FAIL unpublished pairing event");
             if (!event.getTarget().getTags().contains("probe-tracker-switch")) return;
             var player = (net.minecraft.server.level.ServerPlayer)event.getEntity();
             if (!tracking.add(player.getUUID()) || ++trackingStarts > 6) mark("FAIL duplicate initial pairing");
             if (trackingStarts % 3 == 1) {
+                var invalid = new net.minecraft.world.entity.decoration.ArmorStand(probedLevel, 139.25, -60.0, 138.5) {
+                    @Override public void sendPairingData(net.minecraft.server.level.ServerPlayer viewer,
+                            java.util.function.Consumer<net.minecraft.network.protocol.common.custom.CustomPacketPayload> output) {
+                        if (isRemoved()) throw new AssertionError("Replayed discarded pairing");
+                        discard();
+                        mark("ABANDON_PAIR");
+                    }
+                };
+                invalid.addTag("probe-abandon-pair");
+                invalid.setNoGravity(true);
+                if (!probedLevel.addFreshEntity(invalid)) throw new AssertionError("Could not register pairing probe");
                 if (!moveObserver(player)) mark("FAIL tracker transfer");
             }
         });
         bus.addListener((net.neoforged.neoforge.event.entity.player.PlayerEvent.StopTracking event) -> {
+            if (event.getTarget().getTags().contains("probe-abandon-pair")) mark("FAIL unpublished pairing event");
             if (!event.getTarget().getTags().contains("probe-tracker-switch")) return;
             if (!tracking.remove(event.getEntity().getUUID())) mark("FAIL unmatched unpairing");
             if (++trackingStops % 3 == 0 && trackingStarts == trackingStops && tracking.isEmpty()) mark("TRACKER_TRANSFER");

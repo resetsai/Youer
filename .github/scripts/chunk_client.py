@@ -390,7 +390,10 @@ def tracking_transfer(port, target, same_slice=False):
                     entity = read_int(data)
                     data.read(16)
                     read_int(data)
-                    if struct.unpack(">ddd", data.read(24)) == (142.5 if same_slice else 146.5, -60.0, 138.5):
+                    position = struct.unpack(">ddd", data.read(24))
+                    if position == (139.25, -60.0, 138.5):
+                        raise AssertionError("Discarded entity sent before pairing was ready")
+                    if position == (142.5 if same_slice else 146.5, -60.0, 138.5):
                         if actor is not None or not loaded or changed:
                             raise AssertionError(f"Duplicate or premature pairing for {name}")
                         actor = entity
