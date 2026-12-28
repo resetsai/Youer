@@ -444,11 +444,71 @@ public abstract class StarLightEngine {
 
     protected abstract void checkBlock(final LightChunkGetter lightAccess, final int worldX, final int worldY, final int worldZ);
 
-    // if ret > expect, then the real value is at least ret (early returns if ret > expect, rather than calculating actual)
-    // if ret == expect, then expect is the correct light value for pos
-    // if ret < expect, then ret is the real light value
-    protected abstract int calculateLightValue(final LightChunkGetter lightAccess, final int worldX, final int worldY, final int worldZ,
-                                               final int expect);
+    // Each axis is on its lower face, upper face or neither. Only 27 distinct
+    // six-neighbour address patterns exist. Pack a cache slot and its 12 local bits
+    // into one number so crossing a section changes both with a single addition.
+    private static final byte[] EDGE_PATTERN = new byte[4096];
+    private static final int[] EDGE_DELTA = new int[27 * 6];
+
+    static {
+        for (int local = 0; local < 4096; ++local) {
+            final int x = local & 15, z = (local >>> 4) & 15, y = local >>> 8;
+            final int pattern = 6 * (edgeDigit(x) + 3 * edgeDigit(z) + 9 * edgeDigit(y));
+            EDGE_PATTERN[local] = (byte)pattern;
+            for (final AxisDirection face : AXIS_DIRECTIONS) {
+                final int nx = x + face.x, ny = y + face.y, nz = z + face.z;
+                final int neighbour = (nx & 15) | ((nz & 15) << 4) | ((ny & 15) << 8);
+                final int slot = (nx >> 4) + 5 * (nz >> 4) + 25 * (ny >> 4);
+                EDGE_DELTA[pattern + face.ordinal()] = (slot << 12) + neighbour - local;
+            }
+        }
+    }
+
+    private static int edgeDigit(final int coordinate) {
+        return coordinate == 0 ? 1 : coordinate == 15 ? 2 : 0;
+    }
+
+    private final BlockPos.MutableBlockPos recalcCenterPos = new BlockPos.MutableBlockPos();
+    private final BlockPos.MutableBlockPos recalcNeighbourPos = new BlockPos.MutableBlockPos();
+
+    // Values above expect signal a mismatch. At or below expect the value is exact.
+    protected final int calculateLightValue(final LightChunkGetter lightAccess, final int worldX, final int worldY,
+                                            final int worldZ, final int expect) {
+        if (this.skylightPropagator && expect == 15) return 15;
+        final BlockGetter world = lightAccess.getLevel();
+        final BlockState center = this.getBlockState(worldX, worldY, worldZ);
+        this.recalcCenterPos.set(worldX, worldY, worldZ);
+        int level = this.skylightPropagator ? 0 : PlatformHooks.get().getLightEmission(center, world, this.recalcCenterPos) & 15;
+        if (level >= 14 || level > expect) return level;
+        final int opacity = Math.max(1, center.getLightBlock(world, this.recalcCenterPos));
+        if (opacity >= 15) return level;
+
+        final int slot = (worldX >> 4) + 5 * (worldZ >> 4) + 25 * (worldY >> 4) + this.chunkSectionIndexOffset;
+        final int local = (worldX & 15) | ((worldZ & 15) << 4) | ((worldY & 15) << 8);
+        final int address = (slot << 12) | local;
+        final int pattern = EDGE_PATTERN[local] & 255;
+        final boolean checkCenter = ((StarlightAbstractBlockState)center).starlight$isConditionallyFullOpaque();
+        for (int i = 0; i < 6; ++i) {
+            final int other = address + EDGE_DELTA[pattern + i];
+            final int candidate = this.getLightLevel(other >>> 12, other & 4095) - opacity;
+            if (candidate <= level) continue;
+
+            final AxisDirection face = AXIS_DIRECTIONS[i];
+            final int x = worldX + face.x, y = worldY + face.y, z = worldZ + face.z;
+            final BlockState adjacent = this.getBlockState(x, y, z);
+            final boolean checkAdjacent = ((StarlightAbstractBlockState)adjacent).starlight$isConditionallyFullOpaque();
+            // The center alone can close this face, e.g. the underside of a lower slab.
+            if (checkCenter || checkAdjacent) {
+                final VoxelShape from = checkCenter ? center.getFaceOcclusionShape(world, this.recalcCenterPos, face.nms) : Shapes.empty();
+                final VoxelShape into = checkAdjacent ? adjacent.getFaceOcclusionShape(world,
+                        this.recalcNeighbourPos.set(x, y, z), face.opposite.nms) : Shapes.empty();
+                if (Shapes.faceShapeOccludes(from, into)) continue;
+            }
+            level = candidate;
+            if (level > expect) return level;
+        }
+        return level;
+    }
 
     protected final int[] chunkCheckDelayedUpdatesCenter = new int[16 * 16];
     protected final int[] chunkCheckDelayedUpdatesNeighbour = new int[16 * 16];

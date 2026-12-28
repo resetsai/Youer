@@ -1,7 +1,6 @@
 package ci.modprobe;
 
 import ca.spottedleaf.moonrise.common.PlatformHooks;
-import ca.spottedleaf.moonrise.patches.starlight.blockstate.StarlightAbstractBlockState;
 import ca.spottedleaf.moonrise.patches.starlight.light.BlockStarLightEngine;
 import ca.spottedleaf.moonrise.patches.starlight.light.SWMRNibbleArray;
 import ca.spottedleaf.moonrise.patches.starlight.light.SkyStarLightEngine;
@@ -61,11 +60,9 @@ final class LightEdges {
                 .getUpdating(pos.getX(), pos.getY(), pos.getZ());
             if (other - 1 <= levelHere) continue;
             BlockState adjacent = block(pos);
-            if (((StarlightAbstractBlockState) adjacent).starlight$isConditionallyFullOpaque()) {
-                var out = ((StarlightAbstractBlockState) state).starlight$isConditionallyFullOpaque()
-                    ? state.getFaceOcclusionShape(level, center, direction) : Shapes.empty();
-                if (Shapes.faceShapeOccludes(out, adjacent.getFaceOcclusionShape(level, pos, direction.getOpposite()))) continue;
-            }
+            var out = net.minecraft.world.level.lighting.LightEngine.getOcclusionShape(level, center, state, direction);
+            var in = net.minecraft.world.level.lighting.LightEngine.getOcclusionShape(level, pos, adjacent, direction.getOpposite());
+            if (Shapes.faceShapeOccludes(out, in)) continue;
             levelHere = Math.max(levelHere, other - opacity);
             if (levelHere > expect) return levelHere;
         }
@@ -105,6 +102,23 @@ final class LightEdges {
                 setLight.invoke(engine, x, y, z, light);
             }
         }
+        // A lower slab alone closes its bottom face even when the neighbour is air.
+        int cy = Y + 8, cz = Z + 8;
+        var slab = new BlockPos(X, cy, cz);
+        for (Direction side : DIRECTIONS) {
+            var p = slab.relative(side);
+            blocks[section(p.getX(), p.getY(), p.getZ())].setBlockState(p.getX() & 15, p.getY() & 15,
+                    p.getZ() & 15, Blocks.AIR.defaultBlockState(), false);
+        }
+        blocks[13].setBlockState(0, 8, 8, Blocks.OAK_SLAB.defaultBlockState(), false);
+        lights[13].set((7 << 8) | (8 << 4), 15);
+        for (int layer = 0; layer < 2; ++layer) {
+            if (reference(layer == 1, slab, 14) != 0
+                    || (int)calculate.invoke(engines[layer], level.getChunkSource(), X, cy, cz, 14) != 0) {
+                throw new AssertionError("Light passed through the underside of a lower slab");
+            }
+        }
+        lights[13].set((7 << 8) | (8 << 4), 0);
         int checked = 0;
         for (int pattern = 0; pattern < 3; ++pattern) {
             for (var light : lights) for (int i = 0; i < 4096; ++i) {

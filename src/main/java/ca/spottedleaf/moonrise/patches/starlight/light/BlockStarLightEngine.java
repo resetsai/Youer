@@ -13,8 +13,6 @@ import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.minecraft.world.level.chunk.LightChunkGetter;
 import net.minecraft.world.level.chunk.PalettedContainer;
 import net.minecraft.world.level.chunk.status.ChunkStatus;
-import net.minecraft.world.phys.shapes.Shapes;
-import net.minecraft.world.phys.shapes.VoxelShape;
 import java.util.Set;
 
 public final class BlockStarLightEngine extends StarLightEngine {
@@ -117,72 +115,6 @@ public final class BlockStarLightEngine extends StarLightEngine {
                         // catch that and fix it.
         );
         // re-propagating neighbours (done by the decrease queue) will also account for opacity changes in this block
-    }
-
-    protected final BlockPos.MutableBlockPos recalcCenterPos = new BlockPos.MutableBlockPos();
-    protected final BlockPos.MutableBlockPos recalcNeighbourPos = new BlockPos.MutableBlockPos();
-
-    @Override
-    protected int calculateLightValue(final LightChunkGetter lightAccess, final int worldX, final int worldY, final int worldZ,
-                                      final int expect) {
-        this.recalcCenterPos.set(worldX, worldY, worldZ);
-
-        final BlockState centerState = this.getBlockState(worldX, worldY, worldZ);
-        final BlockGetter world = lightAccess.getLevel();
-        int level = (PlatformHooks.get().getLightEmission(centerState, world, this.recalcCenterPos)) & this.emittedLightMask;
-
-        if (level >= (15 - 1) || level > expect) {
-            return level;
-        }
-
-        final int opacity = Math.max(1, centerState.getLightBlock(world, this.recalcCenterPos));
-        if (opacity >= 15) {
-            return level;
-        }
-        final BlockState conditionallyOpaqueState;
-        if (((StarlightAbstractBlockState)centerState).starlight$isConditionallyFullOpaque()) {
-            conditionallyOpaqueState = centerState;
-        } else {
-            conditionallyOpaqueState = null;
-        }
-
-        final int sectionOffset = this.chunkSectionIndexOffset;
-        for (final AxisDirection direction : AXIS_DIRECTIONS) {
-            final int offX = worldX + direction.x;
-            final int offY = worldY + direction.y;
-            final int offZ = worldZ + direction.z;
-
-            final int sectionIndex = (offX >> 4) + 5 * (offZ >> 4) + (5 * 5) * (offY >> 4) + sectionOffset;
-
-            final int neighbourLevel = this.getLightLevel(sectionIndex, (offX & 15) | ((offZ & 15) << 4) | ((offY & 15) << 8));
-
-            final int candidate = neighbourLevel - opacity;
-            if (candidate <= level) {
-                // Occlusion can only reduce the light admitted by this face.
-                continue;
-            }
-
-            final BlockState neighbourState = this.getBlockState(offX, offY, offZ);
-            if (((StarlightAbstractBlockState)neighbourState).starlight$isConditionallyFullOpaque()) {
-                // here the block can be conditionally opaque (i.e light cannot propagate from it), so we need to test that
-                // we don't read the blockstate because most of the time this is false, so using the faster
-                // known transparency lookup results in a net win
-                this.recalcNeighbourPos.set(offX, offY, offZ);
-                final VoxelShape neighbourFace = neighbourState.getFaceOcclusionShape(lightAccess.getLevel(), this.recalcNeighbourPos, direction.opposite.nms);
-                final VoxelShape thisFace = conditionallyOpaqueState == null ? Shapes.empty() : conditionallyOpaqueState.getFaceOcclusionShape(lightAccess.getLevel(), this.recalcCenterPos, direction.nms);
-                if (Shapes.faceShapeOccludes(thisFace, neighbourFace)) {
-                    // not allowed to propagate
-                    continue;
-                }
-            }
-
-            level = candidate;
-            if (level > expect) {
-                return level;
-            }
-        }
-
-        return level;
     }
 
     @Override
