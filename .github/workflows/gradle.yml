@@ -171,7 +171,7 @@ jobs:
       timeout-minutes: 90
       run: |
         ./gradlew --no-configuration-cache -I .github/chunk-probe/probe.gradle :youer:chunkBenchmarkJar
-        python3 -u .github/scripts/stream_chunks.py --accept-eula --window 64 --pairs 4 \
+        python3 -u .github/scripts/stream_chunks.py --accept-eula --window 64 --pairs 2 --cpu-profile --lifetime unload \
           --youer projects/youer/build/libs/*-server.jar --fixtures projects/youer/build/benchmark
 
     - name: Preserve continuous read samples

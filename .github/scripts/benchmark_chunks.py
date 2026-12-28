@@ -120,13 +120,49 @@ def parse(output):
     return rows
 
 
-def profile(path, require_worker=True):
-    # The disposable recording only enables two events. Keep aggregated method names and counts.
-    output = subprocess.check_output(["jfr", "print", "--json", "--stack-depth", "14",
-                                      "--events", "jdk.ExecutionSample,jdk.ObjectAllocationSample", str(path)], timeout=120)
+def sample_group(methods):
+    # Assign a sample once, to the nearest identifiable subsystem. Caller
+    # chains are also retained so ambiguous matches can be inspected.
+    for name in methods:
+        if ".FlowingFluid." in name or ".LiquidBlock." in name:
+            return "fluid"
+        if any(part in name for part in (".ChunkSerializer.write", ".SerializableChunkData.copyOf",
+                ".SerializableChunkData.write", ".NewChunkHolder.save", ".PalettedContainer.pack",
+                ".SectionPalettes.write", ".LevelChunkSection.write", ".ChunkMap.save")):
+            return "save"
+        if any(part in name for part in (".ChunkSerializer.read", ".SerializableChunkData.read",
+                ".SectionPalettes.blocks", ".LevelChunkSection.recalcBlockCounts",
+                ".ChunkLoadTask$", ".PalettedContainer.unpack", ".SectionPalettes$BiomeReader.")):
+            return "load"
+        if ".starlight." in name or ".lighting." in name:
+            return "light"
+        if ".LevelChunk.postProcessGeneration" in name:
+            return "postprocess"
+        if name.startswith(("ci.benchmark.", "org.bukkit.plugin.", "io.papermc.paper.plugin.")):
+            return "plugin"
+        if any(part in name for part in (".scheduling.", "TicketLevelPropagator", ".DistanceManager.",
+                                         ".ChunkHolderManager.", ".MoonriseBridge")):
+            return "scheduler"
+    return "other"
+
+
+def profile(path, require_worker=True, stream=None):
+    # Only retain aggregated method names and counts.
+    events = "jdk.ExecutionSample," + ("youer.StreamBoundary" if stream else "jdk.ObjectAllocationSample")
+    output = subprocess.check_output(["jfr", "print", "--json", "--stack-depth", "32" if stream else "14",
+                                      "--events", events, str(path)], timeout=120)
+    samples = json.loads(output)["recording"]["events"]
+    del output
+    if stream:
+        # jfr print orders events by end time. Both boundary events and CPU
+        # samples are instantaneous. Exclude warm-up, unload tail and dump.
+        marks = [(i, e["values"]["start"]) for i, e in enumerate(samples) if e["type"] == "youer.StreamBoundary"]
+        if [start for _, start in marks] != [True, False]:
+            raise AssertionError(f"Missing stream boundaries {marks}")
+        samples = samples[marks[0][0]+1:marks[1][0]]
     categories = defaultdict(Counter)
     sampled_threads = set()
-    for event in json.loads(output)["recording"]["events"]:
+    for event in samples:
         value = event["values"]
         if event["type"] == "jdk.ObjectAllocationSample":
             # The first weight of an existing thread can span allocations before
@@ -147,6 +183,10 @@ def profile(path, require_worker=True):
             thread = (value.get("sampledThread") or {}).get("javaName") or "other"
             group = "main" if thread == "Server thread" else "worker" if "Worker" in thread else "other"
             methods = list(map(name, frames))
+            if stream and group == "main":
+                group_name = sample_group(methods)
+                categories["main_groups"][group_name] += 1
+                categories["group_" + group_name][" <- ".join(methods[:5])] += 1
             categories[group + "_leaf"][methods[0]] += 1
             if methods[0].startswith(("java.lang.ThreadLocal", "java.lang.InheritableThreadLocal")):
                 owners = [m for m in methods if not m.startswith(("java.lang.ThreadLocal", "java.lang.InheritableThreadLocal"))]
@@ -177,7 +217,15 @@ def profile(path, require_worker=True):
     result = {}
     for key, counts in sorted(categories.items()):
         result[key] = {"total": counts.total(), "top": counts.most_common(30)}
-        print("PROFILE", path.stem, key, counts.total(), counts.most_common(10), flush=True)
+        print("PROFILE", path.stem, key, counts.total(), counts.most_common(3 if key.startswith("group_") else 10), flush=True)
+    if stream:
+        total = categories["main_leaf"].total()
+        if total != categories["main_groups"].total():
+            raise AssertionError("Overlapping profile groups")
+        estimates = {key: round(stream["main_ms"] * count / total / stream["targets"], 5)
+                     for key, count in categories["main_groups"].items()}
+        print("PROFILE MAIN ESTIMATE ms/target", total, estimates, flush=True)
+        result["main_estimate_ms_target"] = estimates
     return result
 
 

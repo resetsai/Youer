@@ -50,13 +50,29 @@ public abstract class ChunkWorkload {
         }
 
         private jdk.jfr.Recording recording;
+        private final boolean cpuOnly = Boolean.getBoolean("bench.cpuProfile");
+
+        @jdk.jfr.Name("youer.StreamBoundary")
+        @jdk.jfr.StackTrace(false)
+        static final class Boundary extends jdk.jfr.Event {
+            public boolean start;
+        }
+
+        void boundary(boolean start) {
+            if (recording == null || !cpuOnly) return;
+            Boundary event = new Boundary();
+            event.start = start;
+            event.commit();
+        }
 
         void start() {
             if (!Boolean.getBoolean("bench.profile")) return;
             recording = new jdk.jfr.Recording();
             recording.enable("jdk.ExecutionSample").withPeriod(java.time.Duration.ofMillis(5)).withStackTrace();
-            recording.enable("jdk.ObjectAllocationSample").with("throttle", "120/s").withStackTrace();
+            if (cpuOnly) recording.enable(Boundary.class).withoutStackTrace();
+            else recording.enable("jdk.ObjectAllocationSample").with("throttle", "120/s").withStackTrace();
             recording.start();
+            boundary(true);
         }
 
         void finish() throws java.io.IOException {

@@ -24,6 +24,14 @@ final class StreamWorkload implements Listener {
     private final boolean reverse = Boolean.getBoolean("bench.reverse");
     private final BukkitBenchmark plugin;
     private final World world;
+    private final int rotation = Math.floorMod(Integer.getInteger("bench.rotation", 0), 4);
+    private int sequence;
+
+    // Keep the warm-up footprint fixed. Rotate the four measured regions
+    // identically for each server in a pair so stage order is not geography.
+    private int region(int stage) {
+        return stage == 0 ? 0 : 1 + ((stage - 1 + rotation) & 3);
+    }
     private int delay = 50;
     private int next;
     private boolean stopped;
@@ -56,18 +64,21 @@ final class StreamWorkload implements Listener {
     private void event(int x, int z, boolean loaded, boolean fresh) {
         final int offset = x - 249, dz = z - 249;
         if (offset < 0 || offset >= stages.length * GROUPS * 32 || offset % 32 >= WIDTH || dz < 0 || dz >= WIDTH) return;
-        final Stage s = stages[offset / (32 * GROUPS)];
+        final int region = offset / (32 * GROUPS);
+        final Stage s = stages[region == 0 ? 0 : 1 + ((region - 1 - rotation) & 3)];
         final int local = (offset / 32 % GROUPS) * AREA + dz * WIDTH + offset % 32;
         final int tick = tickNumber();
         if (ended != 0) lastEvent = tick;
         if (loaded) {
             s.loadedAt[local] = tick;
+            s.loadOrder[local] = ++sequence;
             if (failure == null && (fresh || s.started == 0)) failure = new AssertionError("Unexpected load " + x + "," + z + " fresh=" + fresh);
             if (s.seen[local]) ++s.repeated;
             s.seen[local] = true;
             ++s.loads;
         } else {
             s.unloadedAt[local] = tick;
+            s.unloadOrder[local] = ++sequence;
             ++s.unloads;
         }
     }
@@ -110,6 +121,7 @@ final class StreamWorkload implements Listener {
                     ended = System.nanoTime();
                     observedCpu = CPU.getProcessCpuTime() - startCpu;
                     observedMain = THREADS.getCurrentThreadCpuTime() - startMain;
+                    profile.boundary(false);
                     lastEvent = tickNumber();
                 }
             }
@@ -155,7 +167,8 @@ final class StreamWorkload implements Listener {
         final int[] order = new int[SIZE], deadlines = new int[SIZE];
         final boolean[] seen = new boolean[GROUPS * AREA];
         final int[] loadedAt = new int[GROUPS * AREA], unloadedAt = new int[GROUPS * AREA];
-        final int[] requestedAt = new int[SIZE];
+        final int[] requestedAt = new int[SIZE], requestOrder = new int[SIZE];
+        final int[] loadOrder = new int[GROUPS * AREA], unloadOrder = new int[GROUPS * AREA];
         final long[] times = new long[SIZE], held = new long[SIZE], gaps = new long[4096];
         long started, first, last, released, observed, cpu, main, bytes, lastTick;
         long beforeDrainCpu, beforeDrainMain, midStart, midEnd, dispatch;
@@ -167,7 +180,7 @@ final class StreamWorkload implements Listener {
             this.index = index;
             this.hold = hold;
         }
-        int x(int i) { return 251 + (index * GROUPS + i / (SIDE * SIDE)) * 32 + i % SIDE; }
+        int x(int i) { return 251 + (region(index) * GROUPS + i / (SIDE * SIDE)) * 32 + i % SIDE; }
         int z(int i) { return 251 + i / SIDE % SIDE; }
         void start() {
             cpu = CPU.getProcessCpuTime();
@@ -186,6 +199,7 @@ final class StreamWorkload implements Listener {
                 while (failure == null && submitted < SIZE && submitted - completed < WINDOW) {
                     final int i = submitted++, x = x(i), z = z(i);
                     requestedAt[i] = tickNumber();
+                    requestOrder[i] = ++sequence;
                     if (world.isChunkLoaded(x, z)) ++hits;
                     final long sent = System.nanoTime();
                     world.getChunkAtAsync(x, z, false, false).whenComplete((chunk, error) -> {
@@ -195,12 +209,15 @@ final class StreamWorkload implements Listener {
                             if (current != this) throw new AssertionError("Late stage " + index + " callback " + x + "," + z);
                             if (chunk == null) throw new AssertionError("Missing stored chunk " + x + "," + z);
                             if (chunk.getX() != x || chunk.getZ() != z) throw new AssertionError("Mismatched position " + x + "," + z);
+                            final int callbackOrder = ++sequence;
                             if (!chunk.isLoaded()) {
                                 int key = (i / (SIDE * SIDE)) * AREA + (z - 249) * WIDTH + i % SIDE + 2;
                                 throw new AssertionError("Nonresident callback " + x + "," + z
                                         + " stage=" + index + " item=" + i + " request=" + requestedAt[i]
                                         + " load=" + loadedAt[key] + " unload=" + unloadedAt[key]
-                                        + " callback=" + tickNumber() + " worldLoaded=" + world.isChunkLoaded(x, z));
+                                        + " callback=" + tickNumber() + " worldLoaded=" + world.isChunkLoaded(x, z)
+                                        + " order(request,load,unload,callback)=" + requestOrder[i] + "," + loadOrder[key]
+                                        + "," + unloadOrder[key] + "," + callbackOrder);
                             }
                             Material actual = chunk.getBlock(ChunkWorkload.markerX(x), ChunkWorkload.markerY(x, z),
                                     ChunkWorkload.markerZ(z)).getType();
@@ -269,7 +286,7 @@ final class StreamWorkload implements Listener {
             unloadAtObservation = unloads;
             // Inventory the whole radius-two footprint after the timed observations.
             for (int group = 0; group < GROUPS; ++group) {
-                int origin = 249 + (index * GROUPS + group) * 32;
+                int origin = 249 + (region(index) * GROUPS + group) * 32;
                 for (int dx = 0; dx < WIDTH; ++dx) {
                     for (int dz = 0; dz < WIDTH; ++dz) {
                         if (world.isChunkLoaded(origin + dx, 249 + dz)) ++resident;

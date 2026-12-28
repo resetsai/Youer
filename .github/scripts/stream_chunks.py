@@ -2,6 +2,7 @@
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import shutil
 import statistics
@@ -9,6 +10,19 @@ import tempfile
 
 from benchmark_chunks import install, profile, run, worker_settings
 from check_regions import check_terrain
+
+
+def cpu_capacity():
+    # Report the binding limit we can observe. The JVM's processor override
+    # alone says nothing about a hosted runner's cgroup quota.
+    affinity = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count()
+    quota = None
+    limit = Path("/sys/fs/cgroup/cpu.max")
+    if limit.is_file():
+        value, period = limit.read_text().split()
+        if value != "max":
+            quota = int(value) / int(period)
+    return dict(affinity=affinity, quota=quota, jvm=4, effective=min(affinity, quota or affinity, 4))
 
 
 def setup(root, flavor, args):
@@ -46,13 +60,14 @@ def fixture(directory, args, results):
     return snapshot
 
 
-def measure(directory, snapshot, args, flavor, reverse, unload):
+def measure(directory, snapshot, args, flavor, reverse, unload, rotation):
     with tempfile.TemporaryDirectory(dir=directory) as tmp:
         root = Path(tmp) / "server"
         launch, jar = setup(root, flavor, args)
         shutil.copytree(snapshot, root / "workload")
         settings = ("-Dbench.reverse=" + str(reverse).lower(), "-Dbench.unload=" + str(unload).lower(),
-                    f"-Dbench.window={args.window}")
+                    f"-Dbench.window={args.window}", f"-Dbench.rotation={rotation}",
+                    "-Dbench.cpuProfile=" + str(args.cpu_profile).lower())
         log = root / "stream.log"
         try:
             rows = run(root, launch, flavor, "stream", args, settings)
@@ -72,7 +87,7 @@ def measure(directory, snapshot, args, flavor, reverse, unload):
                 or session["main_ms"] <= 0 or session["cpu_ms"] <= 0 or session["tail_ms"] <= 0):
             raise AssertionError(f"Invalid stream totals {session}")
         session["quiet_and_unloaded"] = bool(session["quiet"] and session["remaining"] == session["balance"] == 0)
-        session["cpu_floor_ms"] = max(session["main_ms"], session["cpu_ms"] / session["processors"])
+        session["cpu_floor_ms"] = max(session["main_ms"], session["cpu_ms"] / min(args.capacity["effective"], session["processors"]))
         session["cpu_floor_fraction"] = round(session["cpu_floor_ms"] / session["elapsed_ms"], 4)
         session["targets_s"] = round(1000 * session["targets"] / session["elapsed_ms"], 3)
         if session["quiet_and_unloaded"]:
@@ -88,7 +103,8 @@ def measure(directory, snapshot, args, flavor, reverse, unload):
                 raise AssertionError(f"Invalid stream row {row}")
         result = {"sha256": jar, "threads": threads, "session": session, "warmup": rows[0], "samples": rows[1:-1]}
         if args.profile:
-            result["profile"] = profile(root / "stream.jfr", require_worker=False)
+            result["profile"] = profile(root / "stream.jfr", require_worker=False,
+                                        stream=session if args.cpu_profile else None)
         return result
 
 
@@ -161,15 +177,20 @@ def main():
     parser.add_argument("--fixtures", type=Path, required=True)
     parser.add_argument("--control", type=Path)
     parser.add_argument("--window", type=int, default=128, choices=(32, 64, 128, 256))
-    parser.add_argument("--pairs", type=int, default=2, choices=(2, 4))
-    parser.add_argument("--profile", action="store_true", help="Collect method and allocation samples after warmup")
+    parser.add_argument("--pairs", type=int, default=2, choices=(2, 4, 6, 8))
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--cpu-profile", action="store_true", help="Sample CPU exclusively between session boundaries")
+    mode.add_argument("--profile", action="store_true", help="Collect method and allocation samples after warmup")
     parser.add_argument("--lifetime", choices=("both", "ticket", "unload"), default="both")
     args = parser.parse_args()
     args.rounds, args.side = 20, 16
-    profiling = args.profile
+    args.capacity = cpu_capacity()
+    print("STREAM CPU", args.capacity, flush=True)
+    profiling = args.profile or args.cpu_profile
     args.profile = False
     servers = ["youer", "control"] if args.control else ["youer", "paper", "purpur"]
-    results = {"trials": [], "failures": [], "window": args.window, "profiled": profiling, "lifetime": args.lifetime}
+    results = {"trials": [], "failures": [], "window": args.window, "profiled": profiling,
+               "cpu_only": args.cpu_profile, "lifetime": args.lifetime, "capacity": args.capacity}
     print("STREAM WINDOW", args.window, flush=True)
     with tempfile.TemporaryDirectory(prefix="youer-stream-") as tmp:
         directory = Path(tmp)
@@ -178,13 +199,14 @@ def main():
         for unload in {"both": (False, True), "ticket": (False,), "unload": (True,)}[args.lifetime]:
             for pair in range(args.pairs):
                 reverse = bool(pair % 2)
+                rotation = (pair // 2) % 4
                 offset = (pair // 2 + int(unload)) % len(servers)
                 order = servers[offset:] + servers[:offset]
                 for flavor in (order[::-1] if reverse ^ unload else order):
-                    print("STREAM START", flavor, pair, "unload", unload, flush=True)
+                    print("STREAM START", flavor, pair, "unload", unload, "rotation", rotation, flush=True)
                     try:
-                        trial = measure(directory, snapshot, args, flavor, reverse, unload)
-                        results["trials"].append(dict(trial, flavor=flavor, pair=pair, unload=unload))
+                        trial = measure(directory, snapshot, args, flavor, reverse, unload, rotation)
+                        results["trials"].append(dict(trial, flavor=flavor, pair=pair, unload=unload, rotation=rotation))
                     except Exception as exc:
                         results["failures"].append([flavor, pair, unload, str(exc)])
                         print("STREAM FAILED", results["failures"][-1], flush=True)
