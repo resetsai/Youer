@@ -156,8 +156,9 @@ public final class BlockStarLightEngine extends StarLightEngine {
 
             final int neighbourLevel = this.getLightLevel(sectionIndex, (offX & 15) | ((offZ & 15) << 4) | ((offY & 15) << 8));
 
-            if ((neighbourLevel - 1) <= level) {
-                // don't need to test transparency, we know it wont affect the result.
+            final int candidate = neighbourLevel - opacity;
+            if (candidate <= level) {
+                // Occlusion can only reduce the light admitted by this face.
                 continue;
             }
 
@@ -175,10 +176,7 @@ public final class BlockStarLightEngine extends StarLightEngine {
                 }
             }
 
-            // passed transparency,
-
-            final int calculated = neighbourLevel - opacity;
-            level = Math.max(calculated, level);
+            level = candidate;
             if (level > expect) {
                 return level;
             }

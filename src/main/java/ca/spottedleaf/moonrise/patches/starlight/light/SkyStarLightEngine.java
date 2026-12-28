@@ -1,4 +1,4 @@
-// From Tuinity/Moonrise @ 2eae1b1f (GPL-3.0). See LICENCE/Moonrise.md.
+// Adapted for Youer on 2026-12-27 from Tuinity/Moonrise @ 2eae1b1f (GPL-3.0). See LICENCE/Moonrise.md.
 package ca.spottedleaf.moonrise.patches.starlight.light;
 
 import ca.spottedleaf.moonrise.common.util.WorldUtil;
@@ -307,6 +307,7 @@ public final class SkyStarLightEngine extends StarLightEngine {
         final BlockState conditionallyOpaqueState;
         this.recalcCenterPos.set(worldX, worldY, worldZ);
         final int opacity = Math.max(1, centerState.getLightBlock(lightAccess.getLevel(), this.recalcCenterPos));
+        if (opacity >= 15) return 0;
         if (((StarlightAbstractBlockState)centerState).starlight$isConditionallyFullOpaque()) {
             conditionallyOpaqueState = centerState;
         } else {
@@ -324,8 +325,9 @@ public final class SkyStarLightEngine extends StarLightEngine {
 
             final int neighbourLevel = this.getLightLevel(sectionIndex, (offX & 15) | ((offZ & 15) << 4) | ((offY & 15) << 8));
 
-            if ((neighbourLevel - 1) <= level) {
-                // don't need to test transparency, we know it wont affect the result.
+            final int candidate = neighbourLevel - opacity;
+            if (candidate <= level) {
+                // Occlusion can only reduce the light admitted by this face.
                 continue;
             }
 
@@ -344,8 +346,7 @@ public final class SkyStarLightEngine extends StarLightEngine {
                 }
             }
 
-            final int calculated = neighbourLevel - opacity;
-            level = Math.max(calculated, level);
+            level = candidate;
             if (level > expect) {
                 return level;
             }

@@ -510,31 +510,30 @@ public abstract class StarLightEngine {
 
             int centerDelayedChecks = 0;
             int neighbourDelayedChecks = 0;
+            // The opposite face differs only in the four local bits of its normal axis.
+            final int flip = neighbourOffX == 0 ? 0xf0 : 0x0f;
+            final int step = incX | (incZ << 4);
+            final int first = (startX & 15) | ((startZ & 15) << 4);
             for (int currY = chunkY << 4, maxY = currY | 15; currY <= maxY; ++currY) {
-                for (int i = 0, currX = startX, currZ = startZ; i < 16; ++i, currX += incX, currZ += incZ) {
+                int currentIndex = first | ((currY & 15) << 8);
+                for (int i = 0, currX = startX, currZ = startZ; i < 16; ++i, currX += incX, currZ += incZ, currentIndex += step) {
                     final int neighbourX = currX + neighbourOffX;
                     final int neighbourZ = currZ + neighbourOffZ;
-
-                    final int currentIndex = (currX & 15) |
-                            ((currZ & 15)) << 4 |
-                            ((currY & 15) << 8);
                     final int currentLevel = currNibble.getUpdating(currentIndex);
-
-                    final int neighbourIndex =
-                            (neighbourX & 15) |
-                            ((neighbourZ & 15)) << 4 |
-                            ((currY & 15) << 8);
+                    final int neighbourIndex = currentIndex ^ flip;
                     final int neighbourLevel = neighbourNibble.getUpdating(neighbourIndex);
 
                     // the checks are delayed because the checkBlock method clobbers light values - which then
                     // affect later calculate light value operations. While they don't affect it in a behaviourly significant
                     // way, they do have a negative performance impact due to simply queueing more values
 
-                    if (this.calculateLightValue(lightAccess, currX, currY, currZ, currentLevel) != currentLevel) {
+                    if ((!this.skylightPropagator || currentLevel != 15)
+                            && this.calculateLightValue(lightAccess, currX, currY, currZ, currentLevel) != currentLevel) {
                         this.chunkCheckDelayedUpdatesCenter[centerDelayedChecks++] = currentIndex;
                     }
 
-                    if (this.calculateLightValue(lightAccess, neighbourX, currY, neighbourZ, neighbourLevel) != neighbourLevel) {
+                    if ((!this.skylightPropagator || neighbourLevel != 15)
+                            && this.calculateLightValue(lightAccess, neighbourX, currY, neighbourZ, neighbourLevel) != neighbourLevel) {
                         this.chunkCheckDelayedUpdatesNeighbour[neighbourDelayedChecks++] = neighbourIndex;
                     }
                 }
