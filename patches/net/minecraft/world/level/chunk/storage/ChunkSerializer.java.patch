@@ -216,7 +216,8 @@
 +
      public static CompoundTag write(ServerLevel p_63455_, ChunkAccess p_63456_) {
          ChunkPos chunkpos = p_63456_.getPos();
-         CompoundTag compoundtag = NbtUtils.addCurrentDataVersion(new CompoundTag());
+-        CompoundTag compoundtag = NbtUtils.addCurrentDataVersion(new CompoundTag());
++        CompoundTag compoundtag = NbtUtils.addCurrentDataVersion(new CompoundTag(24));
 @@ -314,39 +_,62 @@
          Registry<Biome> registry = p_63455_.registryAccess().registryOrThrow(Registries.BIOME);
 -        Codec<PalettedContainerRO<Holder<Biome>>> codec = makeBiomeCodec(registry);
@@ -245,7 +246,8 @@
 -            DataLayer datalayer1 = levellightengine.getLayerListener(LightLayer.SKY).getDataLayerData(SectionPos.of(chunkpos, i));
 -            if (flag1 || datalayer != null || datalayer1 != null) {
 +            if (flag1 || lit) {
-                 CompoundTag compoundtag1 = new CompoundTag();
+-                CompoundTag compoundtag1 = new CompoundTag();
++                CompoundTag compoundtag1 = new CompoundTag(7);
                  if (flag1) {
                      LevelChunkSection levelchunksection = alevelchunksection[j];
 -                    compoundtag1.put("block_states", BLOCK_STATE_CODEC.encodeStart(NbtOps.INSTANCE, levelchunksection.getStates()).getOrThrow());
@@ -324,7 +326,8 @@
  
          saveTicks(p_63455_, compoundtag, p_63456_.getTicksForSerialization());
          compoundtag.put("PostProcessing", packOffsets(p_63456_.getPostProcessing()));
-         CompoundTag compoundtag2 = new CompoundTag();
+-        CompoundTag compoundtag2 = new CompoundTag();
++        CompoundTag compoundtag2 = new CompoundTag(6);
  
          for (Entry<Heightmap.Types, Heightmap> entry : p_63456_.getHeightmaps()) {
 -            if (p_63456_.getPersistedStatus().heightmapsAfter().contains(entry.getKey())) {

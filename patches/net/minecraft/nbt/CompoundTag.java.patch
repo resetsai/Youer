@@ -22,7 +22,7 @@
                  Tag tag = CompoundTag.readNamedTagData(TagTypes.getType(b0), s, p_302338_, p_302362_);
                  if (map.put(s, tag) == null) {
                      p_302362_.accountBytes(36L);
-@@ -168,6 +_,17 @@
+@@ -168,11 +_,21 @@
          this(Maps.newHashMap());
      }
  
@@ -39,7 +39,14 @@
 +
      @Override
      public void write(DataOutput p_128341_) throws IOException {
-         for (String s : this.tags.keySet()) {
+-        for (String s : this.tags.keySet()) {
+-            Tag tag = this.tags.get(s);
+-            writeNamedTag(s, tag, p_128341_);
++        for (var entry : this.tags.entrySet()) {
++            writeNamedTag(entry.getKey(), entry.getValue(), p_128341_);
+         }
+ 
+         p_128341_.writeByte(0);
 @@ -211,6 +_,7 @@
  
      @Nullable
@@ -48,3 +55,141 @@
          return this.tags.put(p_128366_, p_128367_);
      }
  
+@@ -307,8 +_,23 @@
+     }
+ 
+-    public byte getByte(String p_128446_) {
+-        try {
+-            if (this.contains(p_128446_, 99)) {
+-                return ((NumericTag)this.tags.get(p_128446_)).getAsByte();
++    // Read a typed value once. A subclass can override contains() or
++    // getTagType() to expose virtual data, so keep its original lookup.
++    @Nullable
++    private Tag youer$typedValue(String key, int expected) {
++        if (this.getClass() != CompoundTag.class) {
++            boolean present = expected == 9 ? this.getTagType(key) == 9 : this.contains(key, expected);
++            return present ? this.tags.get(key) : null;
++        }
++        Tag result = this.tags.get(key);
++        if (result == null) return null;
++        int type = result.getId();
++        return type == expected || (expected == 99 && type >= 1 && type <= 6) ? result : null;
++    }
++
++    public byte getByte(String p_128446_) {
++        try {
++            Tag value = this.youer$typedValue(p_128446_, 99);
++            if (value != null) {
++                return ((NumericTag)value).getAsByte();
+             }
+         } catch (ClassCastException classcastexception) {
+@@ -320,6 +_,7 @@
+     public short getShort(String p_128449_) {
+         try {
+-            if (this.contains(p_128449_, 99)) {
+-                return ((NumericTag)this.tags.get(p_128449_)).getAsShort();
++            Tag value = this.youer$typedValue(p_128449_, 99);
++            if (value != null) {
++                return ((NumericTag)value).getAsShort();
+             }
+         } catch (ClassCastException classcastexception) {
+@@ -331,6 +_,7 @@
+     public int getInt(String p_128452_) {
+         try {
+-            if (this.contains(p_128452_, 99)) {
+-                return ((NumericTag)this.tags.get(p_128452_)).getAsInt();
++            Tag value = this.youer$typedValue(p_128452_, 99);
++            if (value != null) {
++                return ((NumericTag)value).getAsInt();
+             }
+         } catch (ClassCastException classcastexception) {
+@@ -342,6 +_,7 @@
+     public long getLong(String p_128455_) {
+         try {
+-            if (this.contains(p_128455_, 99)) {
+-                return ((NumericTag)this.tags.get(p_128455_)).getAsLong();
++            Tag value = this.youer$typedValue(p_128455_, 99);
++            if (value != null) {
++                return ((NumericTag)value).getAsLong();
+             }
+         } catch (ClassCastException classcastexception) {
+@@ -353,6 +_,7 @@
+     public float getFloat(String p_128458_) {
+         try {
+-            if (this.contains(p_128458_, 99)) {
+-                return ((NumericTag)this.tags.get(p_128458_)).getAsFloat();
++            Tag value = this.youer$typedValue(p_128458_, 99);
++            if (value != null) {
++                return ((NumericTag)value).getAsFloat();
+             }
+         } catch (ClassCastException classcastexception) {
+@@ -364,6 +_,7 @@
+     public double getDouble(String p_128460_) {
+         try {
+-            if (this.contains(p_128460_, 99)) {
+-                return ((NumericTag)this.tags.get(p_128460_)).getAsDouble();
++            Tag value = this.youer$typedValue(p_128460_, 99);
++            if (value != null) {
++                return ((NumericTag)value).getAsDouble();
+             }
+         } catch (ClassCastException classcastexception) {
+@@ -375,6 +_,7 @@
+     public String getString(String p_128462_) {
+         try {
+-            if (this.contains(p_128462_, 8)) {
+-                return this.tags.get(p_128462_).getAsString();
++            Tag value = this.youer$typedValue(p_128462_, 8);
++            if (value != null) {
++                return value.getAsString();
+             }
+         } catch (ClassCastException classcastexception) {
+@@ -386,6 +_,7 @@
+     public byte[] getByteArray(String p_128464_) {
+         try {
+-            if (this.contains(p_128464_, 7)) {
+-                return ((ByteArrayTag)this.tags.get(p_128464_)).getAsByteArray();
++            Tag value = this.youer$typedValue(p_128464_, 7);
++            if (value != null) {
++                return ((ByteArrayTag)value).getAsByteArray();
+             }
+         } catch (ClassCastException classcastexception) {
+@@ -398,6 +_,7 @@
+     public int[] getIntArray(String p_128466_) {
+         try {
+-            if (this.contains(p_128466_, 11)) {
+-                return ((IntArrayTag)this.tags.get(p_128466_)).getAsIntArray();
++            Tag value = this.youer$typedValue(p_128466_, 11);
++            if (value != null) {
++                return ((IntArrayTag)value).getAsIntArray();
+             }
+         } catch (ClassCastException classcastexception) {
+@@ -410,6 +_,7 @@
+     public long[] getLongArray(String p_128468_) {
+         try {
+-            if (this.contains(p_128468_, 12)) {
+-                return ((LongArrayTag)this.tags.get(p_128468_)).getAsLongArray();
++            Tag value = this.youer$typedValue(p_128468_, 12);
++            if (value != null) {
++                return ((LongArrayTag)value).getAsLongArray();
+             }
+         } catch (ClassCastException classcastexception) {
+@@ -422,6 +_,7 @@
+     public CompoundTag getCompound(String p_128470_) {
+         try {
+-            if (this.contains(p_128470_, 10)) {
+-                return (CompoundTag)this.tags.get(p_128470_);
++            Tag value = this.youer$typedValue(p_128470_, 10);
++            if (value != null) {
++                return (CompoundTag)value;
+             }
+         } catch (ClassCastException classcastexception) {
+@@ -434,6 +_,7 @@
+     public ListTag getList(String p_128438_, int p_128439_) {
+         try {
+-            if (this.getTagType(p_128438_) == 9) {
+-                ListTag listtag = (ListTag)this.tags.get(p_128438_);
++            Tag value = this.youer$typedValue(p_128438_, 9);
++            if (value != null) {
++                ListTag listtag = (ListTag)value;
+                 if (!listtag.isEmpty() && listtag.getElementType() != p_128439_) {
+                     return new ListTag();

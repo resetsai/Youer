@@ -2888,6 +2888,7 @@ public final class ProbeMod {
             }
             verifyStructureSeeds(level);
             verifySnapshot(level, chunk);
+            TypedTags.verify();
             verifyPalette(level);
             tickSections(level);
             verifyNeighbourTransitions();

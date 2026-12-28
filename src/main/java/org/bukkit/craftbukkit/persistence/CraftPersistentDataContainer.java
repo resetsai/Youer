@@ -111,7 +111,7 @@ public class CraftPersistentDataContainer extends io.papermc.paper.persistence.P
     }
 
     public CompoundTag toTagCompound() {
-        CompoundTag tag = new CompoundTag();
+        CompoundTag tag = new CompoundTag(this.customDataTags.size());
         for (Entry<String, Tag> entry : this.customDataTags.entrySet()) {
             tag.put(entry.getKey(), entry.getValue().copy());
         }

@@ -135,7 +135,7 @@ public final class SectionPalettes {
     }
 
     private static CompoundTag write(ListTag entries, long[] data) {
-        CompoundTag result = new CompoundTag();
+        CompoundTag result = new CompoundTag(data == null ? 1 : 2);
         result.put("palette", entries);
         if (data != null) result.putLongArray("data", data);
         return result;
@@ -145,7 +145,7 @@ public final class SectionPalettes {
     public static CompoundTag writeBlocks(PalettedContainer<BlockState> container) {
         if (container.getClass() != PalettedContainer.class) return null;
         var packed = container.youer$packForSave(Block.BLOCK_STATE_REGISTRY, PalettedContainer.Strategy.SECTION_STATES);
-        ListTag entries = new ListTag();
+        ListTag entries = new ListTag(packed.entries().size());
         SectionPalettes cache = LOCAL.get();
         for (int i = 0; i < packed.entries().size(); ++i) {
             entries.add(cache.encode(packed.entries().get(i)));
@@ -158,7 +158,7 @@ public final class SectionPalettes {
         if (container.getClass() != PalettedContainer.class) return null;
         var packed = ((PalettedContainer<Holder<Biome>>)container).youer$packForSave(
                 registry.asHolderIdMap(), PalettedContainer.Strategy.SECTION_BIOMES);
-        ListTag entries = new ListTag();
+        ListTag entries = new ListTag(packed.entries().size());
         for (int i = 0; i < packed.entries().size(); ++i) {
             Holder<Biome> entry = packed.entries().get(i);
             var key = entry.unwrapKey().orElse(null);
