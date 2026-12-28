@@ -934,6 +934,7 @@ public final class ProbeMod {
         }
     }
 
+    private final TickSnapshotTest tickSnapshot = new TickSnapshotTest();
     private final SendDependencyTest sendDependencies = new SendDependencyTest();
     private final java.util.Map<Long, Boolean> watchers = new java.util.HashMap<>();
     private int sentCount, droppedCount;
@@ -3210,6 +3211,7 @@ public final class ProbeMod {
             probeActivationDistance(visible);
             IncrementalSaveTest.tick(visible, ProbeMod::mark);
             sendDependencies.tick(visible, ProbeMod::mark);
+            if (visible == probedLevel) tickSnapshot.tick(visible, ProbeMod::mark);
         }
         if (WRITE && emptyTicks >= 0 && event.getLevel() instanceof ServerLevel idle
                 && "probe-warp".equals(idle.getWorld().getName())) emptyWorld(idle);

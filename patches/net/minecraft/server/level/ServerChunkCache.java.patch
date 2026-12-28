@@ -107,7 +107,7 @@
 +            var ticking = world.moonrise$getPlayerTickingChunks();
 +            list.snapshot(ticking.getRawData(), ticking.size());
  
-@@ -348,15 +_,33 @@
+@@ -348,21 +_,44 @@
                  );
                  this.lastSpawnState = naturalspawner$spawnstate;
                  profilerfiller.popPush("spawnAndTick");
@@ -139,12 +139,24 @@
                      LevelChunk levelchunk1 = serverchunkcache$chunkandholder.chunk;
                      ChunkPos chunkpos = levelchunk1.getPos();
 -                    if (this.level.isNaturalSpawningAllowed(chunkpos) && this.chunkMap.anyPlayerCloseEnoughForSpawning(chunkpos)) {
-+                    if ((this.level.isNaturalSpawningAllowed(chunkpos) && this.chunkMap.youer$hasSpawnCandidate(chunkpos, false, serverchunkcache$chunkandholder.holder)) || this.distanceManager.shouldForceTicks(chunkpos.toLong())) {
++                    // Spawn events and mid-tick work can demote or replace a chunk after the snapshot.
++                    ChunkHolder holder = serverchunkcache$chunkandholder.holder;
++                    if (holder.getTickingChunk() != levelchunk1) continue;
++                    boolean spawn = flag1 && (this.spawnEnemies || this.spawnFriendlies);
++                    int ranges = this.chunkMap.youer$spawnRanges(chunkpos, holder, ChunkMap.YOUER_NEAR_PLAYER
++                            | (spawn ? ChunkMap.YOUER_MOB_RANGE : 0));
++                    if ((ranges & ChunkMap.YOUER_NEAR_PLAYER) != 0 || this.distanceManager.shouldForceTicks(chunkpos.toLong())) {
                          levelchunk1.incrementInhabitedTime(j);
 -                        if (flag1 && (this.spawnEnemies || this.spawnFriendlies) && this.level.getWorldBorder().isWithinBounds(chunkpos)) {
-+                        if (flag1 && (this.spawnEnemies || this.spawnFriendlies) && this.level.getWorldBorder().isWithinBounds(chunkpos)
-+                                && this.chunkMap.youer$hasSpawnCandidate(chunkpos, true, serverchunkcache$chunkandholder.holder)) {
++                        if (spawn && (ranges & ChunkMap.YOUER_MOB_RANGE) != 0 && this.level.getWorldBorder().isWithinBounds(chunkpos)) {
                              NaturalSpawner.spawnForChunk(this.level, levelchunk1, naturalspawner$spawnstate, this.spawnFriendlies, this.spawnEnemies, flag);
+                         }
+ 
+-                        if (this.level.shouldTickBlocksAt(chunkpos.toLong())) {
++                        if (holder.getTickingChunk() == levelchunk1) {
+                             this.level.tickChunk(levelchunk1, k);
+                         }
+                     }
 @@ -376,6 +_,8 @@
  
              profilerfiller.popPush("broadcast");

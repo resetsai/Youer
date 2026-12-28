@@ -129,7 +129,7 @@
          p_294215_.connection.chunkSender.dropChunk(p_294215_, p_294758_);
      }
  
-@@ -907,24 +_,49 @@
+@@ -907,24 +_,65 @@
      }
  
      private CompletableFuture<Optional<CompoundTag>> readChunk(ChunkPos p_214964_) {
@@ -168,7 +168,17 @@
 +        return this.youer$hasSpawnCandidate(p_183880_, reducedRange, null);
 +    }
 +
++    static final int YOUER_NEAR_PLAYER = 1;
++    static final int YOUER_MOB_RANGE = 2;
++
 +    public boolean youer$hasSpawnCandidate(ChunkPos pos, boolean reducedRange, @javax.annotation.Nullable ChunkHolder holder) {
++        int requested = reducedRange ? YOUER_MOB_RANGE : YOUER_NEAR_PLAYER;
++        return (this.youer$spawnRanges(pos, holder, requested) & requested) != 0;
++    }
++
++    // The full 128-block range and the per-player event radius can be
++    // satisfied by different players. Compute both from the same live list.
++    int youer$spawnRanges(ChunkPos pos, @javax.annotation.Nullable ChunkHolder holder, int requested) {
 +        // The tick snapshot already carries the holder. A plugin could have
 +        // demoted it during an earlier chunk's callback, so check it each time.
 +        var current = holder == null ? null
@@ -181,14 +191,20 @@
 +            players = ((ChunkSystemServerLevel)(Object)this.level).moonrise$getNearbyPlayers()
 +                    .getPlayers(pos, NearbyPlayers.NearbyMapType.SPAWN_RANGE);
 +        }
-+        if (players == null) return false;
++        if (players == null) return 0;
++        int found = 0;
 +        ServerPlayer[] raw = players.getRawDataUnchecked();
 +        int size = players.size();
 +        java.util.Objects.checkFromIndexSize(0, size, raw.length);
 +        for (int i = 0; i < size; ++i) {
-+            if (this.youer$canSpawnNear(raw[i], pos, reducedRange)) return true;
++            ServerPlayer player = raw[i];
++            if (player.isSpectator()) continue;
++            double distance = euclideanDistanceSquared(pos, player);
++            if (distance < 16384.0) found |= YOUER_NEAR_PLAYER;
++            if (distance < player.youerSpawnRadiusSquared) found |= YOUER_MOB_RANGE;
++            if ((found & requested) == requested) break;
 +        }
-+        return false;
++        return found;
      }
  
 @@ -945,13 +_,17 @@
