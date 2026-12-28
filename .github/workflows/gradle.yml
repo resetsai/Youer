@@ -51,8 +51,10 @@ jobs:
     - name: Select disposable test suites
       id: select
       env:
-        SUITE: ${{ (github.event_name == 'push' && github.event.before == '21863e9b75c0208c9d5edb7795f828d3ae0c1083' && endsWith(github.event.head_commit.message, 'Verify-Server: ephemeral')) && 'acceptance' || inputs.suite || 'build' }}
-        ACCEPT_EULA: ${{ (github.event_name == 'push' && github.event.before == '21863e9b75c0208c9d5edb7795f828d3ae0c1083' && endsWith(github.event.head_commit.message, 'Verify-Server: ephemeral')) || inputs.accept_eula }}
+        SUITE: >-
+          ${{ (github.event_name == 'push' && github.event.before == '81f3b281350a3411354d1ce6cc4761483a646b05' && contains(github.event.head_commit.message, 'Verify-Server: ephemeral')) && 'acceptance' || inputs.suite || 'build' }}
+        ACCEPT_EULA: >-
+          ${{ (github.event_name == 'push' && github.event.before == '81f3b281350a3411354d1ce6cc4761483a646b05' && contains(github.event.head_commit.message, 'Verify-Server: ephemeral')) || inputs.accept_eula }}
       run: |
         python3 - <<'PY'
         import json
