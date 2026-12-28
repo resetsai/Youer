@@ -45,7 +45,7 @@ final class MultipartTest {
         if (!level.addFreshEntity(owner, SpawnReason.CUSTOM)) throw new AssertionError("Missing mutable part owner");
         try {
             for (var part : owner.parts) part.setPos(1018.5, 194, 1030.5);
-            var type = EntityTypeTest.forClass(Part.class);
+            EntityTypeTest<Entity, Part> type = EntityTypeTest.forClass(Part.class);
             var result = new ArrayList<Part>();
             for (boolean accept : new boolean[]{true, false}) {
                 result.clear();

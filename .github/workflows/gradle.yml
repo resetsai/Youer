@@ -56,9 +56,9 @@ jobs:
       id: select
       env:
         SUITE: >-
-          ${{ (github.event_name == 'push' && github.event.before == '1e02b1b6c6e69bbd66b6ab21e1ef7487d302e13d' && contains(github.event.head_commit.message, 'Verify-Server: ephemeral')) && 'integration' || inputs.suite || 'build' }}
+          ${{ (github.event_name == 'push' && github.event.before == '6cba8ac8649179aec01894eb1403652964e7c151' && contains(github.event.head_commit.message, 'Verify-Server: ephemeral')) && 'integration' || inputs.suite || 'build' }}
         ACCEPT_EULA: >-
-          ${{ (github.event_name == 'push' && github.event.before == '1e02b1b6c6e69bbd66b6ab21e1ef7487d302e13d' && contains(github.event.head_commit.message, 'Verify-Server: ephemeral')) || inputs.accept_eula }}
+          ${{ (github.event_name == 'push' && github.event.before == '6cba8ac8649179aec01894eb1403652964e7c151' && contains(github.event.head_commit.message, 'Verify-Server: ephemeral')) || inputs.accept_eula }}
       run: |
         python3 - <<'PY'
         import json
@@ -77,7 +77,7 @@ jobs:
                   "acceptance": acceptance + speed}
         selected = groups.get(suite, [suite])
         if suite == "integration" and os.environ["GITHUB_EVENT_NAME"] == "push":
-            selected = ["compatibility","terrain","biomes","profile","pair-generation"]
+            selected = ["compatibility","client","terrain","biomes","profile","pair-generation"]
         jobs = [dict(suite=name,
                      original=name in {"compatibility", "benchmark", "players", "terrain", "biomes",
                                        "players-reverse", "benchmark-reverse", "paired-neo", "paired-players"},
@@ -377,19 +377,19 @@ jobs:
           --youer projects/youer/build/libs/*-server.jar --fixtures projects/youer/build/benchmark \
           --baseline "$RUNNER_TEMP/$BASELINE" --pairs 8
 
-    - name: Fetch pinned Youer control 1e02b1b6
+    - name: Fetch pinned Youer control df84d903
       if: matrix.suite == 'pair-generation'
       uses: actions/download-artifact@v5
       with:
         name: Youer-1.21.1-server
         github-token: ${{ github.token }}
-        run-id: 52339933201
+        run-id: 52339338410
         path: ${{ runner.temp }}/control
 
     - name: Compare generation on alternating JVMs
       if: matrix.suite == 'pair-generation'
       env:
-        CONTROL_SHA: 1e02b1b6c6e69bbd66b6ab21e1ef7487d302e13d
+        CONTROL_SHA: df84d903c343bf7673f9bf933bb4c5c412422e72
       timeout-minutes: 115
       run: |
         python3 -u .github/scripts/benchmark_chunks.py --drivers neo --servers youer --support --generation --side 10 --rounds 7 --accept-eula \
