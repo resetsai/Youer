@@ -1,14 +1,39 @@
 """Exercise failure classification and forward/reverse pairing without starting a server."""
 from contextlib import redirect_stdout
-from io import StringIO
+from io import BytesIO, StringIO
+import json
 from unittest import TestCase, main
 from unittest.mock import patch
+from zipfile import ZipFile
 
 from benchmark_chunks import callback_evidence, check_worker_samples, paired_settings, verify_pair
+from check_server_reporting import check_mixins, SERVER_CONFIGS
 from stream_chunks import balanced_trials
 
 
 class ReportTest(TestCase):
+    def test_mixin_registration(self):
+        def check(paths, omit=None, misplaced=None):
+            with ZipFile(BytesIO(), "w") as archive:
+                archive.writestr("META-INF/neoforge.mods.toml", "".join(f'[[mixins]]\nconfig="{path}"\n' for path in paths))
+                for i, path in enumerate(sorted(SERVER_CONFIGS)):
+                    section = "server" if path.startswith("youer-moonrise") else "mixins"
+                    if path == misplaced:
+                        section = "mixins"
+                    archive.writestr(path, json.dumps({"required": True, "injectors": {"defaultRequire": 1},
+                                                      "package": "fixture", section: [f"Test{i}"]}))
+                    if i != omit:
+                        archive.writestr(f"fixture/Test{i}.class", b"fixture")
+                return check_mixins(archive, "fixture")
+
+        self.assertEqual(check(SERVER_CONFIGS), 4)
+        with self.assertRaises(ValueError):
+            check([*SERVER_CONFIGS, "youer.mixins.json"])
+        with self.assertRaises(ValueError):
+            check(SERVER_CONFIGS, omit=1)
+        with self.assertRaises(ValueError):
+            check(SERVER_CONFIGS, misplaced="youer-moonrise.mixins.json")
+
     def test_worker_comparison(self):
         opts = ("-Dbench.support=true",)
         self.assertEqual(paired_settings(None, False, opts), (opts, 2))

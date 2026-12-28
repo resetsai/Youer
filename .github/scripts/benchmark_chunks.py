@@ -446,6 +446,7 @@ def compare_builds(args, results):
     options = ("-Dbench.support=true",)
     results["environment"]["pairs"] = args.pairs
     results["environment"]["control"] = os.environ.get("CONTROL_SHA")
+    results["environment"]["candidate"] = os.getenv("CANDIDATE_SHA", os.getenv("GITHUB_SHA"))
     results["environment"]["generation"] = args.generation
     with tempfile.TemporaryDirectory(prefix="youer-pairs-") as directory:
         base = Path(directory)

@@ -385,7 +385,7 @@ def main():
     destination = Path("players-profile.json" if args.profile else "players-results.json")
     environment = dict(cpu=os.cpu_count(), capacity=cpu_capacity(), platform=platform.platform(), commit=os.getenv("GITHUB_SHA"),
                        players=CLIENTS, profiled=args.profile, reverse=args.reverse, entities=CLIENTS * PER_CLIENT, distance=4,
-                       soak_minutes=args.soak_minutes, compare_workers=args.compare_workers,
+                       soak_minutes=args.soak_minutes, compare_workers=args.compare_workers, control=os.getenv("CONTROL_SHA"),
                        seed=417109, pairs=args.pairs if args.control else None, drivers=args.drivers, layouts=args.layout,
                        java=subprocess.check_output(["java", "-version"], stderr=subprocess.STDOUT, text=True))
     if Path("/proc/cpuinfo").exists():

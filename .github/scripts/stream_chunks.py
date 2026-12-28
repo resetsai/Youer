@@ -253,6 +253,7 @@ def main():
     args.profile = False
     servers = ["youer", "control"] if args.control else ["youer", "paper", "purpur"]
     results = {"trials": [], "failures": [], "balanced": [], "failure_evidence": [],
+               "commit": os.getenv("GITHUB_SHA"), "control": os.getenv("CONTROL_SHA"),
                "window": args.window, "profiled": profiling, "reverse_targets": args.reverse_targets,
                "cpu_only": args.cpu_profile, "lifetime": args.lifetime, "capacity": args.capacity}
     print("STREAM WINDOW", args.window, "reverse_targets", args.reverse_targets, flush=True)

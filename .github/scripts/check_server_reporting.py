@@ -1,8 +1,10 @@
 """Check runtime components, test isolation and reporting integrations in the packaged server."""
 
 from io import BytesIO
+import json
 from pathlib import Path
 import sys
+import tomllib
 from zipfile import ZipFile
 
 
@@ -39,6 +41,32 @@ PROBE_CONFIG = "youer-probe.mixins.json"
 OBSERVERS = {"ci/modprobe/mixin/SpawnObserver.class", "ci/modprobe/mixin/BlockTickObserver.class"}
 
 
+SERVER_CONFIGS = {"neoforge.mixins.json", "youer.mixins.json", "youer-moonrise.mixins.json",
+                  "youer-moonrise-neoforge.mixins.json"}
+
+
+def check_mixins(archive, label):
+    metadata = tomllib.loads(archive.read("META-INF/neoforge.mods.toml").decode())
+    configs = [entry["config"] for entry in metadata["mixins"]]
+    if set(configs) != SERVER_CONFIGS or len(configs) != len(SERVER_CONFIGS):
+        raise ValueError(f"{label} has unexpected Mixin registrations: {configs}")
+    names = set(archive.namelist())
+    seen = set()
+    for path in configs:
+        config = json.loads(archive.read(path))
+        section = "server" if path.startswith("youer-moonrise") else "mixins"
+        if (config.get("required") is not True or config.get("injectors", {}).get("defaultRequire") != 1
+                or not config.get(section) or config.get("client")
+                or config.get("mixins" if section == "server" else "server")):
+            raise ValueError(f"{label}!{path} has missing or misplaced required Mixins")
+        for entry in config[section]:
+            name = (config["package"] + "." + entry).replace(".", "/") + ".class"
+            if name in seen or name not in names:
+                raise ValueError(f"{label}!{path} has a missing or duplicate Mixin: {name}")
+            seen.add(name)
+    return len(seen)
+
+
 def check_fixtures(build):
     fixtures = ("probe/ChunkProbeMod.jar", "probe/ChunkProbe.jar", "benchmark/BukkitBenchmark.jar",
                 "benchmark/NeoBenchmark.jar", "benchmark/ShipwreckProbe.jar", "benchmark/MountProbe.jar")
@@ -58,6 +86,9 @@ def check_jar(archive, label, missing, violations):
     for entry in archive.infolist():
         name = entry.filename
         missing.discard(name)
+        if name == "com/mohistmc/youer/chunk/MoonriseBridge.class":
+            count = check_mixins(archive, label)
+            print(f"Verified {count} server Mixins in {len(SERVER_CONFIGS)} configurations.")
         if name == PROBE_CONFIG or (name.endswith(".class") and name.startswith(FIXTURES)):
             violations.add(f"{label}!{name} contains a test fixture")
         if name.endswith(".jar"):
