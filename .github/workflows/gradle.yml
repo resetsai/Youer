@@ -66,6 +66,25 @@ jobs:
     - name: Check Python test and benchmark entry points
       run: python3 -m py_compile .github/scripts/*.py
 
+    - name: Verify upstream files for the additional integration fixtures
+      if: >-
+        github.event_name == 'push' && contains(github.event.head_commit.message, 'Verify-Fixtures: upstream')
+      run: |
+        PYTHONPATH=.github/scripts python3 - <<'PY'
+        import hashlib, json
+        from urllib.parse import urlsplit
+        from server_artifacts import fetch
+        for version in ("ecqqLKUO", "x7kQWVju"):
+            record = json.loads(fetch(f"https://api.modrinth.com/v2/version/{version}"))
+            assert record["id"] == version and "1.21.1" in record["game_versions"]
+            for jar in record["files"]:
+                if not jar["filename"].endswith(".jar"): continue
+                assert urlsplit(jar["url"]).hostname == "cdn.modrinth.com"
+                data = fetch(jar["url"])
+                assert hashlib.sha512(data).hexdigest() == jar["hashes"]["sha512"]
+                print("FIXTURE", jar["url"], hashlib.sha256(data).hexdigest())
+        PY
+
     - name: Set up JDK 21
       uses: actions/setup-java@v5
       with:
@@ -232,6 +251,28 @@ jobs:
       with:
         name: chunk-players
         path: players-results.json
+
+    - name: Fetch the verified generation baseline
+      if: >-
+        github.event_name == 'push' && contains(github.event.head_commit.message, 'Generation-Pair: ephemeral')
+      uses: actions/download-artifact@v5
+      with:
+        name: Youer-1.21.1-server
+        github-token: ${{ github.token }}
+        run-id: 52220840159
+        path: ${{ runner.temp }}/control
+
+    - name: Measure terrain generation in alternating JVM order
+      if: >-
+        github.event_name == 'push' && contains(github.event.head_commit.message, 'Generation-Pair: ephemeral')
+      env:
+        CONTROL_SHA: 7bc11eafd544c586647a0f8028ef3fef5ef254f6
+      timeout-minutes: 65
+      run: |
+        ./gradlew --no-configuration-cache -I .github/chunk-probe/probe.gradle :youer:chunkBenchmarkJar
+        python3 -u .github/scripts/benchmark_chunks.py --accept-eula \
+          --youer projects/youer/build/libs/*-server.jar --fixtures projects/youer/build/benchmark \
+          --control "$RUNNER_TEMP/control" --pairs 4 --drivers neo --servers youer --support --generation --side 10 --rounds 7
 
     - name: Check terrain from surface generation through restart
       if: >-
