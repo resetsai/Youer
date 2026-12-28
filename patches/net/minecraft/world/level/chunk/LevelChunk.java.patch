@@ -36,7 +36,7 @@
  import org.slf4j.Logger;
  
  public class LevelChunk extends ChunkAccess implements net.neoforged.neoforge.attachment.IAttachmentHolder {
-@@ -82,6 +_,116 @@
+@@ -82,6 +_,149 @@
      private final Int2ObjectMap<GameEventListenerRegistry> gameEventListenerRegistrySections;
      private final LevelChunkTicks<Block> blockTicks;
      private final LevelChunkTicks<Fluid> fluidTicks;
@@ -51,7 +51,35 @@
 +    public boolean mustNotSave;
 +    public boolean needsDecoration;
 +
++    // Only keepPacked promotion needs a per-call guard. Normal FULL loads
++    // already track superseded entries in PendingContents.
++    private static final class PackedRead {
++        final BlockPos pos;
++        final PackedRead parent;
++        boolean edited;
++        PackedRead(BlockPos pos, PackedRead parent) {
++            this.pos = pos;
++            this.parent = parent;
++        }
++    }
++
++    @Nullable
++    private PackedRead youer$packedRead;
++
++    private boolean youer$reading(BlockPos pos) {
++        for (PackedRead read = this.youer$packedRead; read != null; read = read.parent) {
++            if (read.pos.equals(pos)) return true;
++        }
++        return false;
++    }
++
 +    private void youer$editPending(BlockPos pos) {
++        for (PackedRead read = this.youer$packedRead; read != null; read = read.parent) {
++            if (read.pos.equals(pos)) {
++                read.edited = true;
++                this.setUnsaved(true);
++            }
++        }
 +        if (this.postLoad instanceof net.minecraft.world.level.chunk.storage.ChunkSerializer.PendingContents pending
 +                && pending.supersede(pos)) this.setUnsaved(true);
 +    }
@@ -72,6 +100,10 @@
 +    @Nullable
 +    public BlockEntity youer$decodeBlockEntity(BlockPos pos, BlockState state, CompoundTag raw) {
 +        BlockEntity decoded = BlockEntity.loadStatic(pos, state, raw.copy(), this.level.registryAccess());
++        if (this.youer$packedRead != null && this.youer$packedRead.pos.equals(pos)
++                ? this.youer$packedRead.edited
++                : this.postLoad instanceof net.minecraft.world.level.chunk.storage.ChunkSerializer.PendingContents pending
++                  && pending.edited(pos)) return null;
 +        if (decoded == null && !"DUMMY".equals(raw.getString("id")) && !this.blockEntities.containsKey(pos)) {
 +            if (this.youer$unreadBlockEntities == null) this.youer$unreadBlockEntities = new java.util.HashMap<>();
 +            this.youer$unreadBlockEntities.put(pos.immutable(), raw.copy());
@@ -100,7 +132,8 @@
 +    }
 +
 +    private boolean youer$hasStoredEntity(BlockPos pos) {
-+        return this.youer$unreadBlockEntities != null && this.youer$unreadBlockEntities.containsKey(pos)
++        return this.youer$packedRead != null && this.youer$reading(pos)
++                || this.youer$unreadBlockEntities != null && this.youer$unreadBlockEntities.containsKey(pos)
 +                || this.postLoad instanceof net.minecraft.world.level.chunk.storage.ChunkSerializer.PendingContents pending
 +                && pending.hasRecord(pos);
 +    }
@@ -247,7 +280,7 @@
 @@ -269,7 +_,11 @@
                  }
  
-+                if ((this.postLoad != null || this.youer$unreadBlockEntities != null) && !blockstate.is(block)) {
++                if ((this.postLoad != null || this.youer$packedRead != null || this.youer$unreadBlockEntities != null) && !blockstate.is(block)) {
 +                    if (blockstate.hasBlockEntity()) this.youer$editPending(p_62865_);
 +                    this.youer$discardUnread(p_62865_);
 +                }
@@ -273,7 +306,7 @@
 +                            blockentity = this.youer$hasStoredEntity(p_62865_) ? null : ((EntityBlock)block).newBlockEntity(p_62865_, p_62866_);
                              if (blockentity != null) {
                                  this.addAndRegisterBlockEntity(blockentity);
-@@ -327,6 +_,10 @@
+@@ -327,13 +_,15 @@
      @Nullable
      public BlockEntity getBlockEntity(BlockPos p_62868_, LevelChunk.EntityCreationType p_62869_) {
          BlockEntity blockentity = this.blockEntities.get(p_62868_);
@@ -282,8 +315,18 @@
 +            blockentity = null;
 +        }
          if (blockentity == null) {
-             CompoundTag compoundtag = this.pendingBlockEntities.remove(p_62868_);
+-            CompoundTag compoundtag = this.pendingBlockEntities.remove(p_62868_);
++            if (this.youer$packedRead != null && this.youer$reading(p_62868_)) return null;
++            CompoundTag compoundtag = this.pendingBlockEntities.isEmpty() ? null : this.pendingBlockEntities.get(p_62868_);
              if (compoundtag != null) {
+-                BlockEntity blockentity1 = this.promotePendingBlockEntity(p_62868_, compoundtag);
+-                if (blockentity1 != null) {
+-                    return blockentity1;
+-                }
++                return this.promotePendingBlockEntity(p_62868_, compoundtag);
+             }
+         }
+ 
 @@ -340,4 +_,4 @@
          if (blockentity == null) {
 -            if (p_62869_ == LevelChunk.EntityCreationType.IMMEDIATE) {
@@ -316,9 +359,10 @@
          } else {
              BlockState blockstate1 = p_156374_.getBlockState();
              if (blockstate != blockstate1) {
-@@ -403,7 +_,19 @@
+@@ -403,7 +_,20 @@
              BlockEntity blockentity = this.blockEntities.put(blockpos.immutable(), p_156374_);
 +            this.youer$editPending(blockpos);
++            if (!this.pendingBlockEntities.isEmpty()) this.pendingBlockEntities.remove(blockpos);
 +            this.youer$discardUnread(blockpos);
              if (blockentity != null && blockentity != p_156374_) {
                  blockentity.setRemoved();
@@ -339,7 +383,7 @@
  
 @@ -412,9 +_,26 @@
      public CompoundTag getBlockEntityNbtForSaving(BlockPos p_62932_, HolderLookup.Provider p_323699_) {
-+        if (this.postLoad != null && !this.pendingBlockEntities.isEmpty() && !this.blockEntities.containsKey(p_62932_)) {
++        if (!this.pendingBlockEntities.isEmpty() && !this.blockEntities.containsKey(p_62932_)) {
 +            CompoundTag pending = this.pendingBlockEntities.get(p_62932_);
 +            if (pending != null) {
 +                var copy = pending.copy();
@@ -519,19 +563,52 @@
              }
          });
      }
-@@ -559,7 +_,7 @@
-                 blockentity = ((EntityBlock)blockstate.getBlock()).newBlockEntity(p_62871_, blockstate);
-             } else {
-                 blockentity = null;
+@@ -545,7 +_,8 @@
+         for (BlockPos blockpos1 : ImmutableList.copyOf(this.pendingBlockEntities.keySet())) {
+             this.getBlockEntity(blockpos1);
+         }
+ 
+-        this.pendingBlockEntities.clear();
++        // Successful promotions consume their own record. A decoder can leave
++        // a replacement or another position pending after the key snapshot.
+         this.upgradeData.upgrade(this);
+     }
+@@ -554,17 +_,23 @@
+     private BlockEntity promotePendingBlockEntity(BlockPos p_62871_, CompoundTag p_62872_) {
+         BlockState blockstate = this.getBlockState(p_62871_);
+-        BlockEntity blockentity;
+-        if ("DUMMY".equals(p_62872_.getString("id"))) {
+-            if (blockstate.hasBlockEntity()) {
+-                blockentity = ((EntityBlock)blockstate.getBlock()).newBlockEntity(p_62871_, blockstate);
+-            } else {
+-                blockentity = null;
 -                LOGGER.warn("Tried to load a DUMMY block entity @ {} but found not block entity block {} at location", p_62871_, blockstate);
-+                if (Youer.DEBUG) LOGGER.warn("Tried to load a DUMMY block entity @ {} but found not block entity block {} at location", p_62871_, blockstate);
-             }
-         } else {
+-            }
+-        } else {
 -            blockentity = BlockEntity.loadStatic(p_62871_, blockstate, p_62872_, this.level.registryAccess());
-+            blockentity = this.youer$decodeBlockEntity(p_62871_, blockstate, p_62872_);
-@@ -569,7 +_,7 @@
+-        }
++        // Keep the original NBT visible to nested saves. A mod may look up,
++        // remove, or explicitly replace this position while decoding it.
++        final PackedRead read = new PackedRead(p_62871_.immutable(), this.youer$packedRead);
++        this.youer$packedRead = read;
++        BlockEntity blockentity;
++        try {
++            if ("DUMMY".equals(p_62872_.getString("id"))) {
++                blockentity = blockstate.hasBlockEntity()
++                        ? ((EntityBlock)blockstate.getBlock()).newBlockEntity(read.pos, blockstate) : null;
++            } else {
++                blockentity = this.youer$decodeBlockEntity(read.pos, blockstate, p_62872_);
++            }
++        } finally {
++            this.youer$packedRead = read.parent;
++        }
++        if (read.edited) return this.blockEntities.get(read.pos);
++        this.pendingBlockEntities.remove(read.pos);
+ 
+         if (blockentity != null) {
              blockentity.setLevel(this.level);
              this.addAndRegisterBlockEntity(blockentity);
+@@ -571,5 +_,5 @@
          } else {
 -            LOGGER.warn("Tried to load a block entity for block {} but failed at location {}", blockstate, p_62871_);
 +            if (Youer.DEBUG) LOGGER.warn("Tried to load a block entity for block {} but failed at location {}", blockstate, p_62871_);

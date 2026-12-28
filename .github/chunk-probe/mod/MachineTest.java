@@ -51,6 +51,10 @@ final class MachineTest {
         NeoForge.EVENT_BUS.addListener(new MachineTest()::tick);
         NeoForge.EVENT_BUS.addListener(MachineTest::onSave);
         NeoForge.EVENT_BUS.addListener(MachineTest::onUnload);
+        NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.event.level.ChunkDataEvent.Load e) -> {
+            if (WRITE && e.getChunk() instanceof net.minecraft.world.level.chunk.LevelChunk chunk
+                    && chunk.getPos().x == X && chunk.getPos().z == Z) decodingOwner = chunk;
+        });
     }
 
     private static final class MachineBlock extends Block implements EntityBlock {
@@ -116,6 +120,9 @@ final class MachineTest {
             tag.put("Internal", internal); // A mod may re-use a mutable child tag.
         }
         @Override protected void loadAdditional(CompoundTag tag, HolderLookup.Provider r) {
+            if (WRITE && tag.getInt("Energy") >= 710 && tag.getInt("Energy") < 720) {
+                editDuringDecode(getBlockPos(), tag, r);
+            }
             if (WRITE && tag.getInt("Energy") >= 431 && tag.getInt("Energy") <= 436) {
                 ++rejections;
                 tag.getCompound("MachineItems").remove("Items");
@@ -360,6 +367,64 @@ final class MachineTest {
         return POS.offset(id + 3, 0, 0);
     }
 
+    private static volatile net.minecraft.world.level.chunk.LevelChunk decodingOwner;
+    private static int decodeMask;
+
+    private static BlockPos decoderFixture(int id) {
+        return POS.offset(0, 0, id + 1);
+    }
+
+    private static void editDuringDecode(BlockPos pos, CompoundTag tag, HolderLookup.Provider access) {
+        int id = tag.getInt("Energy") - 710;
+        var chunk = decodingOwner;
+        check((decodeMask & (1 << id)) == 0 && pos.equals(decoderFixture(id)), "decoder re-entered " + id);
+        decodeMask |= 1 << id;
+        var mode = net.minecraft.world.level.chunk.LevelChunk.EntityCreationType.IMMEDIATE;
+        check(chunk.getBlockEntity(pos, mode) == null, "decoder created a second machine " + id);
+        if ((id & 1) != 0) {
+            var data = chunk.getBlockEntityNbtForSaving(pos, access);
+            check(data != null && data.getInt("Energy") == 710 + id && data.getBoolean("keepPacked"), "saving while packed");
+            data.putInt("Energy", -1);
+        }
+        switch (id >> 1) {
+            case 0 -> {
+                chunk.removeBlockEntity(pos);
+                throw new IllegalStateException("injected decoder failure after removal");
+            }
+            case 1 -> chunk.removeBlockEntity(pos);
+            case 2 -> {
+                var replacement = new Machine(pos, chunk.getBlockState(pos));
+                replacement.energy = 900 + id;
+                chunk.setBlockEntity(replacement);
+            }
+            case 3 -> {
+                var raw = tag.copy();
+                raw.putInt("Energy", 900 + id);
+                chunk.setBlockEntityNbt(raw);
+            }
+            case 4 -> {} // Same-position query, but leave the successful result intact.
+        }
+    }
+
+    private static void verifyDecoderEdits(ServerLevel level) {
+        var chunk = level.getChunk(X, Z);
+        for (int i = 0; i < 10; ++i) {
+            var pos = decoderFixture(i);
+            var result = (Machine)chunk.getBlockEntity(pos);
+            if (i < 4) {
+                check(result == null && chunk.getBlockEntityNbtForSaving(pos, level.registryAccess()) == null,
+                        "deleted decoder record survived " + i);
+            } else {
+                check(result != null && result.energy == (i < 8 ? 900 : 710) + i, "stale decoder result " + i);
+            }
+        }
+        if (WRITE) {
+            check(decodeMask == 1023, "missing decoder " + decodeMask);
+            decodingOwner = null;
+        }
+        System.out.println("CHUNK_PROBE MOD DECODE_EDITS");
+    }
+
     private static int removals;
 
     private static void onUnload(net.neoforged.neoforge.event.level.ChunkEvent.Unload event) {
@@ -375,6 +440,13 @@ final class MachineTest {
     }
 
     private static void createFixtures(ServerLevel level) {
+        for (int i = 0; i < 10; ++i) {
+            BlockPos pos = decoderFixture(i);
+            level.setBlock(pos, block.get().defaultBlockState(), 18);
+            var entity = (Machine)level.getBlockEntity(pos);
+            entity.energy = 710 + i;
+            entity.setChanged();
+        }
         for (int i = 0; i < 2; ++i) {
             BlockPos pos = fixture(6 + i);
             level.setBlock(pos, block.get().defaultBlockState(), 18);
@@ -402,6 +474,8 @@ final class MachineTest {
         var list = event.getData().getList("block_entities", 10);
         for (int i = list.size() - 1; i >= 0; --i) {
             CompoundTag tag = list.getCompound(i);
+            int fixture = tag.getInt("Energy") - 710;
+            if (fixture >= 0 && fixture < 10) tag.putBoolean("keepPacked", (fixture & 1) != 0);
             int id = tag.getInt("Energy") - 431;
             if (id < 0 || id >= 6) continue;
             if (id == 5 && removeFromSave) list.remove(i);
@@ -500,6 +574,7 @@ final class MachineTest {
                 } else {
                     check(machine.energy == 259 && machine.scheduled == 1, "shutdown state " + machine.energy + "/" + machine.scheduled);
                     verify();
+                    verifyDecoderEdits(level);
                     checkRecovery(level);
                     check(level.getChunk(X, Z).getBlockEntity(fixture(6)) == null
                             && level.getChunk(X, Z).getBlockEntity(fixture(7)) == null, "removed machine survived restart");
@@ -545,6 +620,7 @@ final class MachineTest {
                         && invalidations > baseline, "handler was not refreshed");
                 if (WRITE) {
                     check(!machine.hasData(ProbeMod.MUTABLE), "rejected decoder leaked a value");
+                    verifyDecoderEdits(level);
                     checkFailedDecoders(level);
                     check(removals == 1 && level.getChunk(X, Z).getBlockEntity(fixture(6)) == null, "machine survived unload");
                     machine.getData(ProbeMod.MUTABLE).putInt("payload", -294);
