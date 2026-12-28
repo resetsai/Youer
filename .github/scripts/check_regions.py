@@ -196,7 +196,14 @@ def check_stale_edge(regions):
 def check_cold_saves(regions):
     for x in (180, 204, 228):
         raw = chunk(regions, x, 222)
-        chest, = raw["block_entities"]
+        chest, = [v for v in raw["block_entities"] if v["id"] == "minecraft:chest"]
+        barrels = [(v["x"] & 15, v["Items"][0]["count"]) for v in raw["block_entities"] if v["id"] == "minecraft:barrel"]
+        if sorted(barrels) != ([] if x == 228 else [(4, 7), (8, 41)]):
+            raise AssertionError(f"Stale deferred barrels in {x},222: {barrels}")
+        for key, name in (("block_ticks", "minecraft:stone"), ("fluid_ticks", "minecraft:water")):
+            expected = {"i": name, "x": x * 16 + 2, "z": 222 * 16 + 7, "y": 127, "t": 617, "p": -2}
+            if raw.get(key) != [expected]:
+                raise AssertionError(f"Pending {key} in {x},222: {raw.get(key)}")
         item, = chest["Items"]
         stand, = raw["entities"]
         clean = x == 228
@@ -213,6 +220,9 @@ def check_cold_saves(regions):
 def check_cold_migration(regions):
     for x in (180, 204, 228):
         raw = chunk(regions, x, 222)
+        barrels = [(v["x"] & 15, v["Items"][0]["count"]) for v in raw["block_entities"] if v["id"] == "minecraft:barrel"]
+        if barrels != ([] if x == 228 else [(8, 43)]):
+            raise AssertionError(f"Stale barrels after promotion at {x},222: {barrels}")
         if raw.get("entities"):
             raise AssertionError(f"Stale legacy entities after FULL promotion at {x},222")
         expected = struct.pack(">QQ", 0x2BBCC787EEB045E9, x)

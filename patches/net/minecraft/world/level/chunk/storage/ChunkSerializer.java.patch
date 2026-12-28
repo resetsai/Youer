@@ -352,7 +352,7 @@
          return compoundtag;
      }
  
-@@ -407,27 +_,50 @@
+@@ -407,27 +_,81 @@
      private static LevelChunk.PostLoadProcessor postLoadChunk(ServerLevel p_196891_, CompoundTag p_196892_) {
          ListTag listtag = getListOfCompoundsOrNull(p_196892_, "entities");
          ListTag listtag1 = getListOfCompoundsOrNull(p_196892_, "block_entities");
@@ -383,8 +383,31 @@
 +
 +    // Same lifetime as the vanilla post-load callback. A stored FULL chunk may
 +    // be saved again without ever instantiating its entities on this visit.
-+    public record PendingContents(ServerLevel level, @Nullable ListTag entities, @Nullable ListTag blocks)
-+            implements LevelChunk.PostLoadProcessor {
++    public static final class PendingContents implements LevelChunk.PostLoadProcessor {
++        private final ServerLevel level;
++        private final ListTag entities, blocks;
++        private java.util.Set<BlockPos> edited;
++        private BlockPos installing;
++
++        private PendingContents(ServerLevel level, @Nullable ListTag entities, @Nullable ListTag blocks) {
++            this.level = level;
++            this.entities = entities;
++            this.blocks = blocks;
++        }
++
++        // Cold load hooks can remove a record before there is an instance or pending map entry.
++        // Remember explicit edits until FULL. Ordinary decoding allocates no index.
++        public boolean supersede(BlockPos pos) {
++            if (blocks == null || pos.equals(installing)) return false;
++            if (edited == null) edited = new java.util.HashSet<>();
++            edited.add(pos.immutable());
++            return true;
++        }
++
++        public boolean edited(BlockPos pos) {
++            return edited != null && edited.contains(pos);
++        }
++
 +        @Override
 +        public void run(LevelChunk chunk) {
 +            if (entities != null) {
@@ -397,12 +420,16 @@
 +            for (int i = 0; i < blocks.size(); ++i) {
 +                CompoundTag data = blocks.getCompound(i);
 +                BlockPos pos = BlockEntity.getPosFromTag(data);
-+                if (chunk.blockEntities.containsKey(pos)) continue;
-+                if (data.getBoolean("keepPacked")) {
-+                    chunk.setBlockEntityNbt(data);
-+                } else {
-+                    BlockEntity entity = chunk.youer$decodeBlockEntity(pos, chunk.getBlockState(pos), data);
-+                    if (entity != null) chunk.setBlockEntity(entity);
++                if (edited(pos) || chunk.blockEntities.containsKey(pos) || chunk.getBlockEntityNbt(pos) != null) continue;
++                boolean packed = data.getBoolean("keepPacked");
++                BlockEntity entity = packed ? null : chunk.youer$decodeBlockEntity(pos, chunk.getBlockState(pos), data);
++                if (!packed && (entity == null || edited(pos))) continue;
++                installing = pos;
++                try {
++                    if (packed) chunk.setBlockEntityNbt(data);
++                    else chunk.setBlockEntity(entity);
++                } finally {
++                    installing = null;
 +                }
 +            }
 +        }
@@ -419,7 +446,11 @@
 +            }
 +            for (int i = 0; i < blocks.size(); ++i) {
 +                CompoundTag data = blocks.getCompound(i);
-+                if (live == null || !live.contains(BlockEntity.getPosFromTag(data))) serialized.add(data.copy());
++                if (live != null || edited != null) {
++                    BlockPos pos = BlockEntity.getPosFromTag(data);
++                    if (edited(pos) || (live != null && live.contains(pos))) continue;
++                }
++                serialized.add(data.copy());
 +            }
 +        }
 +    }

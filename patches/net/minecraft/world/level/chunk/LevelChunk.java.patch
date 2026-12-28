@@ -36,7 +36,7 @@
  import org.slf4j.Logger;
  
  public class LevelChunk extends ChunkAccess implements net.neoforged.neoforge.attachment.IAttachmentHolder {
-@@ -82,6 +_,107 @@
+@@ -82,6 +_,114 @@
      private final Int2ObjectMap<GameEventListenerRegistry> gameEventListenerRegistrySections;
      private final LevelChunkTicks<Block> blockTicks;
      private final LevelChunkTicks<Fluid> fluidTicks;
@@ -50,6 +50,11 @@
 +	// CraftBukkit start
 +    public boolean mustNotSave;
 +    public boolean needsDecoration;
++
++    private void youer$editPending(BlockPos pos) {
++        if (this.postLoad instanceof net.minecraft.world.level.chunk.storage.ChunkSerializer.PendingContents pending
++                && pending.supersede(pos)) this.setUnsaved(true);
++    }
 +
 +    public final void youer$savePendingEntities(CompoundTag target, net.minecraft.nbt.ListTag serialized) {
 +        if (this.postLoad instanceof net.minecraft.world.level.chunk.storage.ChunkSerializer.PendingContents pending) {
@@ -113,8 +118,10 @@
 +
 +    @Override
 +    public void setBlockEntityNbt(CompoundTag raw) {
-+        if (this.youer$unreadBlockEntities != null) this.youer$discardUnread(BlockEntity.getPosFromTag(raw));
-+        super.setBlockEntityNbt(raw);
++        BlockPos pos = BlockEntity.getPosFromTag(raw);
++        this.youer$editPending(pos);
++        this.youer$discardUnread(pos);
++        this.pendingBlockEntities.put(pos, raw);
 +    }
 +
 +    // Youer start - per-chunk block entity tick limit
@@ -235,10 +242,13 @@
      @Nullable
      @Override
      public BlockState setBlockState(BlockPos p_62865_, BlockState p_62866_, boolean p_62867_) {
-@@ -269,7 +_,8 @@
+@@ -269,7 +_,11 @@
                  }
  
-+                if (this.youer$unreadBlockEntities != null && !blockstate.is(block)) this.youer$discardUnread(p_62865_);
++                if ((this.postLoad != null || this.youer$unreadBlockEntities != null) && !blockstate.is(block)) {
++                    if (blockstate.hasBlockEntity()) this.youer$editPending(p_62865_);
++                    this.youer$discardUnread(p_62865_);
++                }
                  boolean flag2 = blockstate.hasBlockEntity();
 -                if (!this.level.isClientSide) {
 +                if (!this.level.isClientSide && !this.level.restoringBlockSnapshots) { // Youer - don't run onRemove when undoing a cancelled place
@@ -304,8 +314,9 @@
          } else {
              BlockState blockstate1 = p_156374_.getBlockState();
              if (blockstate != blockstate1) {
-@@ -403,7 +_,17 @@
+@@ -403,7 +_,18 @@
              BlockEntity blockentity = this.blockEntities.put(blockpos.immutable(), p_156374_);
++            this.youer$editPending(blockpos);
 +            this.youer$discardUnread(blockpos);
              if (blockentity != null && blockentity != p_156374_) {
                  blockentity.setRemoved();
@@ -323,8 +334,16 @@
          }
      }
  
-@@ -412,9 +_,18 @@
+@@ -412,9 +_,26 @@
      public CompoundTag getBlockEntityNbtForSaving(BlockPos p_62932_, HolderLookup.Provider p_323699_) {
++        if (this.postLoad != null && !this.pendingBlockEntities.isEmpty() && !this.blockEntities.containsKey(p_62932_)) {
++            CompoundTag pending = this.pendingBlockEntities.get(p_62932_);
++            if (pending != null) {
++                var copy = pending.copy();
++                copy.putBoolean("keepPacked", true);
++                return copy;
++            }
++        }
          BlockEntity blockentity = this.getBlockEntity(p_62932_);
          if (blockentity != null && !blockentity.isRemoved()) {
 +            try {
@@ -343,18 +362,14 @@
 +            }
              CompoundTag compoundtag = this.pendingBlockEntities.get(p_62932_);
              if (compoundtag != null) {
-@@ -430,12 +_,22 @@
+@@ -430,12 +_,17 @@
      public void removeBlockEntity(BlockPos p_62919_) {
++        this.youer$editPending(p_62919_);
 +        this.youer$discardUnread(p_62919_);
-         if (this.isInLevel()) {
++        if (!this.pendingBlockEntities.isEmpty()) this.pendingBlockEntities.remove(p_62919_);
+-        if (this.isInLevel()) {
++        if (this.isInLevel() || this.postLoad != null) {
              BlockEntity blockentity = this.blockEntities.remove(p_62919_);
-+
-+            // CraftBukkit start - SPIGOT-5561: Also remove from pending map
-+            if (!pendingBlockEntities.isEmpty()) {
-+                pendingBlockEntities.remove(p_62919_);
-+            }
-+            // CraftBukkit end
-+
              if (blockentity != null) {
                  if (this.level instanceof ServerLevel serverlevel) {
                      this.removeGameEventListener(blockentity, serverlevel);

@@ -547,6 +547,27 @@ public final class ProbeMod {
         return new BlockPos((x << 4) + 15, 128, (COLD_Z << 4) + 7);
     }
 
+    private static BlockPos barrel(int x, int id) {
+        return coldLamp(x).west(7 + 2 * id);
+    }
+
+    private static void editRawMachines(LevelChunk chunk, CompoundTag data, boolean promoting) {
+        int x = chunk.getPos().x;
+        if (x == 228) return;
+        var entries = data.getList("block_entities", 10);
+        CompoundTag replacement = null;
+        for (int i = 0; i < entries.size(); ++i) {
+            var entry = entries.getCompound(i);
+            if (entry.getInt("x") == barrel(x, 0).getX()) replacement = entry.copy();
+        }
+        if (replacement == null) throw new AssertionError("Missing deferred barrel at " + x);
+        var item = replacement.getList("Items", 10).getCompound(0);
+        if (item.getInt("count") != (promoting ? 41 : 5)) throw new AssertionError("Stale barrel " + item);
+        item.putInt("count", promoting ? 43 : 41);
+        chunk.setBlockEntityNbt(replacement);
+        chunk.removeBlockEntity(barrel(x, promoting ? 2 : 1));
+    }
+
     private void coldFixtures(ServerLevel level) {
         for (int x = 180; x <= 228; x += 24) {
             var lamp = coldLamp(x);
@@ -558,6 +579,13 @@ public final class ProbeMod {
                 var chest = (net.minecraft.world.level.block.entity.ChestBlockEntity)level.getBlockEntity(box);
                 chest.setItem(7, new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.EMERALD, 17));
                 chest.setChanged();
+                if (x != 228) for (int i = 0; i < 3; ++i) {
+                    var p = barrel(x, i);
+                    level.setBlockAndUpdate(p, net.minecraft.world.level.block.Blocks.BARREL.defaultBlockState());
+                    var inv = (net.minecraft.world.level.block.entity.BarrelBlockEntity)level.getBlockEntity(p);
+                    inv.setItem(3, new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.DIAMOND, 5 + i));
+                    inv.setChanged();
+                }
                 if (x != 180) {
                     level.setBlockAndUpdate(lamp, LAMP.get().defaultBlockState());
                     chunk.getAuxLightManager(pos).setLightAt(lamp, 11);
@@ -580,6 +608,13 @@ public final class ProbeMod {
                         || !Integer.valueOf(clean ? 91 : 92).equals(chunk.getExistingDataOrNull(TOKEN))
                         || !(clean ? pdc == null : Integer.valueOf(x).equals(pdc))) {
                     throw new AssertionError("Cold contents on restart " + x);
+                }
+                if (!clean) {
+                    var inv = (net.minecraft.world.level.block.entity.BarrelBlockEntity)level.getBlockEntity(barrel(x, 0));
+                    if (inv == null || inv.getItem(3).getCount() != 43 || chunk.getBlockEntity(barrel(x, 1)) != null
+                            || chunk.getBlockEntity(barrel(x, 2)) != null) {
+                        throw new AssertionError("Cold replacement or removal overwritten at FULL " + x);
+                    }
                 }
                 if (pendingActivations.contains(pos)) throw new AssertionError("Deferred save not resumed " + pos);
                 var actor = level.getEntity(new java.util.UUID(0x2BBCC787EEB045E9L, x));
@@ -668,9 +703,27 @@ public final class ProbeMod {
             var list = new net.minecraft.nbt.ListTag();
             list.add(data);
             nbt.put("entities", list);
+            var blocks = nbt.getList("block_entities", 10);
+            for (int i = 0; i < blocks.size(); ++i) {
+                var block = blocks.getCompound(i);
+                if (block.getString("id").equals("minecraft:barrel")) block.putBoolean("keepPacked", x == 180);
+            }
+            // Pending tick lists are serialized before normal level activation, without advancing their clock.
+            for (String id : new String[] {"minecraft:stone", "minecraft:water"}) {
+                var tag = new CompoundTag();
+                tag.putString("i", id);
+                tag.putInt("x", lamp.getX() - 13);
+                tag.putInt("z", lamp.getZ());
+                tag.putInt("y", 127);
+                tag.putInt("t", 617);
+                tag.putInt("p", -2);
+                var ticks = new net.minecraft.nbt.ListTag();
+                ticks.add(tag);
+                nbt.put(id.endsWith("water") ? "fluid_ticks" : "block_ticks", ticks);
+            }
         } else if (coldStage == 2) {
             if (!(event.getChunk() instanceof LevelChunk chunk) || x == 228 || !chunk.blockEntities.isEmpty()
-                    || nbt.getList("entities", 10).size() != 1 || nbt.getList("block_entities", 10).size() != 1
+                    || nbt.getList("entities", 10).size() != 1 || nbt.getList("block_entities", 10).size() != 3
                     || nbt.getCompound("neoforge:attachments").getInt("youer_probe:token") != 92
                     || nbt.getCompound("ChunkBukkitValues").getInt("youer_probe:cold") != x) {
                 throw new AssertionError("Incorrect cold save " + x);
@@ -681,8 +734,10 @@ public final class ProbeMod {
 
     private boolean migrated;
     private void read(ChunkDataEvent.Load event) {
-        if (coldStage == 2 && event.getLevel() == probedLevel && event.getChunk() instanceof LevelChunk chunk
-                && cold(chunk.getPos())) coldRead(chunk);
+        if (event.getLevel() == probedLevel && event.getChunk() instanceof LevelChunk chunk && cold(chunk.getPos())) {
+            if (coldStage == 2) coldRead(chunk);
+            if (coldStage == 2 || !WRITE) editRawMachines(chunk, event.getData(), !WRITE);
+        }
         if (!migrated && Boolean.getBoolean("youer.probe.migrate") && event.getChunk() instanceof LevelChunk
                 && event.getChunk().getPos().x == 95 && event.getChunk().getPos().z == 96
                 && event.getLevel() instanceof ServerLevel level && level.dimension().equals(Level.OVERWORLD)) {
@@ -705,7 +760,7 @@ public final class ProbeMod {
     private void save(ChunkDataEvent.Save event) {
         if (!WRITE && event.getLevel() == probedLevel && pendingActivations.remove(event.getChunk().getPos())) {
             if (!(event.getChunk() instanceof LevelChunk) || event.getData().contains("entities")
-                    || event.getData().getList("block_entities", 10).size() != 1) {
+                    || event.getData().getList("block_entities", 10).size() != (event.getChunk().getPos().x == 228 ? 1 : 2)) {
                 throw new AssertionError("Save resumed before post-load");
             }
             mark("DEFER_FULL_SAVE");
