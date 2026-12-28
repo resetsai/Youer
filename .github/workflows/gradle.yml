@@ -247,7 +247,7 @@ jobs:
       timeout-minutes: 105
       run: |
         ./gradlew --no-configuration-cache -I .github/chunk-probe/probe.gradle :youer:chunkBenchmarkJar
-        python3 -u .github/scripts/check_players.py --accept-eula --soak-minutes 2 \
+        python3 -u .github/scripts/check_players.py --accept-eula --soak-minutes 60 \
           --youer projects/youer/build/libs/*-server.jar --fixtures projects/youer/build/benchmark \
           --layout spread --servers youer --drivers bukkit
 

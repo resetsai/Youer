@@ -223,8 +223,15 @@ final class SoakChunks implements Listener {
         if (group >= 0) updateBatch();
         if (age % 1200 == 0) {
             var heap = ManagementFactory.getMemoryMXBean().getHeapMemoryUsage();
+            long retained = 0;
+            for (var pool : ManagementFactory.getMemoryPoolMXBeans()) {
+                var after = pool.getCollectionUsage();
+                if (pool.getType() == java.lang.management.MemoryType.HEAP && after != null) {
+                    retained += after.getUsed();
+                }
+            }
             System.out.println("CHUNK_BENCH progress ticks=" + age + " cycles=" + cycles + " live=" + world.getLoadedChunks().length
-                    + " held=" + (acquired - released) + " heap=" + heap.getUsed() + " max_heap=" + heap.getMax());
+                    + " held=" + (acquired - released) + " heap=" + heap.getUsed() + " max_heap=" + heap.getMax() + " post_gc_heap=" + retained);
         }
         if (group >= 0) return false;
         if (stop || (verify && cycles == GROUPS)) return drain();
