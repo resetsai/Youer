@@ -12,6 +12,7 @@ import ca.spottedleaf.moonrise.patches.chunk_system.scheduling.ChunkHolderManage
 import ca.spottedleaf.moonrise.patches.chunk_system.scheduling.ChunkTaskScheduler;
 import ca.spottedleaf.moonrise.patches.chunk_system.scheduling.NewChunkHolder;
 import net.minecraft.server.level.ChunkHolder;
+import net.minecraft.server.level.ChunkLevel;
 import net.minecraft.server.level.ChunkMap;
 import net.minecraft.server.level.ChunkResult;
 import net.minecraft.server.level.FullChunkStatus;
@@ -395,23 +396,13 @@ abstract class ChunkHolderMixin extends GenerationChunkHolder implements ChunkSy
     }
 
     /**
-     * @reason Set chunk priority instead in the new chunk system
-     * @author Spottedleaf
-     * @see ChunkTaskScheduler
+     * @reason NeoForge mailbox messages read a live ticket level when the sorter dequeues them.
+     * @author Youer
      */
     @Overwrite
     public int getQueueLevel() {
-        throw new UnsupportedOperationException();
-    }
-
-    /**
-     * @reason Set chunk priority instead in the new chunk system
-     * @author Spottedleaf
-     * @see ChunkTaskScheduler
-     */
-    @Overwrite
-    public void setQueueLevel(int i) {
-        throw new UnsupportedOperationException();
+        final NewChunkHolder holder = this.newChunkHolder;
+        return holder == null ? ChunkLevel.MAX_LEVEL + 1 : Math.clamp(holder.getTicketLevel(), 0, ChunkLevel.MAX_LEVEL + 1);
     }
 
     /**

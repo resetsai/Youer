@@ -1151,6 +1151,38 @@ public final class ProbeMod {
         mark("COMBINED_LIGHT");
     }
 
+    private static void verifyMailbox(ServerLevel level) {
+        var source = level.getChunkSource();
+        var scheduler = ((ca.spottedleaf.moonrise.patches.chunk_system.level.ChunkSystemServerLevel)(Object)level)
+                .moonrise$getChunkTaskScheduler();
+        var holder = scheduler.chunkHolderManager.getChunkHolder(TARGET.x, TARGET.z).vanillaChunkHolder;
+        if (holder.getQueueLevel() != holder.getTicketLevel()) throw new AssertionError("Wrong mailbox priority");
+        var done = new java.util.concurrent.CompletableFuture<Void>();
+        var seen = new java.util.concurrent.atomic.AtomicInteger();
+        java.util.function.IntConsumer check = bit -> {
+            int before = seen.getAndUpdate(value -> value | bit);
+            if ((before & bit) != 0 || !level.getServer().isSameThread()) {
+                mark("FAIL duplicate or off-thread mailbox task");
+            } else if ((before | bit) == 7) done.complete(null);
+        };
+        java.util.concurrent.CompletableFuture.runAsync(() -> {
+            var map = source.chunkMap;
+            map.scheduleOnMainThreadMailbox(net.minecraft.server.level.ChunkTaskPriorityQueueSorter.message(
+                    holder, () -> check.accept(1)));
+            map.scheduleOnMainThreadMailbox(net.minecraft.server.level.ChunkTaskPriorityQueueSorter.message(
+                    () -> check.accept(2), TARGET.toLong(), () -> 5));
+            map.scheduleOnMainThreadMailbox(net.minecraft.server.level.ChunkTaskPriorityQueueSorter.<Runnable>message(
+                    holder, reply -> () -> {
+                        check.accept(4);
+                        reply.tell(net.minecraft.util.Unit.INSTANCE);
+                    }));
+        }).orTimeout(5, java.util.concurrent.TimeUnit.SECONDS).join();
+        done.orTimeout(10, java.util.concurrent.TimeUnit.SECONDS);
+        level.getServer().youer$awaitChunks(done::isDone);
+        done.join();
+        mark("MAILBOX");
+    }
+
     private void checkWorldBorder(ServerLevel level) {
         var world = level.getWorld();
         var border = level.getWorldBorder();
@@ -3141,7 +3173,8 @@ public final class ProbeMod {
                         .moonrise$getChunkTaskScheduler();
                 var tickets = scheduler.chunkHolderManager.youer$getTicketsCopy(TARGET.toLong());
                 if (tickets == null || !distance.hasTickets() || !distance.shouldForceTicks(TARGET.toLong())
-                        || tickets.stream().filter(t -> t.getType() == forced && t.isForceTicks()).count() != 1
+                        || tickets.stream().filter(t -> t.getType() == forced && t.isForceTicks()
+                                && t.toString().contains("force ticks true")).count() != 1
                         || !level.areEntitiesLoaded(TARGET.toLong())) {
                     mark("FAIL live forced ticket state");
                 } else mark("FORCE");
@@ -3167,6 +3200,7 @@ public final class ProbeMod {
                 mark(net.neoforged.fml.ModList.get().isLoaded("modernfix") ? "MODERNFIX" : "FAIL ModernFix missing");
                 mark(net.neoforged.fml.ModList.get().isLoaded("lithium") ? "LITHIUM" : "FAIL Lithium missing");
             }
+            verifyMailbox(level);
             checkWorldBorder(level);
             verifyStructureSeeds(level);
             verifySnapshot(level, chunk);

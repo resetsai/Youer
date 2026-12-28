@@ -81,9 +81,6 @@ abstract class ChunkMapMixin extends ChunkStorage implements ChunkSystemChunkMap
     private ProcessorHandle<ChunkTaskPriorityQueueSorter.Message<Runnable>> worldgenMailbox;
 
     @Shadow
-    private ProcessorHandle<ChunkTaskPriorityQueueSorter.Message<Runnable>> mainThreadMailbox;
-
-    @Shadow
     private int serverViewDistance;
 
     @Shadow
@@ -127,7 +124,7 @@ abstract class ChunkMapMixin extends ChunkStorage implements ChunkSystemChunkMap
         this.pendingUnloads = null;
         this.queueSorter = null;
         this.worldgenMailbox = null;
-        this.mainThreadMailbox = null;
+        // Keep the handle also owned by WorldGenContext for NeoForge's public pre-generation API.
         this.pendingGenerationTasks = null;
         this.unloadQueue = null;
     }
