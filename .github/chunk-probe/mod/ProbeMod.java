@@ -464,6 +464,9 @@ public final class ProbeMod {
         bus.addListener((net.neoforged.neoforge.event.level.ChunkWatchEvent.Watch event) -> watch(event));
         bus.addListener((net.neoforged.neoforge.event.level.ChunkWatchEvent.Sent event) -> watch(event));
         bus.addListener((net.neoforged.neoforge.event.level.ChunkWatchEvent.UnWatch event) -> watch(event));
+        if (!WRITE && Boolean.getBoolean("youer.probe.releases")) {
+            bus.addListener((net.neoforged.neoforge.event.server.ServerStartedEvent event) -> ClosingWaits.install(ProbeMod::mark));
+        }
         bus.addListener(this::stopping);
         bus.addListener(this::stopped);
         mark("INIT");

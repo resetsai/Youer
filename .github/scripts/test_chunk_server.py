@@ -164,6 +164,8 @@ def boot(root, phase, port, releases, migrate=False):
         if events.count("COLD_EDIT") != 2 or events.count("COLD_SAVE") != 2:
             failures.append("Unexpected cold read/write callbacks")
     if phase == "read":
+        if releases:
+            required.add("SIBLING_WAITS")
         required |= {"LOAD_STAGES", "COLD_RESTART", "BORDER_RESET", "COLD_METADATA_RESTORED", "DEFER_ENTITY_SAVE"}
         if events.count("DEFER_FULL_SAVE") != 3:
             failures.append("Expected three saves deferred until activation")

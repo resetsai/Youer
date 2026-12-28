@@ -34,7 +34,7 @@ public final class ChunkRelighter {
     private final boolean diagnostic;
     private final boolean allowProto;
     private final Long ticket = ChunkTaskScheduler.getNextChunkRelightId();
-    private final CompletableFuture<Result> completion = MoonriseBridge.future();
+    private final CompletableFuture<Result> completion;
     // Populated only by explicit waiters while linked under the bridge monitor.
     private ArrayList<LightWaiter> waiters;
     private Publication publication;
@@ -55,7 +55,8 @@ public final class ChunkRelighter {
         private Throwable updateFailure;
         private volatile boolean updateReady;
 
-        private LightWaiter(Publication publication, boolean pendingUpdate) {
+        private LightWaiter(MoonriseBridge bridge, Publication publication, boolean pendingUpdate) {
+            super(bridge);
             this.publication = publication;
             this.updateReady = !pendingUpdate;
         }
@@ -92,6 +93,7 @@ public final class ChunkRelighter {
         this.level = level;
         this.scheduler = ((ChunkSystemServerLevel)(Object)level).moonrise$getChunkTaskScheduler();
         this.bridge = level.getChunkSource().youerRequests;
+        this.completion = new MoonriseBridge.ManagedFuture<>(this.bridge);
         this.diagnostic = diagnostic;
         this.allowProto = allowProto;
         this.callback = callback;
@@ -151,7 +153,7 @@ public final class ChunkRelighter {
 
     LightWaiter waitForCompletion(boolean pendingUpdate) {
         if (publication == null) publication = new Publication();
-        var waiter = new LightWaiter(publication, pendingUpdate);
+        var waiter = new LightWaiter(bridge, publication, pendingUpdate);
         bridge.track(waiter);
         if (!waiter.isDone()) {
             if (waiters == null) waiters = new ArrayList<>(2);

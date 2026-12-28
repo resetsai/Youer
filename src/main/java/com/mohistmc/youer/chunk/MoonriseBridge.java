@@ -21,16 +21,21 @@ import net.minecraft.world.level.chunk.status.ChunkStatus;
 /** One lifetime per chunk source. The scheduler owns generation, coalescing, priorities and I/O. */
 public final class MoonriseBridge {
     private final Set<CompletableFuture<?>> pending = ConcurrentHashMap.newKeySet();
-    private volatile boolean closed;
+    // Futures may outlive their world. Hold only its closing flag after a request is detached.
+    private static final class Lifetime {
+        volatile boolean closed;
+    }
+
+    private final Lifetime lifetime = new Lifetime();
     // Main-thread edits cannot race world close. Worker edits drain their
     // short admission sections before the scheduler is halted.
     private final java.util.concurrent.locks.ReentrantReadWriteLock lightAdmissions =
             new java.util.concurrent.locks.ReentrantReadWriteLock();
 
     public boolean enterLightUpdate() {
-        if (closed) return false;
+        if (lifetime.closed) return false;
         lightAdmissions.readLock().lock();
-        if (!closed) return true;
+        if (!lifetime.closed) return true;
         lightAdmissions.readLock().unlock();
         return false;
     }
@@ -44,7 +49,7 @@ public final class MoonriseBridge {
     // Admission may originate from a mod worker. Never call out under the
     // monitor. All tickets and publication are owned by the server thread.
     synchronized boolean enqueueRepair(ChunkRelighter job) {
-        if (closed) throw closedError();
+        if (lifetime.closed) throw closedError();
         boolean start = lastRepair == null;
         if (start) relighting = job;
         else lastRepair.nextJob = job;
@@ -57,7 +62,7 @@ public final class MoonriseBridge {
         relighting = job.nextJob;
         job.nextJob = null;
         if (relighting == null) lastRepair = null;
-        return closed ? null : relighting;
+        return lifetime.closed ? null : relighting;
     }
 
     public boolean hasRepairs() {
@@ -102,14 +107,14 @@ public final class MoonriseBridge {
     }
 
     public <T> CompletableFuture<T> track() {
-        if (closed) return CompletableFuture.failedFuture(closedError());
-        return track(future());
+        if (lifetime.closed) return CompletableFuture.failedFuture(closedError());
+        return track(new ManagedFuture<>(this));
     }
 
     <T> CompletableFuture<T> track(CompletableFuture<T> request) {
         pending.add(request);
         request.whenComplete((ignored, error) -> pending.remove(request));
-        if (closed) request.completeExceptionally(closedError());
+        if (lifetime.closed) request.completeExceptionally(closedError());
         return request;
     }
 
@@ -118,12 +123,12 @@ public final class MoonriseBridge {
     }
 
     public boolean isClosed() {
-        return closed;
+        return lifetime.closed;
     }
 
     public void close() {
         synchronized (open) {
-            closed = true;
+            lifetime.closed = true;
             java.util.Arrays.fill(open, null);
         }
         // No new worker can enter after closed becomes visible.
@@ -282,6 +287,7 @@ public final class MoonriseBridge {
         private boolean promoted;
 
         Request(ChunkTaskScheduler scheduler, int x, int z, Priority priority) {
+            super(MoonriseBridge.this);
             this.scheduler = scheduler;
             this.x = x;
             this.z = z;
@@ -289,7 +295,7 @@ public final class MoonriseBridge {
         }
 
         boolean stopped() {
-            return closed || scheduler.hasShutdown() || scheduler.world.getServer().hasStopped()
+            return isClosed() || scheduler.hasShutdown() || scheduler.world.getServer().hasStopped()
                     || ((ChunkSystemServerLevel)(Object)scheduler.world).moonrise$isMarkedClosing();
         }
 
@@ -368,20 +374,20 @@ public final class MoonriseBridge {
         }
 
         void resolveVisible() {}
-
-        @Override Request<?> owner() { return this; }
     }
 
     /** Pump only when a caller explicitly waits on the server thread. Derived stages must
      * not keep an otherwise released world alive. Off-thread waiting stays with the JDK. */
     static class ManagedFuture<T> extends CompletableFuture<T> {
-        private volatile java.lang.ref.WeakReference<Request<?>> root;
+        private final Lifetime source;
+        private volatile java.lang.ref.WeakReference<ManagedFuture<?>> root;
 
-        Request<?> owner() { return root == null ? null : root.get(); }
+        ManagedFuture() { this.source = null; }
+        ManagedFuture(MoonriseBridge bridge) { this.source = bridge.lifetime; }
 
         @Override public <V> CompletableFuture<V> newIncompleteFuture() {
             ManagedFuture<V> child = new ManagedFuture<>();
-            if (root == null && this instanceof Request<?> request) root = new java.lang.ref.WeakReference<>(request);
+            if (root == null && source != null) root = new java.lang.ref.WeakReference<>(this);
             child.root = root;
             return child;
         }
@@ -390,19 +396,26 @@ public final class MoonriseBridge {
 
         private void pump(boolean interruptible, boolean timed, long deadline) {
             if (isDone()) return;
-            publishIfReady();
+            ManagedFuture<?> origin = root == null ? this : root.get();
+            if (origin != null && !origin.isDone()) origin.publishIfReady();
             if (isDone()) return;
             var server = net.minecraft.server.MinecraftServer.getServer();
             if (server == null || !server.isSameThread()) return;
-            Request<?> request = owner();
-            if (request != null && !request.isDone()) {
+
+            // Close invokes callbacks synchronously. A callback can join a sibling
+            // before close reaches it. Resolve only the abandoned source, leaving
+            // dependent stages free to recover on a different live world.
+            if (origin != null && origin.source != null && origin.source.closed && !origin.isDone()) {
+                origin.completeExceptionally(closedError());
+            }
+            if (origin instanceof Request<?> request && !request.isDone()) {
                 ChunkTaskScheduler.pushChunkWait(request.scheduler.world, request.x, request.z);
                 try {
                     if (!request.stopped()) request.resolveVisible();
                     request.scheduler.world.getChunkSource().mainThreadProcessor.managedBlock(() ->
                             isDone() || request.isDone() || request.stopped() || (timed && System.nanoTime() - deadline >= 0)
                                     || (interruptible && Thread.currentThread().isInterrupted()));
-                    if (!isDone() && !request.isDone() && request.stopped()) completeExceptionally(closedError());
+                    if (!isDone() && !request.isDone() && request.stopped()) request.completeExceptionally(closedError());
                 } finally {
                     ChunkTaskScheduler.popChunkWait();
                 }
