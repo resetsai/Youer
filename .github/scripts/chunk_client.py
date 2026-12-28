@@ -371,9 +371,11 @@ def round_trip(port, target):
         raise TimeoutError(f"Round trip timed out {worlds} {centers} {arrivals}")
 
 
-def watch_transfer(port, target):
-    """The very first source watch changes dimension before the packet is sent."""
-    with session(port, "WatchCI", uuid.UUID("854157ba-b9bb-47ec-bd87-e946c12c95b1"), 3) as (_, send, receive):
+def watch_transfer(port, target, name="WatchCI"):
+    """Move inside Watch, initial getUpdateTag or a refresh getUpdateTag."""
+    allowed = int(name == "RefreshCI")
+    delivered = 0
+    with session(port, name, uuid.uuid5(uuid.NAMESPACE_DNS, name), 3) as (_, send, receive):
         until = time.monotonic() + 35
         moved = arrived = False
         while time.monotonic() < until:
@@ -393,10 +395,15 @@ def watch_transfer(port, target):
                     arrived = True
             elif kind == 0x27:
                 x, z = struct.unpack_from(">ii", payload)
+                if not moved and (x, z) == (8, 8) and delivered < allowed:
+                    delivered += 1
+                    continue
                 if not arrived or max(abs(x), abs(z)) > 4:
-                    raise AssertionError(f"Source chunk delivered across Watch transfer {x} {z}")
+                    raise AssertionError(f"Source chunk delivered across {name} transfer {x} {z}")
                 if (x, z) == (0, 0):
-                    print("CHUNK_CLIENT WATCH_PASS source=0 target=1", flush=True)
+                    if delivered != allowed:
+                        raise AssertionError(f"{name} initial delivery {delivered} expected {allowed}")
+                    print(f"CHUNK_CLIENT {name[:-2].upper()}_PASS source={delivered} target=1", flush=True)
                     return
             elif kind == 0x0C:
                 send(8, struct.pack(">f", 8.0))

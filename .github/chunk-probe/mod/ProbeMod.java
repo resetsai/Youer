@@ -865,6 +865,26 @@ public final class ProbeMod {
         }
     }
 
+    private void packetHandoff(net.neoforged.neoforge.event.level.ChunkWatchEvent event, boolean refresh) {
+        if (event.getLevel() != probedLevel || event.getPos().x != 8 || event.getPos().z != 8) return;
+        var player = event.getPlayer();
+        if (event instanceof net.neoforged.neoforge.event.level.ChunkWatchEvent.UnWatch) {
+            mark(refresh ? "REFRESH_WITHDRAWN" : "PACKET_WITHDRAWN");
+            return;
+        }
+        boolean sent = event instanceof net.neoforged.neoforge.event.level.ChunkWatchEvent.Sent;
+        if (!refresh && sent) throw new AssertionError("Sent fired for abandoned chunk packet");
+        if (refresh != sent) return;
+        MachineTest.armPacket(probedLevel, () -> {
+            boolean visible = player.getBukkitEntity().isChunkSent(event.getPos().toLong());
+            if (visible != refresh || !moveObserver(player)) {
+                throw new AssertionError("Packet transfer visibility " + visible + " refresh " + refresh);
+            }
+            mark(refresh ? "REFRESH_MOVED" : "PACKET_MOVED");
+        });
+        if (refresh && !probedLevel.getWorld().refreshChunk(8, 8)) throw new AssertionError("Refresh rejected");
+    }
+
     private final StringBuilder roundTrip = new StringBuilder();
 
     private void watch(net.neoforged.neoforge.event.level.ChunkWatchEvent event) {
@@ -885,6 +905,11 @@ public final class ProbeMod {
             roundTrip.append(sent ? 'S' : event instanceof net.neoforged.neoforge.event.level.ChunkWatchEvent.Watch ? 'W' : 'U');
             if (!"WUWSU".startsWith(roundTrip.toString())) mark("FAIL round trip " + roundTrip);
             if (roundTrip.length() == 5) mark("ROUND_TRANSFER");
+            return;
+        }
+        String client = player.getGameProfile().getName();
+        if (client.equals("PacketCI") || client.equals("RefreshCI")) {
+            packetHandoff(event, client.equals("RefreshCI"));
             return;
         }
         if (event.getPlayer().getGameProfile().getName().equals("WatchCI")) {

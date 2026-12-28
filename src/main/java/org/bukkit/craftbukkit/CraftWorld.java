@@ -33,7 +33,6 @@ import net.minecraft.core.HolderSet;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.Tag;
-import net.minecraft.network.protocol.game.ClientboundLevelChunkWithLightPacket;
 import net.minecraft.network.protocol.game.ClientboundLevelEventPacket;
 import net.minecraft.network.protocol.game.ClientboundSetTimePacket;
 import net.minecraft.network.protocol.game.ClientboundSoundEntityPacket;
@@ -432,12 +431,7 @@ public class CraftWorld extends CraftRegionAccessor implements World {
 
         var chunk = playerChunk.getChunkToSend();
         if (chunk == null) return false;
-        var players = ((ChunkSystemChunkHolder)(Object)playerChunk).moonrise$getPlayers(false);
-        if (!players.isEmpty()) {
-            var packet = chunk.getAuxLightManager(chunk.getPos()).sendLightDataTo(
-                    new ClientboundLevelChunkWithLightPacket(chunk, this.world.getLightEngine(), null, null));
-            for (ServerPlayer player : players) if (player.connection != null) player.connection.send(packet);
-        }
+        ((ChunkSystemChunkHolder)(Object)playerChunk).youer$refresh(chunk);
         return true;
     }
 

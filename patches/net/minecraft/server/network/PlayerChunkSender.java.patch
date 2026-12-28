@@ -12,21 +12,38 @@
          }
      }
  
-@@ -74,9 +_,23 @@
+@@ -74,9 +_,40 @@
      }
  
      public static void sendChunk(ServerGamePacketListenerImpl p_295237_, ServerLevel p_294963_, LevelChunk p_295144_) {
 -        p_295237_.send(new ClientboundLevelChunkWithLightPacket(p_295144_, p_294963_.getLightEngine(), null, null));
-+        p_295237_.send(p_295144_.getAuxLightManager(p_295144_.getPos()).sendLightDataTo(
-+                new ClientboundLevelChunkWithLightPacket(p_295144_, p_294963_.getLightEngine(), null, null)
-+        ));
++        var receiver = p_295237_.player;
++        var owner = (ca.spottedleaf.moonrise.patches.chunk_system.player.ChunkSystemServerPlayer)(Object)receiver;
++        var loader = owner.moonrise$getChunkLoader();
++        var packet = youer$prepareChunk(p_294963_, p_295144_);
++        if (receiver == p_295237_.player && receiver.connection == p_295237_ && !receiver.isRemoved()
++                && receiver.serverLevel() == p_294963_ && owner.moonrise$getChunkLoader() == loader) {
++            youer$sendPrepared(p_295237_, p_294963_, p_295144_, packet);
++        }
++    }
++
++    public static net.minecraft.network.protocol.Packet<?> youer$prepareChunk(ServerLevel world, LevelChunk chunk) {
++        return chunk.getAuxLightManager(chunk.getPos()).sendLightDataTo(
++                new ClientboundLevelChunkWithLightPacket(chunk, world.getLightEngine(), null, null));
++    }
++
++    public static void youer$sendPrepared(ServerGamePacketListenerImpl p_295237_, ServerLevel p_294963_,
++                                          LevelChunk p_295144_, net.minecraft.network.protocol.Packet<?> packet) {
++        var receiver = p_295237_.player;
++        var owner = (ca.spottedleaf.moonrise.patches.chunk_system.player.ChunkSystemServerPlayer)(Object)receiver;
++        var loader = owner.moonrise$getChunkLoader();
++        p_295237_.send(packet);
++        if (p_295237_.player != receiver || receiver.connection != p_295237_ || receiver.serverLevel() != p_294963_
++                || receiver.isRemoved() || loader != owner.moonrise$getChunkLoader()) return;
 +        // Paper start - PlayerChunkLoadEvent
 +        if (io.papermc.paper.event.packet.PlayerChunkLoadEvent.getHandlerList().getRegisteredListeners().length > 0) {
-+            var receiver = p_295237_.player;
-+            var owner = (ca.spottedleaf.moonrise.patches.chunk_system.player.ChunkSystemServerPlayer)(Object)receiver;
-+            var loader = owner.moonrise$getChunkLoader();
 +            new io.papermc.paper.event.packet.PlayerChunkLoadEvent(p_295144_.youer$getBukkitChunk(), receiver.getBukkitEntity()).callEvent();
-+            if (p_295237_.player != receiver || receiver.serverLevel() != p_294963_ || receiver.isRemoved()
++            if (p_295237_.player != receiver || receiver.connection != p_295237_ || receiver.serverLevel() != p_294963_ || receiver.isRemoved()
 +                    || loader != owner.moonrise$getChunkLoader()
 +                    || !receiver.getBukkitEntity().isChunkSent(p_295144_.getPos().toLong())) return;
 +        }

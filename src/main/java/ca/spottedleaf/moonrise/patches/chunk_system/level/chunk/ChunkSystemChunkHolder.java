@@ -1,4 +1,4 @@
-// From Tuinity/Moonrise @ 2eae1b1f (GPL-3.0). See LICENCE/Moonrise.md.
+// Adapted for Youer on 2026-12-27 from Tuinity/Moonrise @ 2eae1b1f (GPL-3.0). See LICENCE/Moonrise.md.
 package ca.spottedleaf.moonrise.patches.chunk_system.level.chunk;
 
 import ca.spottedleaf.moonrise.patches.chunk_system.scheduling.NewChunkHolder;
@@ -21,6 +21,8 @@ public interface ChunkSystemChunkHolder {
     public boolean moonrise$hasChunkBeenSent(final ServerPlayer to);
 
     public List<ServerPlayer> moonrise$getPlayers(final boolean onlyOnWatchDistanceEdge);
+
+    public void youer$refresh(final LevelChunk chunk);
 
     public LevelChunk moonrise$getFullChunk();
 

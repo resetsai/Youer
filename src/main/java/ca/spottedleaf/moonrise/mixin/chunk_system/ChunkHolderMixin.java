@@ -5,6 +5,9 @@ import ca.spottedleaf.moonrise.common.list.ReferenceList;
 import ca.spottedleaf.moonrise.common.util.WorldUtil;
 import ca.spottedleaf.moonrise.patches.chunk_system.level.ChunkSystemServerLevel;
 import ca.spottedleaf.moonrise.patches.chunk_system.level.chunk.ChunkSystemChunkHolder;
+import ca.spottedleaf.moonrise.patches.chunk_system.player.ChunkSystemServerPlayer;
+import ca.spottedleaf.moonrise.patches.chunk_system.player.RegionizedPlayerChunkLoader.PlayerChunkLoaderData;
+import net.minecraft.server.network.PlayerChunkSender;
 import ca.spottedleaf.moonrise.patches.chunk_system.scheduling.ChunkHolderManager;
 import ca.spottedleaf.moonrise.patches.chunk_system.scheduling.ChunkTaskScheduler;
 import ca.spottedleaf.moonrise.patches.chunk_system.scheduling.NewChunkHolder;
@@ -107,6 +110,26 @@ abstract class ChunkHolderMixin extends GenerationChunkHolder implements ChunkSy
     @Override
     public final boolean moonrise$hasChunkBeenSent(final ServerPlayer to) {
         return this.playersSentChunkTo.contains(to);
+    }
+
+    @Override
+    public final void youer$refresh(final LevelChunk chunk) {
+        final int count = this.playersSentChunkTo.size();
+        if (count == 0) return;
+        // Capture loader identities before any getUpdateTag hook. Such hooks can synchronously
+        // change both the recipient list and the player's world, even twice in a single call.
+        final ServerPlayer[] players = this.playersSentChunkTo.getRawDataUnchecked();
+        final PlayerChunkLoaderData first = ((ChunkSystemServerPlayer)players[0]).moonrise$getChunkLoader();
+        final PlayerChunkLoaderData[] others = count == 1 ? null : new PlayerChunkLoaderData[count - 1];
+        for (int i = 1; i < count; ++i) {
+            others[i - 1] = ((ChunkSystemServerPlayer)players[i]).moonrise$getChunkLoader();
+        }
+        final var packet = PlayerChunkSender.youer$prepareChunk(this.getChunkMap().level, chunk);
+        if (first != null) first.youer$sendRefresh(this, chunk, packet);
+        for (int i = 1; i < count; ++i) {
+            final PlayerChunkLoaderData viewer = others[i - 1];
+            if (viewer != null) viewer.youer$sendRefresh(this, chunk, packet);
+        }
     }
 
     @Override

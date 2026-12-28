@@ -78,7 +78,26 @@ final class MachineTest {
         }
     }
 
+    static void armPacket(ServerLevel level, Runnable action) {
+        BlockPos pos = new BlockPos(138, 96, 138);
+        if (!level.getBlockState(pos).is(block.get())) level.setBlock(pos, block.get().defaultBlockState(), 18);
+        Machine machine = (Machine) level.getBlockEntity(pos);
+        check(machine != null && machine.duringPacket == null, "packet action already active");
+        machine.duringPacket = action;
+    }
+
     private static final class Machine extends BlockEntity {
+        private Runnable duringPacket;
+
+        @Override public CompoundTag getUpdateTag(HolderLookup.Provider lookup) {
+            var action = duringPacket;
+            if (action != null) {
+                duringPacket = null;
+                action.run();
+            }
+            return super.getUpdateTag(lookup);
+        }
+
         int ticks, unloads, frozen;
         // No onContentsChanged hook. The inventory bridge must mark direct edits dirty.
         final ItemStackHandler items = new ItemStackHandler(2);

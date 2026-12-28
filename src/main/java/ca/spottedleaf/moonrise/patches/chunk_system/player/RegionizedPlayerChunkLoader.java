@@ -455,17 +455,33 @@ public final class RegionizedPlayerChunkLoader {
             this.delayedTicketOps.addLast(op);
         }
 
+        public void youer$sendRefresh(final ChunkSystemChunkHolder holder, final LevelChunk chunk, final Packet<?> packet) {
+            final var connection = this.player.connection;
+            if (connection != null && !this.removed && this.world == chunk.getLevel() && this.player.serverLevel() == this.world
+                    && connection.player == this.player && !this.player.isRemoved()
+                    && ((ChunkSystemServerPlayer)this.player).moonrise$getChunkLoader() == this
+                    && holder.moonrise$hasChunkBeenSent(this.player)) {
+                connection.send(packet);
+            }
+        }
+
+        private boolean ownsWatch(final LevelChunk chunk, final net.minecraft.server.network.ServerGamePacketListenerImpl connection) {
+            return this.watching == chunk && !this.removed && this.player.serverLevel() == this.world
+                    && this.player.connection == connection && connection.player == this.player && !this.player.isRemoved()
+                    && ((ChunkSystemServerPlayer)this.player).moonrise$getChunkLoader() == this;
+        }
+
         private void sendChunk(final int chunkX, final int chunkZ, final LevelChunk chunk) {
-            // A Watch listener may synchronously move or replace the player.
-            // Keep this reservation out of both sent sets until it survives Watch.
+            // Both Watch and modded block entity update tags can replace the active player or loader.
+            // Keep the reservation private until the complete packet belongs to this watch.
+            final var connection = this.player.connection;
+            final Packet<?> packet;
             this.watching = chunk;
             try {
                 PlatformHooks.get().onChunkWatch(this.world, chunk, this.player);
-                if (this.watching != chunk || this.removed || this.player.serverLevel() != this.world
-                        || this.player.connection.player != this.player || this.player.isRemoved()
-                        || ((ChunkSystemServerPlayer)this.player).moonrise$getChunkLoader() != this) {
-                    return;
-                }
+                if (!this.ownsWatch(chunk, connection)) return;
+                packet = PlayerChunkSender.youer$prepareChunk(this.world, chunk);
+                if (!this.ownsWatch(chunk, connection)) return;
             } finally {
                 this.watching = null;
             }
@@ -475,7 +491,7 @@ public final class RegionizedPlayerChunkLoader {
             this.recentSends[sendSlot(chunkX, chunkZ)] = key;
             ((ChunkSystemChunkHolder)((ChunkSystemServerLevel)this.world).moonrise$getChunkTaskScheduler().chunkHolderManager
                     .getChunkHolder(chunkX, chunkZ).vanillaChunkHolder).moonrise$addReceivedChunk(this.player);
-            PlayerChunkSender.sendChunk(this.player.connection, this.world, chunk);
+            PlayerChunkSender.youer$sendPrepared(connection, this.world, chunk, packet);
         }
 
         private boolean isPendingSend(final long key) {

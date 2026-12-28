@@ -63,12 +63,14 @@ def boot(root, phase, port, releases, migrate=False):
                                         if process.poll() is not None or time.monotonic() > ready:
                                             raise AssertionError("Missing world-change cleanup")
                                         time.sleep(0.05)
-                                    watch_transfer(port, match[1].decode("ascii"))
-                                    ready = time.monotonic() + 15
-                                    while b"CHUNK_PROBE WATCH_CLEAN" not in log.read_bytes():
-                                        if process.poll() is not None or time.monotonic() > ready:
-                                            raise AssertionError("Missing Watch cleanup")
-                                        time.sleep(0.05)
+                                    for name in ("WatchCI", "PacketCI", "RefreshCI"):
+                                        watch_transfer(port, match[1].decode("ascii"), name)
+                                        ready = time.monotonic() + 15
+                                        clean = f"CHUNK_PROBE {name[:-2].upper()}_CLEAN".encode()
+                                        while clean not in log.read_bytes():
+                                            if process.poll() is not None or time.monotonic() > ready:
+                                                raise AssertionError(f"Missing {name} cleanup")
+                                            time.sleep(0.05)
                                     round_trip(port, match[1].decode("ascii"))
                                     ready = time.monotonic() + 15
                                     while b"CHUNK_PROBE ROUND_CLEAN" not in log.read_bytes():
@@ -185,6 +187,9 @@ def boot(root, phase, port, releases, migrate=False):
             errors.append("Unexpected observer callbacks")
         if events.count("ROUND_TRANSFER") != 1 or "CHUNK_PROBE ROUND_CLEAN" not in output:
             errors.append("Unexpected sequence of Watch, Sent or UnWatch after returning to the same chunk")
+        for name in ("PACKET", "REFRESH"):
+            if events.count(name + "_WITHDRAWN") != 1 or events.count(name + "_MOVED") != 1:
+                raise AssertionError(f"Unpaired {name} visibility events")
         if events.count("WATCH_TRANSFER") != 1 or "CHUNK_PROBE WATCH_CLEAN" not in output:
             errors.append("Unexpected Watch transfer callbacks")
         if "CHUNK_PROBE WARP_PASS" not in output or any(
