@@ -7,38 +7,6 @@
 +    private final java.util.function.Function<DensityFunction, DensityFunction> youer$wrapNew = this::wrapNew;
 +    private double[] youer$beardValues;
      private final Long2IntMap preliminarySurfaceLevel = new Long2IntOpenHashMap();
-@@ -137,5 +_,6 @@
- 
-         NoiseRouter noiserouter = p_224344_.router();
--        NoiseRouter noiserouter1 = noiserouter.mapAll(this::wrap);
-+        DensityFunction.Visitor visitor = this.youer$wrapper();
-+        NoiseRouter noiserouter1 = noiserouter.mapAll(visitor);
-         if (!p_224349_.isAquifersEnabled()) {
-             this.aquifer = Aquifer.createDisabled(p_224350_);
-@@ -150,4 +_,4 @@
-                 DensityFunctions.add(noiserouter1.finalDensity(), DensityFunctions.BeardifierMarker.INSTANCE)
-             )
--            .mapAll(this::wrap);
-+            .mapAll(visitor);
-         builder.add(p_209217_ -> this.aquifer.computeSubstance(p_209217_, densityfunction.compute(p_209217_)));
-@@ -162,9 +_,10 @@
-     protected Climate.Sampler cachedClimateSampler(NoiseRouter p_224360_, List<Climate.ParameterPoint> p_224361_) {
--        return new Climate.Sampler(
--            p_224360_.temperature().mapAll(this::wrap),
--            p_224360_.vegetation().mapAll(this::wrap),
--            p_224360_.continents().mapAll(this::wrap),
--            p_224360_.erosion().mapAll(this::wrap),
--            p_224360_.depth().mapAll(this::wrap),
--            p_224360_.ridges().mapAll(this::wrap),
-+        DensityFunction.Visitor visitor = this.youer$wrapper();
-+        return new Climate.Sampler(
-+            p_224360_.temperature().mapAll(visitor),
-+            p_224360_.vegetation().mapAll(visitor),
-+            p_224360_.continents().mapAll(visitor),
-+            p_224360_.erosion().mapAll(visitor),
-+            p_224360_.depth().mapAll(visitor),
-+            p_224360_.ridges().mapAll(visitor),
-             p_224361_
 @@ -283,3 +_,5 @@
      public void selectCellYZ(int p_188811_, int p_188812_) {
 -        this.interpolators.forEach(p_209205_ -> p_209205_.selectCellYZ(p_188811_, p_188812_));
@@ -67,7 +35,7 @@
 +            this.interpolators.get(i).updateForZ(p_209243_);
 +        }
      }
-@@ -349,4 +_,52 @@
+@@ -349,4 +_,22 @@
  
 +    // Only the built-in beardifiers overwrite the whole array without
 +    // retaining it. Custom density functions still receive fresh storage.
@@ -85,36 +53,6 @@
 +        } finally {
 +            this.youer$beardValues = extra;
 +        }
-+    }
-+
-+    // The same mapped function occurs in many branches. Share only immutable
-+    // wrapper objects inside this traversal. Still visit each child and apply
-+    // the visitor on every occurrence, even for custom density functions.
-+    static final class YouerWrappingVisitor implements DensityFunction.Visitor {
-+        private final NoiseChunk owner;
-+        private final java.util.IdentityHashMap<DensityFunction, DensityFunctions.HolderHolder> direct =
-+                new java.util.IdentityHashMap<>();
-+
-+        private YouerWrappingVisitor(NoiseChunk owner) {
-+            this.owner = owner;
-+        }
-+
-+        @Override public DensityFunction apply(DensityFunction function) {
-+            return this.owner.wrap(function);
-+        }
-+
-+        DensityFunction holder(DensityFunction mapped) {
-+            var wrapper = this.direct.get(mapped);
-+            if (wrapper == null) {
-+                wrapper = new DensityFunctions.HolderHolder(new net.minecraft.core.Holder.Direct<>(mapped));
-+                this.direct.put(mapped, wrapper);
-+            }
-+            return this.apply(wrapper);
-+        }
-+    }
-+
-+    private DensityFunction.Visitor youer$wrapper() {
-+        return this.getClass() == NoiseChunk.class ? new YouerWrappingVisitor(this) : this::wrap;
 +    }
 +
      protected DensityFunction wrap(DensityFunction p_209214_) {

@@ -55,11 +55,3 @@
                          float f2 = (float)(k - i1 * 2);
                          float f3 = (float)(l - j1 * 2);
                          float f4 = 100.0F - Mth.sqrt(f2 * f2 + f3 * f3) * f1;
-@@ -578,4 +_,6 @@
-         @Override
-         public DensityFunction mapAll(DensityFunction.Visitor p_208643_) {
--            return p_208643_.apply(new DensityFunctions.HolderHolder(new Holder.Direct<>(this.function.value().mapAll(p_208643_))));
-+            DensityFunction mapped = this.function.value().mapAll(p_208643_);
-+            if (p_208643_ instanceof NoiseChunk.YouerWrappingVisitor visitor) return visitor.holder(mapped);
-+            return p_208643_.apply(new DensityFunctions.HolderHolder(new Holder.Direct<>(mapped)));
-         }

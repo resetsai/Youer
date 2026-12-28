@@ -233,6 +233,28 @@ jobs:
         name: chunk-players
         path: players-results.json
 
+    - name: Fetch the verified generation baseline
+      if: >-
+        github.event_name == 'push' && contains(github.event.head_commit.message, 'Generation-Pair: ephemeral')
+      uses: actions/download-artifact@v5
+      with:
+        name: Youer-1.21.1-server
+        github-token: ${{ github.token }}
+        run-id: 52220840159
+        path: ${{ runner.temp }}/control
+
+    - name: Measure terrain generation in alternating JVM order
+      if: >-
+        github.event_name == 'push' && contains(github.event.head_commit.message, 'Generation-Pair: ephemeral')
+      env:
+        CONTROL_SHA: 7bc11eafd544c586647a0f8028ef3fef5ef254f6
+      timeout-minutes: 65
+      run: |
+        ./gradlew --no-configuration-cache -I .github/chunk-probe/probe.gradle :youer:chunkBenchmarkJar
+        python3 -u .github/scripts/benchmark_chunks.py --accept-eula \
+          --youer projects/youer/build/libs/*-server.jar --fixtures projects/youer/build/benchmark \
+          --control "$RUNNER_TEMP/control" --pairs 4 --drivers neo --servers youer --support --generation --side 10 --rounds 7
+
     - name: Check terrain from surface generation through restart
       if: >-
         inputs.terrain || (github.event_name == 'push' && contains(github.event.head_commit.message, 'Terrain-Server: ephemeral'))
