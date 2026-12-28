@@ -1338,6 +1338,9 @@ public final class NewChunkHolder {
         }
 
         this.processingFullStatus = true;
+        // Bukkit callbacks may try to remove this world before the holder
+        // finishes publishing its new status.
+        ++this.world.youer$activatingChunks;
         try {
             for (;;) {
                 // check if we have any remaining work to do
@@ -1425,6 +1428,7 @@ public final class NewChunkHolder {
                 }
             }
         } finally {
+            --this.world.youer$activatingChunks;
             this.processingFullStatus = false;
         }
     }

@@ -165,7 +165,7 @@ def boot(root, phase, port, releases, migrate=False):
             failures.append("Unexpected cold read/write callbacks")
     if phase == "read":
         if releases:
-            required.add("SIBLING_WAITS")
+            required |= {"SIBLING_WAITS", "DECODE_WORLD"}
         required |= {"LOAD_STAGES", "COLD_RESTART", "BORDER_RESET", "COLD_METADATA_RESTORED", "DEFER_ENTITY_SAVE"}
         if events.count("DEFER_FULL_SAVE") != 3:
             failures.append("Expected three saves deferred until activation")
@@ -251,6 +251,7 @@ def boot(root, phase, port, releases, migrate=False):
             or (releases and f"CHUNK_PROBE CHUNKY {phase} 25" not in output)
             or (releases and output.count(f"CHUNK_PROBE WORLDEDIT {phase}") != 1)
             or (releases and output.count(f"CHUNK_PROBE MOD_PROPERTIES {phase}") != 1)
+            or (releases and "CHUNK_PROBE TRANSITIONS" not in output)
             or (releases and "CHUNK_PROBE COMPOSE" not in output)
             or (releases and "CHUNK_PROBE ENTITY_TASKS" not in output)
             or (releases and "CHUNK_PROBE STALE_TRANSFER" not in output)

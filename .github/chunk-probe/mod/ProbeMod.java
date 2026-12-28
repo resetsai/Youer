@@ -809,6 +809,11 @@ public final class ProbeMod {
 
     private boolean migrated;
     private void read(ChunkDataEvent.Load event) {
+        if (!WRITE && event.getChunk() instanceof LevelChunk stored && stored.getPos().x == -80 && stored.getPos().z == -89
+                && event.getLevel() instanceof ServerLevel level && "probe-extra".equals(level.getWorld().getName())) {
+            if (org.bukkit.Bukkit.unloadWorld(level.getWorld(), false)) throw new AssertionError("Removed a decoding world");
+            mark("DECODE_WORLD");
+        }
         if (!WRITE && event.getLevel() == probedLevel && event.getChunk() instanceof LevelChunk source
                 && source.getPos().x == COLD_LIGHT_X && source.getPos().z == COLD_Z && coldLightSource == null) {
             source.setLightCorrect(false);

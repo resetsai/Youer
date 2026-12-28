@@ -33,6 +33,11 @@ abstract class MinecraftServerMixin extends ReentrantBlockableEventLoop<TickTask
     public abstract Iterable<ServerLevel> getAllLevels();
 
     @Shadow
+    private ServerLevel[] getWorldArray() {
+        throw new AssertionError();
+    }
+
+    @Shadow
     public abstract boolean saveAllChunks(boolean bl, boolean bl2, boolean bl3);
 
     @Shadow
@@ -84,7 +89,8 @@ abstract class MinecraftServerMixin extends ReentrantBlockableEventLoop<TickTask
         // give all worlds a fair chance at by targeting them all.
         // if we execute too many tasks, that's fine - we have logic to correctly handle overuse of allocated time.
         boolean executed = false;
-        for (final ServerLevel world : this.getAllLevels()) {
+        for (final ServerLevel world : this.getWorldArray()) {
+            if (world.youer$unloaded) continue;
             long currTime = System.nanoTime();
             if (currTime - ((ChunkSystemServerLevel)world).moonrise$getLastMidTickFailure() <= TASK_EXECUTION_FAILURE_BACKOFF) {
                 continue;
@@ -150,8 +156,8 @@ abstract class MinecraftServerMixin extends ReentrantBlockableEventLoop<TickTask
 
         if (this.tickRateManager.isSprinting() || this.haveTime()) {
             boolean ret = false;
-            for (final ServerLevel world : this.getAllLevels()) {
-                if (world.getChunkSource().pollTask()) {
+            for (final ServerLevel world : this.getWorldArray()) {
+                if (!world.youer$unloaded && world.getChunkSource().pollTask()) {
                     ret = true;
                 }
             }

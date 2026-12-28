@@ -334,10 +334,11 @@
      protected void loadLevel() {
          if (!JvmProfiler.INSTANCE.isRunning()) {
          }
-@@ -368,10 +_,18 @@
+@@ -368,10 +_,19 @@
              this, this.executor, this.storageSource, serverleveldata, Level.OVERWORLD, levelstem, p_129816_, flag, j, list, true, null
          );
          this.levels.put(Level.OVERWORLD, serverlevel);
++        this.markWorldsDirty();
 +        // CraftBukkit start
 +        if (serverlevel.generator != null) {
 +            serverlevel.getWorld().getPopulators().addAll(serverlevel.generator.getDefaultPopulators(serverlevel.getWorld()));
@@ -397,7 +398,7 @@
                  ServerLevel serverlevel1 = new ServerLevel(
                      this,
                      this.executor,
-@@ -412,19 +_,58 @@
+@@ -412,19 +_,60 @@
                      derivedleveldata,
                      resourcekey1,
                      entry.getValue(),
@@ -413,6 +414,7 @@
 -                worldborder.addListener(new BorderChangeListener.DelegateBorderChangeListener(serverlevel1.getWorldBorder()));
 +                // worldborder.addListener(new BorderChangeListener.DelegateBorderChangeListener(serverlevel1.getWorldBorder()));
                  this.levels.put(resourcekey1, serverlevel1);
++                this.markWorldsDirty();
 +                this.initWorld(serverlevel1, derivedleveldata, worldData, worldoptions); // CraftBukkit
 +                this.getPlayerList().addWorldborderListener(serverlevel1);
 +                NeoForge.EVENT_BUS.post(new LevelEvent.Load(levels.get(resourcekey)));
@@ -424,7 +426,8 @@
 +        // Youer end
          worldborder.applySettings(serverleveldata.getWorldBorder());
 +        YouerPlugin.init(); // Youer init mohist plugins
-+        for (ServerLevel worldserver : this.getAllLevels()) {
++        for (ServerLevel worldserver : this.getWorldArray()) {
++            if (worldserver.youer$unloaded) continue;
 +            this.server.getPluginManager().callEvent(new org.bukkit.event.world.WorldLoadEvent(worldserver.getWorld()));
 +        }
 +        // Paper start - Configurable player collision; Handle collideRule team for player collision toggle
@@ -1177,7 +1180,7 @@
              ObjectArrayList<GameProfile> objectarraylist = new ObjectArrayList<>(j);
              int k = Mth.nextInt(this.random, 0, list.size() - j);
  
-@@ -992,19 +_,58 @@
+@@ -992,19 +_,59 @@
  
      public void tickChildren(BooleanSupplier p_129954_) {
          this.getPlayerList().getPlayers().forEach(p_341570_ -> p_341570_.connection.suspendFlushing());
@@ -1217,7 +1220,8 @@
 +        }
 +        // Paper end - Perf: Optimize time updates
 +        this.isIteratingOverLevels = true; // Paper - Throw exception on world create while being ticked
-+        for(ServerLevel serverlevel : this.getWorldArray()) {
++        for (ServerLevel serverlevel : this.getWorldArray()) {
++            if (serverlevel.youer$unloaded) continue;
 +            long tickStart = Util.getNanos();
 +            serverlevel.hasPhysicsEvent = org.bukkit.event.block.BlockPhysicsEvent.getHandlerList().getRegisteredListeners().length > 0; // Paper - BlockPhysicsEvent
 +            serverlevel.hasEntityMoveEvent = io.papermc.paper.event.entity.EntityMoveEvent.getHandlerList().getRegisteredListeners().length > 0; // Paper - Add EntityMoveEvent
@@ -1283,7 +1287,7 @@
      }
  
      public void forceTimeSynchronization() {
-@@ -1093,6 +_,21 @@
+@@ -1093,6 +_,22 @@
          return this.levels.keySet();
      }
  
@@ -1295,6 +1299,7 @@
 +
 +    public void removeLevel(ServerLevel level) {
 +        if (!this.levels.remove(level.dimension(), level)) return;
++        level.youer$unloaded = true;
 +        this.youerEntityTasks.removeLevel(level);
 +        markWorldsDirty();
 +        ((CraftServer)Bukkit.getServer()).removeWorld(level);

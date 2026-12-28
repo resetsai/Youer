@@ -358,6 +358,7 @@ public final class ChunkLoadTask extends ChunkProgressionTask {
 
         @Override
         protected TaskResult<ChunkAccess, Throwable> runOnMain(final SectionPalettes.Prepared prepared, final Throwable throwable) {
+            ++this.world.youer$activatingChunks;
             try (var input = prepared.enter()) {
                 final ChunkAccess deserialized = ChunkSerializer.read(
                         this.world, this.world.getPoiManager(), this.world.getChunkSource().chunkMap.storageInfo(), new ChunkPos(this.chunkX, this.chunkZ), input.root()
@@ -366,6 +367,8 @@ public final class ChunkLoadTask extends ChunkProgressionTask {
             } catch (final Throwable thr2) {
                 // A failed read must never become an empty terrain generation request.
                 return new TaskResult<>(null, thr2);
+            } finally {
+                --this.world.youer$activatingChunks;
             }
         }
     }

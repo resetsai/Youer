@@ -695,8 +695,22 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
     private CompletableFuture<Chunk> insideLoad;
     private boolean resolvedInEvent;
     private final java.util.BitSet generated = new java.util.BitSet(25);
+    private World transitionWorld;
+    private World removableWorld;
+    private boolean checkedTransitionLoad, checkedTransitionUnload;
+
+    private boolean transitionChunk(Chunk chunk) {
+        return transitionWorld != null && chunk.getWorld() == transitionWorld
+                && chunk.getX() == 71 && chunk.getZ() == -49;
+    }
+
     @EventHandler public void loaded(ChunkLoadEvent event) {
         var chunk = event.getChunk();
+        if (transitionChunk(chunk)) {
+            require(!Bukkit.unloadWorld(transitionWorld, false), "Removed the activating world");
+            require(Bukkit.unloadWorld(removableWorld, false), "Blocked an independent world unload");
+            checkedTransitionLoad = true;
+        }
         if (target(chunk)) ++loads;
         if (cancelInLoad != null && !cancelInLoad.isDone() && chunk.getWorld() == world
                 && chunk.getX() == 144 && chunk.getZ() == 144) {
@@ -714,7 +728,13 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
             generated.set((chunk.getX() - 254) * 5 + chunk.getZ() - 254);
         }
     }
-    @EventHandler public void unloaded(ChunkUnloadEvent event) { if (target(event.getChunk())) ++unloads; }
+    @EventHandler public void unloaded(ChunkUnloadEvent event) {
+        if (target(event.getChunk())) ++unloads;
+        if (transitionChunk(event.getChunk())) {
+            require(!Bukkit.unloadWorld(transitionWorld, false), "Removed the world during a chunk unload");
+            checkedTransitionUnload = true;
+        }
+    }
     @EventHandler public void loaded(EntitiesLoadEvent event) { if (target(event.getChunk())) ++entityLoads; }
     @EventHandler public void unloaded(EntitiesUnloadEvent event) { if (target(event.getChunk())) ++entityUnloads; }
 
@@ -924,6 +944,15 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
                 .generatorSettings("{\"biome\":\"minecraft:plains\",\"layers\":[{\"block\":\"minecraft:bedrock\",\"height\":1}]}");
         World extra = Bukkit.createWorld(creator);
         require(extra != null && !extra.equals(world), "Failed to open secondary world");
+        removableWorld = Bukkit.createWorld(new org.bukkit.WorldCreator("probe-spare").copy(creator));
+        require(removableWorld != null && removableWorld != extra, "Cannot open the independent world");
+        transitionWorld = extra;
+        require(extra.loadChunk(71, -49, true) && checkedTransitionLoad
+                && Bukkit.getWorld("probe-spare") == null, "Missing activation guard");
+        require(extra.unloadChunk(71, -49, true) && checkedTransitionUnload, "Missing unload guard");
+        transitionWorld = null;
+        removableWorld = null;
+        getLogger().info("CHUNK_PROBE TRANSITIONS");
         Block marker = extra.getBlockAt(7, 80, 7);
         try {
             var warm = extra.getChunkAtAsync(0, 0, true, false);
