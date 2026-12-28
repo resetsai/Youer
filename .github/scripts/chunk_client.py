@@ -247,6 +247,8 @@ def warp(port, target):
         teleports = 0
         respawns = 0
         approved = False
+        locked = reset = False
+        radii = {}
         centers, chunks = set(), set()
         while time.monotonic() < deadline:
             if state == "ready" and teleports == 1 and (8, 8) in centers & chunks:
@@ -274,10 +276,23 @@ def warp(port, target):
                     raise AssertionError(f"Unexpected respawn {world} during {state}, expected {target}")
                 centers.clear()
                 chunks.clear()
+                radii.clear()
                 respawns += 1
                 state = "target"
+            elif kind in (0x55, 0x62):
+                radii[kind] = read_int(BytesIO(payload))
+                if locked and not reset and radii[kind] != 2:
+                    raise AssertionError(f"Player override replaced by a world broadcast {radii}")
             elif kind == 0x6C:
-                if b"CHUNK_PROBE_WARP_START" in payload:
+                if b"CHUNK_PROBE_VIEW_LOCK" in payload:
+                    if radii != {0x55: 2, 0x62: 2}:
+                        raise AssertionError(f"Missing player overrides {radii}")
+                    locked = True
+                elif b"CHUNK_PROBE_VIEW_RESET" in payload:
+                    if not locked or not respawns or radii != {0x55: 2, 0x62: 2}:
+                        raise AssertionError(f"Lost view state during world transfer {radii}")
+                    reset = True
+                elif b"CHUNK_PROBE_WARP_START" in payload:
                     if state != "login":
                         raise AssertionError(f"Duplicate startup barrier {state}")
                     state = "ready"
@@ -293,7 +308,9 @@ def warp(port, target):
                 elif b"CHUNK_PROBE_WARP_DONE" in payload:
                     if state != "moved" or (teleports, respawns) != (2, 1):
                         raise AssertionError(f"Bad transfer sequence {state} {teleports} {respawns}")
-                    print("CHUNK_CLIENT WARP_PASS veto=1 respawn=1 movement=3", flush=True)
+                    if not reset or radii != {0x55: 3, 0x62: 3}:
+                        raise AssertionError(f"Missing default view packets {radii}")
+                    print("CHUNK_CLIENT WARP_PASS veto=1 respawn=1 movement=3 view=2,3", flush=True)
                     return
             elif kind == 0x54:
                 position = BytesIO(payload)
@@ -415,6 +432,7 @@ def respawn(port, attempt):
     with session(port, "RespawnCI", uuid.UUID("08310535-7e53-4f34-919f-dbd36e6703f2"), 3) as (client, send, receive):
         until = time.monotonic() + 40
         deaths = spawns = positions = moved = 0
+        radii = {}
         ready = False
         while time.monotonic() < until:
             if ready and positions == spawns + 1 and spawns == moved + 1:
@@ -437,16 +455,25 @@ def respawn(port, attempt):
                     raise AssertionError(f"Unexpected death {attempt=} {deaths=} {moved=}")
                 if deaths != 2:
                     send(0x09, varint(0))
+            elif kind in (0x55, 0x62):
+                radii[kind] = read_int(BytesIO(payload))
+                if spawns and radii[kind] != 2:
+                    raise AssertionError(f"Respawn replaced an individual radius {radii}")
             elif kind == 0x47:
+                radii.clear()
                 spawns += 1
                 if attempt != 1 or spawns > 2 or spawns != deaths or positions != spawns:
                     raise AssertionError(f"Invalid respawn packet {attempt=} {deaths=} {spawns=} {positions=}")
             elif kind == 0x6C:
                 if b"CHUNK_PROBE_RESPAWN_" in payload:
+                    if radii != {0x55: 2, 0x62: 2}:
+                        raise AssertionError(f"Missing respawn radii {radii}")
                     if not spawns or f"CHUNK_PROBE_RESPAWN_{spawns}".encode() not in payload:
                         raise AssertionError(f"Unexpected respawn callback {spawns=}")
                     ready = True
                 elif b"CHUNK_PROBE_REJOINED" in payload and attempt == 3 and positions == 1:
+                    if radii != {0x55: 3, 0x62: 3}:
+                        raise AssertionError(f"Old view state survived logout {radii}")
                     print("CHUNK_CLIENT RESPAWN_PASS death=1 plugin=1 veto=1 kick=1 rejoin=1", flush=True)
                     return
             elif kind == 0x0C:

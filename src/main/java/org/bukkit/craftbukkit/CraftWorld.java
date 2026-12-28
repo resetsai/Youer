@@ -35,8 +35,6 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.Tag;
 import net.minecraft.network.protocol.game.ClientboundLevelChunkWithLightPacket;
 import net.minecraft.network.protocol.game.ClientboundLevelEventPacket;
-import net.minecraft.network.protocol.game.ClientboundSetChunkCacheRadiusPacket;
-import net.minecraft.network.protocol.game.ClientboundSetSimulationDistancePacket;
 import net.minecraft.network.protocol.game.ClientboundSetTimePacket;
 import net.minecraft.network.protocol.game.ClientboundSoundEntityPacket;
 import net.minecraft.network.protocol.game.ClientboundSoundPacket;
@@ -2446,9 +2444,6 @@ public class CraftWorld extends CraftRegionAccessor implements World {
         this.getHandle().chunkSource.chunkMap.setServerViewDistance(viewDistance);
         // Keep the value used by login/respawn/dimension-change packets in sync.
         this.getHandle().spigotConfig.viewDistance = viewDistance;
-        for (ServerPlayer player : this.getHandle().players()) {
-            player.connection.send(new ClientboundSetChunkCacheRadiusPacket(viewDistance));
-        }
     }
 
     @Override
@@ -2459,9 +2454,6 @@ public class CraftWorld extends CraftRegionAccessor implements World {
         this.getHandle().chunkSource.setSimulationDistance(simulationDistance);
         // Keep the value used by login/respawn/dimension-change packets in sync.
         this.getHandle().spigotConfig.simulationDistance = simulationDistance;
-        for (ServerPlayer player : this.getHandle().players()) {
-            player.connection.send(new ClientboundSetSimulationDistancePacket(simulationDistance));
-        }
     }
 
     @Override
@@ -2471,6 +2463,9 @@ public class CraftWorld extends CraftRegionAccessor implements World {
 
     @Override
     public void setSendViewDistance(final int viewDistance) {
+        if (viewDistance != -1 && (viewDistance < 2 || viewDistance > 32)) {
+            throw new IllegalArgumentException("Expected 2..32 or -1 to inherit, got " + viewDistance);
+        }
         ((ChunkSystemServerLevel)(Object)this.world).moonrise$getPlayerChunkLoader().setSendDistance(viewDistance);
     }
     // Paper end

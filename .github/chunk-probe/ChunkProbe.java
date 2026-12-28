@@ -43,6 +43,45 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
     private World warpWorld;
     private int warpStep, worldChanges, warpTeleports, warpLogins, warpJoins, commandTeleports, entityCommands;
     private org.bukkit.entity.Player unloadingPlayer;
+    private java.util.Set<Long> beforeWarp;
+    private java.util.Set<Chunk> beforeWarpChunks;
+
+    private void playerView(org.bukkit.entity.Player player) {
+        for (int bad : new int[]{-2, 0, 1, 33}) {
+            for (java.util.function.IntConsumer setter : new java.util.function.IntConsumer[]{
+                    player::setViewDistance, player::setSimulationDistance, player::setSendViewDistance}) {
+                try {
+                    setter.accept(bad);
+                    throw new AssertionError("Invalid distance accepted " + bad);
+                } catch (IllegalArgumentException expected) {}
+            }
+        }
+        player.setViewDistance(4);
+        player.setSimulationDistance(2);
+        player.setSendViewDistance(2);
+    }
+
+    private void checkView(org.bukkit.entity.Player player) {
+        require(player.getViewDistance() == 4 && player.getSimulationDistance() == 2 && player.getSendViewDistance() == 2,
+                "Invalid player radii " + player.getViewDistance() + "/" + player.getSimulationDistance()
+                        + "/" + player.getSendViewDistance());
+    }
+
+    private void checkViewSnapshot(org.bukkit.entity.Player player) {
+        beforeWarp = player.getSentChunkKeys();
+        beforeWarpChunks = player.getSentChunks();
+        require(beforeWarp.contains(Chunk.getChunkKey(8, 8)) && beforeWarp.size() == beforeWarpChunks.size()
+                && beforeWarpChunks.stream().allMatch(c -> c.getWorld() == world && player.isChunkSent(c)
+                    && player.isChunkSent(c.getChunkKey()) && beforeWarp.contains(c.getChunkKey())), "Sent snapshots disagree");
+        try {
+            beforeWarp.clear();
+            throw new AssertionError("Mutable key snapshot");
+        } catch (UnsupportedOperationException expected) {}
+        try {
+            beforeWarpChunks.clear();
+            throw new AssertionError("Mutable chunk snapshot");
+        } catch (UnsupportedOperationException expected) {}
+    }
     private int deaths, positions, completedRespawns, movedAfterRespawn, respawnJoins, respawnQuits;
     private org.bukkit.entity.Player sessionPlayer;
     private boolean cancelledDeath;
@@ -199,6 +238,7 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
         if (completedRespawns <= movedAfterRespawn || destination.getX() < 137.4 + 16 * completedRespawns) return;
         int confirmed = ++movedAfterRespawn;
         later(3, () -> {
+            checkView(player);
             require(player == sessionPlayer && Math.abs(player.getLocation().getX() - (137.5 + 16 * confirmed)) < 0.01,
                     "Movement rejected after respawn " + confirmed);
             require(world.isHardcore() && player.getGameMode() == org.bukkit.GameMode.SPECTATOR
@@ -297,8 +337,22 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
             later(2, () -> {
                 checkOwner(player, warpWorld, world);
                 require(Math.abs(player.getLocation().getX() - 8.5) < 0.01, "Movement rejected after transfer");
-                warpStep = 7;
-                player.sendMessage("CHUNK_PROBE_WARP_DONE");
+                checkView(player);
+                require(beforeWarp.contains(Chunk.getChunkKey(8, 8)) && beforeWarpChunks.stream().allMatch(c -> c.getWorld() == world)
+                        && !player.isChunkSent(Chunk.getChunkKey(8, 8)) && player.isChunkSent(Chunk.getChunkKey(0, 0))
+                        && player.getSentChunks().stream().allMatch(c -> c.getWorld() == warpWorld),
+                        "Sent snapshot followed a world transfer");
+                player.sendMessage("CHUNK_PROBE_VIEW_RESET");
+                player.setSimulationDistance(-1);
+                player.setViewDistance(-1);
+                player.setSendViewDistance(-1);
+                later(5, () -> {
+                    require(player.getViewDistance() == warpWorld.getViewDistance()
+                            && player.getSimulationDistance() == warpWorld.getSimulationDistance()
+                            && player.getSendViewDistance() == warpWorld.getSendViewDistance(), "Player defaults not restored");
+                    warpStep = 7;
+                    player.sendMessage("CHUNK_PROBE_WARP_DONE");
+                });
             });
         }
     }
@@ -374,8 +428,10 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
         if (event.getPlayer().getName().equals("RespawnCI")) {
             sessionPlayer = event.getPlayer();
             ++respawnJoins;
+            if (respawnJoins == 1) playerView(sessionPlayer);
             later(12, () -> {
                 if (respawnJoins == 1) {
+                    checkView(sessionPlayer);
                     kill(sessionPlayer);
                     require(cancelledDeath && !sessionPlayer.isDead() && sessionPlayer.getHealth() == 12.0
                             && sessionPlayer.getInventory().getItem(3).getAmount() == 5, "Cancelled death changed player state");
@@ -389,7 +445,18 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
             require(warpLogins == 2 && ++warpJoins == 1, "Rejected player reached PlayerJoinEvent");
             var player = event.getPlayer();
             player.getInventory().setItem(3, new org.bukkit.inventory.ItemStack(Material.DIAMOND, 2));
-            later(12, () -> {
+            playerView(player);
+            later(8, () -> {
+                checkView(player);
+                player.sendMessage("CHUNK_PROBE_VIEW_LOCK");
+                world.setViewDistance(5);
+                world.setSimulationDistance(4);
+            });
+            later(18, () -> {
+                checkView(player);
+                checkViewSnapshot(player);
+                world.setViewDistance(3);
+                world.setSimulationDistance(3);
                 warpStep = 1;
                 player.sendMessage("CHUNK_PROBE_WARP_START");
             });
@@ -451,6 +518,9 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
     }
 
     @EventHandler public void send(io.papermc.paper.event.packet.PlayerChunkLoadEvent event) {
+        if (event.getPlayer().getName().equals("WarpCI")) {
+            require(event.getPlayer().isChunkSent(event.getChunk()), "Chunk missing from send event");
+        }
         if (event.getPlayer().getName().startsWith("TrackCI") && event.getChunk().getWorld() == world
                 && event.getChunk().getX() == (trackerQuits == 0 ? 9 : 8) && event.getChunk().getZ() == 8
                 && observers.add(event.getPlayer()) && observers.size() == 3) {
@@ -465,6 +535,9 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
     }
 
     @EventHandler public void drop(io.papermc.paper.event.packet.PlayerChunkUnloadEvent event) {
+        if (event.getPlayer().getName().equals("WarpCI")) {
+            require(!event.getPlayer().isChunkSent(event.getChunk()), "Chunk survived unsend event");
+        }
         if (event.getPlayer().getName().equals("ChunkCI") && event.getChunk().getX() == 31
                 && event.getChunk().getZ() == 5) firstDropped = true;
     }

@@ -680,7 +680,7 @@
          UUID uuid = p_295670_.getId();
          Set<ServerPlayer> set = Sets.newIdentityHashSet();
  
-@@ -434,49 +_,110 @@
+@@ -434,49 +_,108 @@
          }
  
          return !set.isEmpty();
@@ -769,8 +769,6 @@
          LevelData leveldata = serverlevel1.getLevelData();
          serverplayer.connection.send(new ClientboundRespawnPacket(serverplayer.createCommonSpawnInfo(serverlevel1), b0));
 -        serverplayer.connection.teleport(serverplayer.getX(), serverplayer.getY(), serverplayer.getZ(), serverplayer.getYRot(), serverplayer.getXRot());
-+        serverplayer.connection.send(new ClientboundSetChunkCacheRadiusPacket(serverlevel1.spigotConfig.viewDistance)); // Spigot
-+        serverplayer.connection.send(new ClientboundSetSimulationDistancePacket(serverlevel1.spigotConfig.simulationDistance)); // Spigot
 +        serverplayer.connection.teleport(CraftLocation.toBukkit(serverplayer.position(), serverlevel1.getWorld(), serverplayer.getYRot(), serverplayer.getXRot())); // CraftBukkit
          serverplayer.connection.send(new ClientboundSetDefaultSpawnPositionPacket(serverlevel.getSharedSpawnPos(), serverlevel.getSharedSpawnAngle()));
          serverplayer.connection.send(new ClientboundChangeDifficultyPacket(leveldata.getDifficulty(), leveldata.isDifficultyLocked()));
@@ -799,7 +797,7 @@
          if (!p_11238_) {
              BlockPos blockpos = BlockPos.containing(dimensiontransition.pos());
              BlockState blockstate = serverlevel.getBlockState(blockpos);
-@@ -486,20 +_,109 @@
+@@ -486,20 +_,107 @@
                          new ClientboundSoundPacket(
                              SoundEvents.RESPAWN_ANCHOR_DEPLETE,
                              SoundSource.BLOCKS,
@@ -885,8 +883,6 @@
 +        target.getChunkSource().addRegionTicket(net.minecraft.server.level.TicketType.POST_TELEPORT, player.chunkPosition(), 1, player.getId());
 +        LevelData data = target.getLevelData();
 +        player.connection.send(new ClientboundRespawnPacket(player.createCommonSpawnInfo(target), (byte)1));
-+        player.connection.send(new ClientboundSetChunkCacheRadiusPacket(target.spigotConfig.viewDistance)); // Spigot
-+        player.connection.send(new ClientboundSetSimulationDistancePacket(target.spigotConfig.simulationDistance)); // Spigot
 +        player.connection.teleport(CraftLocation.toBukkit(player.position(), target.getWorld(), player.getYRot(), player.getXRot())); // CraftBukkit
 +        player.connection.send(new ClientboundSetDefaultSpawnPositionPacket(target.getSharedSpawnPos(), target.getSharedSpawnAngle()));
 +        player.connection.send(new ClientboundChangeDifficultyPacket(data.getDifficulty(), data.isDifficultyLocked()));

@@ -3581,31 +3581,61 @@ public class CraftPlayer extends CraftHumanEntity implements Player {
 
     @Override
     public int getViewDistance() {
-        return Bukkit.getViewDistance();
+        return ca.spottedleaf.moonrise.common.util.ChunkSystem.getViewDistance(getHandle());
+    }
+
+    private ca.spottedleaf.moonrise.patches.chunk_system.player.RegionizedPlayerChunkLoader.ViewDistanceHolder
+            viewDistances(int distance) {
+        if (distance != -1 && (distance < 2 || distance > 32)) {
+            throw new IllegalArgumentException("Expected 2..32 or -1 to inherit, got " + distance);
+        }
+        return ((ca.spottedleaf.moonrise.patches.chunk_system.player.ChunkSystemServerPlayer)(Object)getHandle())
+                .moonrise$getViewDistanceHolder();
     }
 
     @Override
     public void setViewDistance(final int viewDistance) {
-        throw new UnsupportedOperationException("Not implemented yet");
+        viewDistances(viewDistance).setLoadViewDistance(viewDistance == -1 ? -1 : viewDistance + 1);
     }
 
     @Override
     public int getSimulationDistance() {
-        return Bukkit.getSimulationDistance();
+        return ca.spottedleaf.moonrise.common.util.ChunkSystem.getTickViewDistance(getHandle());
     }
 
     @Override
     public void setSimulationDistance(final int simulationDistance) {
+        viewDistances(simulationDistance).setTickViewDistance(simulationDistance);
     }
 
     @Override
     public int getSendViewDistance() {
-        return Bukkit.getViewDistance();
+        return ca.spottedleaf.moonrise.common.util.ChunkSystem.getSendViewDistance(getHandle());
     }
 
     @Override
     public void setSendViewDistance(final int viewDistance) {
-        throw new UnsupportedOperationException("Not implemented yet");
+        viewDistances(viewDistance).setSendViewDistance(viewDistance);
+    }
+
+    private ca.spottedleaf.moonrise.patches.chunk_system.player.RegionizedPlayerChunkLoader chunkLoader() {
+        return ((ca.spottedleaf.moonrise.patches.chunk_system.level.ChunkSystemServerLevel)(Object)getHandle().serverLevel())
+                .moonrise$getPlayerChunkLoader();
+    }
+
+    @Override
+    public Set<Long> getSentChunkKeys() {
+        return chunkLoader().youer$sentKeys(getHandle());
+    }
+
+    @Override
+    public Set<org.bukkit.Chunk> getSentChunks() {
+        return chunkLoader().youer$sentChunks(getHandle());
+    }
+
+    @Override
+    public boolean isChunkSent(long key) {
+        return chunkLoader().isChunkSent(getHandle(), (int)key, (int)(key >>> 32));
     }
 
     // Paper start - entity effect API

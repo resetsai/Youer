@@ -283,12 +283,38 @@ public final class RegionizedPlayerChunkLoader {
 
     public boolean isChunkSent(final ServerPlayer player, final int chunkX, final int chunkZ) {
         final PlayerChunkLoaderData loader = ((ChunkSystemServerPlayer)player).moonrise$getChunkLoader();
-        return loader != null && loader.world == this.world && !loader.removed && loader.hasSent(chunkX, chunkZ);
+        return loader != null && loader.world == this.world && !loader.removed && loader.hasSent(chunkX, chunkZ)
+                && (loader.watching == null || loader.watching.getPos().x != chunkX || loader.watching.getPos().z != chunkZ);
+    }
+
+    // Paper 1.21.1 sent-chunk API. Never return the mutable watch set to
+    // plugins or acquire a ticket while enumerating it.
+    public java.util.Set<Long> youer$sentKeys(final ServerPlayer player) {
+        TickThread.ensureTickThread(player, "Cannot snapshot sent chunk keys asynchronously");
+        final PlayerChunkLoaderData loader = ((ChunkSystemServerPlayer)player).moonrise$getChunkLoader();
+        if (loader == null || loader.removed || loader.world != this.world) return java.util.Set.of();
+        final LongOpenHashSet keys = loader.sentChunks.clone();
+        if (loader.watching != null) keys.remove(loader.watching.getPos().toLong());
+        return it.unimi.dsi.fastutil.longs.LongSets.unmodifiable(keys);
+    }
+
+    public java.util.Set<org.bukkit.Chunk> youer$sentChunks(final ServerPlayer player) {
+        TickThread.ensureTickThread(player, "Cannot snapshot sent chunks asynchronously");
+        final PlayerChunkLoaderData loader = ((ChunkSystemServerPlayer)player).moonrise$getChunkLoader();
+        if (loader == null || loader.removed || loader.world != this.world) return java.util.Set.of();
+        final var chunks = new it.unimi.dsi.fastutil.objects.ObjectOpenHashSet<org.bukkit.Chunk>(loader.sentChunks.size());
+        for (final var it = loader.sentChunks.iterator(); it.hasNext();) {
+            final long key = it.nextLong();
+            if (loader.watching != null && loader.watching.getPos().toLong() == key) continue;
+            final int x = CoordinateUtils.getChunkX(key), z = CoordinateUtils.getChunkZ(key);
+            final LevelChunk full = ((ChunkSystemLevel)this.world).moonrise$getFullChunkIfLoaded(x, z);
+            chunks.add(full == null ? new org.bukkit.craftbukkit.CraftChunk(this.world, x, z) : full.youer$getBukkitChunk());
+        }
+        return it.unimi.dsi.fastutil.objects.ObjectSets.unmodifiable(chunks);
     }
 
     public boolean isChunkSentBorderOnly(final ServerPlayer player, final int chunkX, final int chunkZ) {
-        final PlayerChunkLoaderData loader = ((ChunkSystemServerPlayer)player).moonrise$getChunkLoader();
-        if (loader == null || loader.removed || loader.world != this.world || !loader.hasSent(chunkX, chunkZ)) {
+        if (!this.isChunkSent(player, chunkX, chunkZ)) {
             return false;
         }
 

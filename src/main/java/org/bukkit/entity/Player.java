@@ -3333,7 +3333,7 @@ public interface Player extends HumanEntity, Conversable, OfflinePlayer, PluginM
     /**
      * Sets the view distance for this player
      *
-     * @param viewDistance the player's view distance
+     * @param viewDistance the player's view distance in [2, 32], or -1 to inherit the world setting
      * @see org.bukkit.World#setViewDistance(int)
      */
     public void setViewDistance(int viewDistance);
@@ -3348,7 +3348,7 @@ public interface Player extends HumanEntity, Conversable, OfflinePlayer, PluginM
     /**
      * Sets the simulation distance for this player
      *
-     * @param simulationDistance the player's new simulation distance
+     * @param simulationDistance the player's simulation distance in [2, 32], or -1 to inherit the world setting
      */
     public void setSimulationDistance(int simulationDistance);
 
@@ -3397,6 +3397,22 @@ public interface Player extends HumanEntity, Conversable, OfflinePlayer, PluginM
      * @param viewDistance view distance in [2, 32] or -1
      */
     public void setSendViewDistance(int viewDistance);
+
+    /** @return an immutable snapshot of the chunk keys sent in the player's current world */
+    @ApiStatus.Experimental
+    java.util.@NotNull @org.jetbrains.annotations.Unmodifiable Set<Long> getSentChunkKeys();
+
+    /** @return an immutable snapshot of sent chunks, without loading terrain */
+    @ApiStatus.Experimental
+    java.util.@NotNull @org.jetbrains.annotations.Unmodifiable Set<org.bukkit.Chunk> getSentChunks();
+
+    /** @return whether the chunk's coordinates have been sent to this player */
+    default boolean isChunkSent(@NotNull org.bukkit.Chunk chunk) {
+        return isChunkSent(chunk.getChunkKey());
+    }
+
+    /** @return whether the given {@link org.bukkit.Chunk#getChunkKey() chunk key} has been sent */
+    boolean isChunkSent(long chunkKey);
     // Paper end
 
     /**
