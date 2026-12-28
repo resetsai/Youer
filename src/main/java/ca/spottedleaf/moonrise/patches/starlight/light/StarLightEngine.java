@@ -474,17 +474,31 @@ public abstract class StarLightEngine {
     // Values above expect signal a mismatch. At or below expect the value is exact.
     protected final int calculateLightValue(final LightChunkGetter lightAccess, final int worldX, final int worldY,
                                             final int worldZ, final int expect) {
+        final int slot = (worldX >> 4) + 5 * (worldZ >> 4) + 25 * (worldY >> 4) + this.chunkSectionIndexOffset;
+        final int local = (worldX & 15) | ((worldZ & 15) << 4) | ((worldY & 15) << 8);
+        return this.calculateLightValue(lightAccess, worldX, worldY, worldZ, expect, slot, local);
+    }
+
+    private BlockState edgeState(final int slot, final int local) {
+        final LevelChunkSection section = this.sectionCache[slot];
+        // Keep the virtual section lookup for modded block storage.
+        return section == null || section.hasOnlyAir() ? AIR_BLOCK_STATE
+                : section.getBlockState(local & 15, local >>> 8, (local >>> 4) & 15);
+    }
+
+    private int calculateLightValue(final LightChunkGetter lightAccess, final int worldX, final int worldY,
+                                    final int worldZ, final int expect, final int slot, final int local) {
         if (this.skylightPropagator && expect == 15) return 15;
         final BlockGetter world = lightAccess.getLevel();
-        final BlockState center = this.getBlockState(worldX, worldY, worldZ);
+        final BlockState center = this.edgeState(slot, local);
         this.recalcCenterPos.set(worldX, worldY, worldZ);
         int level = this.skylightPropagator ? 0 : PlatformHooks.get().getLightEmission(center, world, this.recalcCenterPos) & 15;
         if (level >= 14 || level > expect) return level;
         final int opacity = Math.max(1, center.getLightBlock(world, this.recalcCenterPos));
-        if (opacity >= 15) return level;
+        // A neighbouring nibble can contribute at most 15 minus the center opacity.
+        final int maximum = 15 - opacity;
+        if (level >= maximum) return level;
 
-        final int slot = (worldX >> 4) + 5 * (worldZ >> 4) + 25 * (worldY >> 4) + this.chunkSectionIndexOffset;
-        final int local = (worldX & 15) | ((worldZ & 15) << 4) | ((worldY & 15) << 8);
         final int address = (slot << 12) | local;
         final int pattern = EDGE_PATTERN[local] & 255;
         final boolean checkCenter = ((StarlightAbstractBlockState)center).starlight$isConditionallyFullOpaque();
@@ -493,19 +507,18 @@ public abstract class StarLightEngine {
             final int candidate = this.getLightLevel(other >>> 12, other & 4095) - opacity;
             if (candidate <= level) continue;
 
-            final AxisDirection face = AXIS_DIRECTIONS[i];
-            final int x = worldX + face.x, y = worldY + face.y, z = worldZ + face.z;
-            final BlockState adjacent = this.getBlockState(x, y, z);
+            final BlockState adjacent = this.edgeState(other >>> 12, other & 4095);
             final boolean checkAdjacent = ((StarlightAbstractBlockState)adjacent).starlight$isConditionallyFullOpaque();
             // The center alone can close this face, e.g. the underside of a lower slab.
             if (checkCenter || checkAdjacent) {
+                final AxisDirection face = AXIS_DIRECTIONS[i];
                 final VoxelShape from = checkCenter ? center.getFaceOcclusionShape(world, this.recalcCenterPos, face.nms) : Shapes.empty();
                 final VoxelShape into = checkAdjacent ? adjacent.getFaceOcclusionShape(world,
-                        this.recalcNeighbourPos.set(x, y, z), face.opposite.nms) : Shapes.empty();
+                        this.recalcNeighbourPos.set(worldX + face.x, worldY + face.y, worldZ + face.z), face.opposite.nms) : Shapes.empty();
                 if (Shapes.faceShapeOccludes(from, into)) continue;
             }
             level = candidate;
-            if (level > expect) return level;
+            if (level > expect || level == maximum) return level;
         }
         return level;
     }
@@ -515,7 +528,8 @@ public abstract class StarLightEngine {
 
     protected void checkChunkEdge(final LightChunkGetter lightAccess, final ChunkAccess chunk,
                                   final int chunkX, final int chunkY, final int chunkZ) {
-        final SWMRNibbleArray currNibble = this.getNibbleFromCache(chunkX, chunkY, chunkZ);
+        final int currentSlot = chunkX + 5 * chunkZ + 25 * chunkY + this.chunkSectionIndexOffset;
+        final SWMRNibbleArray currNibble = this.nibbleCache[currentSlot];
         if (currNibble == null) {
             return;
         }
@@ -524,8 +538,8 @@ public abstract class StarLightEngine {
             final int neighbourOffX = direction.x;
             final int neighbourOffZ = direction.z;
 
-            final SWMRNibbleArray neighbourNibble = this.getNibbleFromCache(chunkX + neighbourOffX,
-                    chunkY, chunkZ + neighbourOffZ);
+            final int neighbourSlot = currentSlot + neighbourOffX + 5 * neighbourOffZ;
+            final SWMRNibbleArray neighbourNibble = this.nibbleCache[neighbourSlot];
 
             if (neighbourNibble == null) {
                 continue;
@@ -588,12 +602,14 @@ public abstract class StarLightEngine {
                     // way, they do have a negative performance impact due to simply queueing more values
 
                     if ((!this.skylightPropagator || currentLevel != 15)
-                            && this.calculateLightValue(lightAccess, currX, currY, currZ, currentLevel) != currentLevel) {
+                            && this.calculateLightValue(lightAccess, currX, currY, currZ, currentLevel,
+                                    currentSlot, currentIndex) != currentLevel) {
                         this.chunkCheckDelayedUpdatesCenter[centerDelayedChecks++] = currentIndex;
                     }
 
                     if ((!this.skylightPropagator || neighbourLevel != 15)
-                            && this.calculateLightValue(lightAccess, neighbourX, currY, neighbourZ, neighbourLevel) != neighbourLevel) {
+                            && this.calculateLightValue(lightAccess, neighbourX, currY, neighbourZ, neighbourLevel,
+                                    neighbourSlot, neighbourIndex) != neighbourLevel) {
                         this.chunkCheckDelayedUpdatesNeighbour[neighbourDelayedChecks++] = neighbourIndex;
                     }
                 }
