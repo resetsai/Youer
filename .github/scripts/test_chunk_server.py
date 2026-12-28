@@ -135,6 +135,7 @@ def boot(root, phase, port, releases, migrate=False):
             print(line[:300])
     events = [line.split("CHUNK_PROBE MOD ")[1].strip() for line in markers if "CHUNK_PROBE MOD " in line]
     required = {"INIT", "LOAD", "LIGHT", "TICKET", "SAVE", "UNLOAD", "PREGEN", "EXPIRE", "EARLY", "IO", "PALETTE", "SEEDS", "CLOSED", "RECOVERY", "LIST", "FORCE", "OWNERS", "EQUIPMENT", "SNAPSHOT", "LIGHT_COPIES", "PENDING_LIGHT", "DETACHED", "REENTRANT_SAVE", "TICKET_RECOVER", "FLUID", "DYNAMIC_SHAPE", "DETECTOR", "TICK_DRAWS", "ENTITY_LISTENERS", "BURST_RELEASED", "RECOVER_ATTACHMENTS"}
+    failures = []
     if phase != "legacy" and (events.count("MACHINE") != 1 or events.count("HOPPER") != 1
                               or events.count("HANDLERS") != 1
                               or events.count("MACHINE_SHUTDOWN" if phase == "write" else "MACHINE_RESTART") != 1
@@ -143,7 +144,7 @@ def boot(root, phase, port, releases, migrate=False):
                               or events.count("MACHINE_REJECTED" if phase == "write" else "MACHINE_RECOVERED") != 1
                               or output.count(f"CHUNK_PROBE MACHINE {phase}") != 1):
         print(output[-3800:])
-        raise AssertionError("Machine lifecycle or Bukkit bridge incomplete")
+        failures.append("Machine lifecycle or Bukkit bridge incomplete")
     if phase == "legacy":
         required.clear()
     elif migrate:
@@ -154,11 +155,11 @@ def boot(root, phase, port, releases, migrate=False):
         required |= {"WATCH", "UNLIT", "CLOSED_LOADS", "REPAIR", "CANCEL", "NATIVE_LIGHT", "REPAIR_GAP", "DRAIN_REPAIRS", "EDITED", "LOGIN_DENY", "LOGIN_ALLOW", "PLAYER_DENY", "PLAYER_ALLOW", "PLAYER_CHANGED"}
         required |= {"EDGE_SEEDED", "EDGE_VALUES", "COLD_PARTIAL", "LIGHT_ATTACH", "EMPTY_FORCE", "ACTIVATION_DISTANCE"}
         if events.count("COLD_EDIT") != 2 or events.count("COLD_SAVE") != 2:
-            raise AssertionError("Unexpected cold read/write callbacks")
+            failures.append("Unexpected cold read/write callbacks")
     if phase == "read":
         required |= {"LOAD_STAGES", "COLD_RESTART", "DEFER_ENTITY_SAVE"}
         if events.count("DEFER_FULL_SAVE") != 3:
-            raise AssertionError("Expected three saves deferred until activation")
+            failures.append("Expected three saves deferred until activation")
         required |= {"READ", "DARK", "RELIT", "EDGE_RESTART"}
     print(f"NeoForge {phase}: {events} missing={sorted(required.difference(events))}")
     # Only the two deliberately injected I/O errors on these exact coordinates are expected.
@@ -189,7 +190,7 @@ def boot(root, phase, port, releases, migrate=False):
             errors.append("Unexpected sequence of Watch, Sent or UnWatch after returning to the same chunk")
         for name in ("PACKET", "REFRESH"):
             if events.count(name + "_WITHDRAWN") != 1 or events.count(name + "_MOVED") != 1:
-                raise AssertionError(f"Unpaired {name} visibility events")
+                failures.append(f"Unpaired {name} visibility events")
         if events.count("WATCH_TRANSFER") != 1 or "CHUNK_PROBE WATCH_CLEAN" not in output:
             errors.append("Unexpected Watch transfer callbacks")
         if "CHUNK_PROBE WARP_PASS" not in output or any(
@@ -232,6 +233,7 @@ def boot(root, phase, port, releases, migrate=False):
     else:
         errors.extend(listener_failures)
         errors.extend(incomplete)
+    errors.extend(failures)
     if errors:
         print(*errors, sep="\n", flush=True)
     if (process.returncode != 0 or errors or f"CHUNK_PROBE PASS {phase}" not in output

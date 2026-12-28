@@ -2372,13 +2372,17 @@ public final class ProbeMod {
         try {
             cow.setPos(player.getX() + 28.0D, player.getY(), player.getZ());
             level.getChunkAt(cow.blockPosition());
-            if (!level.addFreshEntity(cow) || cow.defaultActivationState) throw new AssertionError("Distance probe not visible");
+            if (cow.defaultActivationState) throw new AssertionError("Distance probe unconditionally active");
+            if (!level.addFreshEntity(cow)) throw new AssertionError("Cannot insert distance probe");
             cow.activatedTick = Integer.MIN_VALUE;
             org.spigotmc.ActivationRange.activateEntities(level);
             boolean active = cow.activatedTick == net.minecraft.server.MinecraftServer.currentTick;
             if (active != reset) throw new AssertionError("Activation did not follow simulation distance " + bukkit.getSimulationDistance());
             ++activationSteps;
             if (reset) mark("ACTIVATION_DISTANCE");
+        } catch (RuntimeException | Error failure) {
+            mark("FAIL activation " + failure);
+            throw failure;
         } finally {
             cow.discard();
             level.spigotConfig.animalActivationRange = previous;
