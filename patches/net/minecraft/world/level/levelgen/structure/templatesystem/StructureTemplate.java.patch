@@ -64,11 +64,14 @@
                  )) {
                      BlockPos blockpos = structuretemplate$structureblockinfo.pos;
                      if (boundingbox == null || boundingbox.isInside(blockpos)) {
-@@ -250,10 +_,19 @@
+@@ -250,10 +_,22 @@
                          BlockState blockstate = structuretemplate$structureblockinfo.state.mirror(p_230332_.getMirror()).rotate(p_230332_.getRotation());
++                        boolean seedAfterPlacement = true;
 +                        if (blockTransformer != null) {
-+                            structuretemplate$structureblockinfo = StructureTemplateMixinFix.transformBlock(
++                            var placement = StructureTemplateMixinFix.transformBlock(
 +                                blockTransformer, p_230329_, structuretemplate$structureblockinfo, blockpos, blockstate, p_230333_);
++                            seedAfterPlacement = placement.seedAfterPlacement();
++                            structuretemplate$structureblockinfo = placement.info();
 +                            blockstate = structuretemplate$structureblockinfo.state;
 +                        }
                          if (structuretemplate$structureblockinfo.nbt != null) {
@@ -90,7 +93,7 @@
                                  BlockEntity blockentity1 = p_230329_.getBlockEntity(blockpos);
                                  if (blockentity1 != null) {
 -                                    if (blockentity1 instanceof RandomizableContainer) {
-+                                    if (blockTransformer == null && blockentity1 instanceof RandomizableContainer) {
++                                    if (seedAfterPlacement && blockentity1 instanceof RandomizableContainer) {
                                          structuretemplate$structureblockinfo.nbt.putLong("LootTableSeed", p_230333_.nextLong());
                                      }
  
@@ -153,7 +156,7 @@
              }
  
              if (structuretemplate$structureblockinfo1 != null) {
-@@ -438,21 +_,29 @@
+@@ -438,21 +_,33 @@
          return list1;
      }
  
@@ -174,9 +177,13 @@
 +        for(StructureTemplate.StructureEntityInfo entityInfo : p_215387_3_) {
 +            Vec3 pos = transformedVec3d(p_215387_2_, entityInfo.pos).add(Vec3.atLowerCornerOf(p_215387_1_));
 +            BlockPos blockpos = calculateRelativePosition(p_215387_2_, entityInfo.blockPos).offset(p_215387_1_);
-+            StructureTemplate.StructureEntityInfo info = new StructureTemplate.StructureEntityInfo(pos, blockpos, entityInfo.nbt);
-+            for (StructureProcessor proc : p_215387_2_.getProcessors()) {
-+                info = proc.processEntity(p_215387_0_, p_215387_1_, entityInfo, info, p_215387_2_, template);
++            var processors = p_215387_2_.getProcessors();
++            var original = processors.isEmpty() ? entityInfo :
++                new StructureTemplate.StructureEntityInfo(entityInfo.pos, entityInfo.blockPos, entityInfo.nbt.copy());
++            StructureTemplate.StructureEntityInfo info = new StructureTemplate.StructureEntityInfo(pos, blockpos,
++                processors.isEmpty() ? entityInfo.nbt : entityInfo.nbt.copy());
++            for (StructureProcessor proc : processors) {
++                info = proc.processEntity(p_215387_0_, p_215387_1_, original, info, p_215387_2_, template);
 +                if (info == null)
 +                    break;
 +            }

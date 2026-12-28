@@ -116,17 +116,28 @@ final class TerrainCheck {
         }
     }
 
-    private static void checkShipwreck(ServerLevel level) {
+    private void checkShipwreck(ServerLevel level) {
+        boolean transformed = Boolean.getBoolean("bench.transform");
+        var loot = new java.util.ArrayList<String>();
         for (BlockPos pos : java.util.List.of(new BlockPos(-4091, 52, -4072),
                 new BlockPos(-4093, 51, -4056), new BlockPos(-4090, 52, -4061))) {
-            if (!(level.getBlockEntity(pos) instanceof net.minecraft.world.level.block.entity.ChestBlockEntity chest)
-                    || chest.getLootTable() == null || chest.getCustomName() == null
-                    || !chest.getCustomName().getString().equals("wreck-" + pos.getX() + "-" + pos.getZ())
-                    || !level.getBlockState(pos).getValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.WATERLOGGED)) {
-                throw new AssertionError("Lost transformed shipwreck chest, loot or fluid at " + pos);
+            if (!(level.getBlockEntity(pos) instanceof net.minecraft.world.level.block.entity.ChestBlockEntity chest)) {
+                throw new AssertionError("Missing chest at " + pos);
             }
+            if (transformed && (chest.getCustomName() == null
+                    || !chest.getCustomName().getString().equals("wreck-" + pos.getX() + "-" + pos.getZ())
+                    || !level.getBlockState(pos).getValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.WATERLOGGED))) {
+                throw new AssertionError("Lost transformed shipwreck chest name or fluid at " + pos);
+            }
+            var table = chest.getLootTable();
+            loot.add((table == null ? "-" : table.location().toString()) + " " + chest.getLootTableSeed());
         }
-        System.out.println("TERRAIN SHIPWRECK waterlogged=3 loot=3 names=3");
+        try {
+            Files.write(Path.of(phase + "-shipwreck.txt"), loot, StandardCharsets.UTF_8);
+        } catch (java.io.IOException error) {
+            throw new java.io.UncheckedIOException(error);
+        }
+        System.out.println("TERRAIN SHIPWRECK " + loot);
     }
 
     private static void checkClimate() {
@@ -446,7 +457,7 @@ final class TerrainCheck {
                 start(source, ordered && feature < decorated.size() ? ChunkStatus.FEATURES : ChunkStatus.FULL, future, publish);
             } else {
                 if (write && !withBiomes && index == 0) checkDensity(level, pending.get(pending.size() / 2).join().orElse(null));
-                if (index == 1 && Boolean.getBoolean("bench.transform")) checkShipwreck(level);
+                if (index == 1 && !withBiomes) checkShipwreck(level);
                 System.out.println("TERRAIN group=" + index + " samples=" + rows.size());
                 tickets(source, full, ChunkStatus.FULL, false);
                 pending.clear();

@@ -52,7 +52,7 @@
                  FluidState fluidstate = p_73435_.getFluidState(blockpos);
                  if (!fluidstate.isEmpty()) {
                      p_73435_.scheduleTick(blockpos, fluidstate.getType(), 0);
-@@ -212,6 +_,42 @@
+@@ -212,6 +_,47 @@
          }
      }
  
@@ -80,13 +80,18 @@
 +        // This method is used in structures that use data markers to a loot table to loot containers as otherwise plugins won't have access to that information.
 +        BlockEntity tileEntity = worldAccess.getBlockEntity(position);
 +        if (tileEntity instanceof net.minecraft.world.level.block.entity.RandomizableContainerBlockEntity tileEntityLootable) {
-+            tileEntityLootable.setLootTable(loottableKey, randomSource.nextLong());
++            long seed = randomSource.nextLong();
 +            if (worldAccess instanceof TransformerGeneratorAccess access && access.canTransformBlocks()) {
 +                // A template can waterlog an existing chest without changing its block entity.
 +                // The region contains the current state, the entity may still cache the dry one.
 +                var placed = worldAccess.getBlockState(position);
-+                var state = CraftBlockStates.getBlockState(worldAccess, position, placed, tileEntityLootable.saveWithFullMetadata(worldAccess.registryAccess()));
++                var proposed = tileEntityLootable.saveWithFullMetadata(worldAccess.registryAccess()).copy();
++                proposed.putString("LootTable", loottableKey.location().toString());
++                proposed.putLong("LootTableSeed", seed);
++                var state = CraftBlockStates.getBlockState(worldAccess, position, placed, proposed);
 +                access.transformLootTable(position, (CraftBlockState) state, tileEntityLootable);
++            } else {
++                tileEntityLootable.setLootTable(loottableKey, seed);
 +            }
 +        }
 +    }

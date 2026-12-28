@@ -158,6 +158,19 @@ def main():
                 item = summary[label] = {"binary": jar, "settings": settings}
                 for phase in ("write", "read"):
                     rows = run(root, launch, flavor, phase, args, settings, terrain=True)
+                    loot = (root / f"{phase}-shipwreck.txt").read_text().splitlines()
+                    if len(loot) != 3 or item.setdefault("shipwreck", loot) != loot:
+                        raise AssertionError(f"Shipwreck loot changed on restart: {loot}")
+                    if label == "transform":
+                        control = summary["youer"]["shipwreck"]
+                        expected = [control[0], "- 0", control[2].split()[0] + " 417109"]
+                        if loot != expected:
+                            raise AssertionError(f"Transformed loot {loot} != {expected}")
+                    elif label in ("youer", "worker1", "parallel", "neoforge"):
+                        if any(not entry.startswith("minecraft:chests/shipwreck_") for entry in loot):
+                            raise AssertionError(f"Missing shipwreck table: {loot}")
+                        if loot != summary["youer"]["shipwreck"]:
+                            raise AssertionError(f"Stock and Youer loot diverged: {loot}")
                     if phase == "write":
                         climate = (root / "climate.bin").read_bytes()
                         if len(climate) != 4 * 8 * 131072:

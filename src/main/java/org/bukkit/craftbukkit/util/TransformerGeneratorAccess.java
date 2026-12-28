@@ -77,10 +77,19 @@ public class TransformerGeneratorAccess extends DelegatedGeneratorAccess {
         // block here would enqueue its post-processing a second time.
         if (result instanceof CraftBlockEntityState<?> entity && this.getBlockState(position) == result.getHandle()
                 && this.getBlockEntity(position) == owner) {
-            owner.loadWithComponents(entity.getSnapshotNBT(), this.registryAccess());
+            this.applySnapshot(owner, entity);
         } else {
             this.setTransformedBlock(position, result, 3, 512);
         }
+    }
+
+    private void applySnapshot(BlockEntity owner, CraftBlockEntityState<?> entity) {
+        var tag = entity.getSnapshotNBT();
+        // Vanilla's tryLoadLootTable leaves the previous table intact when the tag is absent.
+        if (owner instanceof net.minecraft.world.RandomizableContainer loot && !tag.contains("LootTable", 8)) {
+            loot.setLootTable(null, 0L);
+        }
+        owner.loadWithComponents(tag, this.registryAccess());
     }
 
     private boolean setTransformedBlock(BlockPos position, CraftBlockState craftBlockState, int i, int j) {
@@ -97,7 +106,7 @@ public class TransformerGeneratorAccess extends DelegatedGeneratorAccess {
         }
         BlockEntity tileEntity = this.getBlockEntity(position);
         if (tileEntity != null && craftBlockState instanceof CraftBlockEntityState<?> craftEntityState) {
-            tileEntity.loadWithComponents(craftEntityState.getSnapshotNBT(), this.registryAccess());
+            this.applySnapshot(tileEntity, craftEntityState);
         }
         return result;
     }

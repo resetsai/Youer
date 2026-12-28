@@ -24,6 +24,11 @@ public final class ShipwreckProbe extends JavaPlugin implements Listener {
                 if (!(chest.getBlockData() instanceof Waterlogged fluid) || !fluid.isWaterlogged()) {
                     throw new AssertionError("Dry chest passed to transformer at " + x + "," + y + "," + z);
                 }
+                if (!(previous.getWorld() instanceof Chest old) || old.getLootTable() != null) {
+                    throw new AssertionError("Previous world state already has the marker's loot table");
+                }
+                if (x == -4093) chest.setLootTable(null);
+                if (x == -4090) chest.setSeed(417109L);
                 chest.setCustomName("wreck-" + x + "-" + z);
             }
             return current;
