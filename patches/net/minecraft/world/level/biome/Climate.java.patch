@@ -1,5 +1,80 @@
 --- a/net/minecraft/world/level/biome/Climate.java
 +++ b/net/minecraft/world/level/biome/Climate.java
+@@ -195,7 +_,11 @@
+         }
+ 
+-        public T findValueIndex(Climate.TargetPoint p_186852_) {
+-            return this.findValueIndex(p_186852_, Climate.RTree.Node::distance);
+-        }
++        private static final Climate.DistanceMetric<?> YOUER_DISTANCE = Climate.RTree.Node::distance;
++
++        @SuppressWarnings("unchecked")
++        public T findValueIndex(Climate.TargetPoint p_186852_) {
++            // Keep the protected dispatch for modded parameter lists.
++            return this.findValueIndex(p_186852_, (Climate.DistanceMetric<T>)YOUER_DISTANCE);
++        }
+ 
+         protected T findValueIndex(Climate.TargetPoint p_186854_, Climate.DistanceMetric<T> p_186855_) {
+@@ -388,6 +_,58 @@
+         }
+ 
+-        public T search(Climate.TargetPoint p_186931_, Climate.DistanceMetric<T> p_186932_) {
++        // The scratch buffer retains no tree, leaf, world or biome. Custom metrics
++        // still receive a fresh array, which they may modify or keep.
++        private static final ThreadLocal<Nearest> YOUER_NEAREST = ThreadLocal.withInitial(Nearest::new);
++
++        private static final class Nearest {
++            private final long[] point = new long[7];
++            private boolean active;
++            private long distance;
++
++            private <V> Climate.RTree.Leaf<V> search(Climate.RTree.SubTree<V> branch, Climate.RTree.Leaf<V> best) {
++                for (Climate.RTree.Node<V> child : branch.children) {
++                    long next = child.distance(this.point);
++                    // Both tests are strict. Ties keep the previous leaf.
++                    if (next >= this.distance) continue;
++                    if (child instanceof Climate.RTree.SubTree<V> inner) {
++                        best = this.search(inner, best);
++                    } else {
++                        Climate.RTree.Leaf<V> leaf = child.search(this.point, best, Climate.RTree.Node::distance);
++                        long actual = child == leaf ? next : leaf.distance(this.point);
++                        if (actual < this.distance) {
++                            this.distance = actual;
++                            best = leaf;
++                        }
++                    }
++                }
++                return best;
++            }
++        }
++
++        public T search(Climate.TargetPoint p_186931_, Climate.DistanceMetric<T> p_186932_) {
++            if (p_186932_ == Climate.ParameterList.YOUER_DISTANCE && this.root instanceof Climate.RTree.SubTree<T> tree) {
++                Nearest query = YOUER_NEAREST.get();
++                if (!query.active) {
++                    query.active = true;
++                    try {
++                        long[] point = query.point;
++                        point[0] = p_186931_.temperature();
++                        point[1] = p_186931_.humidity();
++                        point[2] = p_186931_.continentalness();
++                        point[3] = p_186931_.erosion();
++                        point[4] = p_186931_.depth();
++                        point[5] = p_186931_.weirdness();
++                        point[6] = 0L;
++                        Climate.RTree.Leaf<T> last = this.lastResult.get();
++                        query.distance = last == null ? Long.MAX_VALUE : last.distance(point);
++                        Climate.RTree.Leaf<T> winner = query.search(tree, last);
++                        this.lastResult.set(winner);
++                        return winner.value;
++                    } finally {
++                        query.active = false;
++                    }
++                }
++            }
+             long[] along = p_186931_.toParameterArray();
+             Climate.RTree.Leaf<T> leaf = this.root.search(along, this.lastResult.get(), p_186932_);
+             this.lastResult.set(leaf);
 @@ -418,13 +_,16 @@
              protected abstract Climate.RTree.Leaf<T> search(long[] p_186961_, @Nullable Climate.RTree.Leaf<T> p_186962_, Climate.DistanceMetric<T> p_186963_);
  

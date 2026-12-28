@@ -146,7 +146,8 @@ final class TerrainCheck {
         int samples = 1 << 17;
         var output = java.nio.ByteBuffer.allocate(Integer.BYTES * widths.length * samples);
         var random = new java.util.Random(417109L);
-        long elapsed = 0;
+        var threads = (com.sun.management.ThreadMXBean)java.lang.management.ManagementFactory.getThreadMXBean();
+        long elapsed = 0, bytes = 0;
         for (int width : widths) {
             var entries = new ArrayList<Pair<Climate.ParameterPoint, Integer>>();
             for (int i = 0; i < width; ++i) {
@@ -173,16 +174,18 @@ final class TerrainCheck {
                             random.nextInt(-radius, radius) * step);
                 }
             }
+            long before = threads.getCurrentThreadAllocatedBytes();
             var begin = System.nanoTime();
             for (int i = 0; i < samples; i++) output.putInt(tree.findValue(queries[i & (queries.length - 1)]));
             elapsed += System.nanoTime() - begin;
+            bytes += threads.getCurrentThreadAllocatedBytes() - before;
         }
         try {
             Files.write(Path.of("climate.bin"), output.array());
         } catch (java.io.IOException error) {
             throw new java.io.UncheckedIOException(error);
         }
-        System.out.println("TERRAIN CLIMATE ns=" + elapsed + " queries=" + widths.length * samples);
+        System.out.println("TERRAIN CLIMATE ns=" + elapsed + " queries=" + widths.length * samples + " bytes=" + bytes);
     }
 
     private static void checkTraversal() {
