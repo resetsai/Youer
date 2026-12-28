@@ -306,7 +306,7 @@
 +                            blockentity = this.youer$hasStoredEntity(p_62865_) ? null : ((EntityBlock)block).newBlockEntity(p_62865_, p_62866_);
                              if (blockentity != null) {
                                  this.addAndRegisterBlockEntity(blockentity);
-@@ -327,13 +_,15 @@
+@@ -327,13 +_,21 @@
      @Nullable
      public BlockEntity getBlockEntity(BlockPos p_62868_, LevelChunk.EntityCreationType p_62869_) {
          BlockEntity blockentity = this.blockEntities.get(p_62868_);
@@ -323,7 +323,13 @@
 -                if (blockentity1 != null) {
 -                    return blockentity1;
 -                }
-+                return this.promotePendingBlockEntity(p_62868_, compoundtag);
++                BlockEntity result = this.promotePendingBlockEntity(p_62868_, compoundtag);
++                if (result != null || this.pendingBlockEntities.isEmpty()) return result;
++                // A decoder may have replaced its own tag. Resolve that new
++                // record once for this caller, never loop on a hostile decoder.
++                CompoundTag replaced = this.pendingBlockEntities.get(p_62868_);
++                return replaced != null && replaced != compoundtag
++                        ? this.promotePendingBlockEntity(p_62868_, replaced) : null;
              }
          }
  

@@ -130,7 +130,7 @@ def boot(root, phase, port, releases, migrate=False):
     markers = [line for line in output.splitlines() if "CHUNK_PROBE" in line]
     print(*markers, sep="\n", flush=True)
     for line in output.splitlines():
-        if ("WorldEdit" in line or "FerriteCore" in line or "Multiverse-Core" in line or "lithium.jar" in line.lower() or "Chunky" in line or "Loaded configuration file for ModernFix" in line or
+        if ("as the Bukkit adapter" in line or "WorldEdit" in line or "FerriteCore" in line or "Multiverse-Core" in line or "lithium.jar" in line.lower() or "Chunky" in line or "Loaded configuration file for ModernFix" in line or
                 "lithium" in line.lower() and any(word in line for word in ("Loaded", "WARN", "ERROR", "disabled"))):
             print(line[:300])
     events = [line.split("CHUNK_PROBE MOD ")[1].strip() for line in markers if "CHUNK_PROBE MOD " in line]

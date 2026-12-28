@@ -415,7 +415,10 @@ final class MachineTest {
                 check(result == null && chunk.getBlockEntityNbtForSaving(pos, level.registryAccess()) == null,
                         "deleted decoder record survived " + i);
             } else {
-                check(result != null && result.energy == (i < 8 ? 900 : 710) + i, "stale decoder result " + i);
+                if (result == null || result.energy != (i < 8 ? 900 : 710) + i) {
+                    throw new AssertionError("Stale decoder " + i + ", live=" + (result == null ? null : result.energy)
+                            + ", stored=" + chunk.getBlockEntityNbtForSaving(pos, level.registryAccess()));
+                }
             }
         }
         if (WRITE) {
