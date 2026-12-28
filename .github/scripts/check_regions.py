@@ -207,4 +207,17 @@ def check_cold_saves(regions):
                 or raw.get("ChunkBukkitValues", {}).get("youer_probe:cold") != (None if clean else x)
                 or bool(raw.get("neoforge:aux_lights")) != clean):
             raise AssertionError(f"Incorrect partial save at {x},222")
-    print("CHUNK_PROBE COLD_DISK verified EMPTY, LIGHT and clean control")
+    print("CHUNK_PROBE COLD_DISK verified EMPTY, INITIALIZE_LIGHT and clean control")
+
+
+def check_cold_migration(regions):
+    for x in (180, 204, 228):
+        raw = chunk(regions, x, 222)
+        if raw.get("entities"):
+            raise AssertionError(f"Stale legacy entities after FULL promotion at {x},222")
+        expected = struct.pack(">QQ", 0x2BBCC787EEB045E9, x)
+        record = chunk(regions.parent / "entities", x, 222)
+        matches = [row for row in (record or {}).get("Entities", []) if row["UUID"] == expected]
+        if len(matches) != int(x != 180) or (matches and f"migrated-{x}" not in matches[0].get("Tags", [])):
+            raise AssertionError(f"Entity ownership after migration at {x},222")
+    print("CHUNK_PROBE COLD_MIGRATION deletion and two updated entities persisted")

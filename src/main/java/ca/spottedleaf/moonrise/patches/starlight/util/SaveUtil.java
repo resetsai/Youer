@@ -47,14 +47,13 @@ public final class SaveUtil {
     private static final String OBSERVED = "youer.light_neighbours";
 
     /** Persist the source version even when the light itself has been discarded. */
-    public static void saveLightMetadata(final CompoundTag tag, final ChunkAccess chunk,
+    public static void saveLightMetadata(final CompoundTag tag, final long[] seen,
                                          final long revision, final boolean trusted) {
         if (revision != 0L) tag.putLong(REVISION, revision);
         if (!trusted) return;
 
         // Only record what the last completed light computation observed.
         // Looking up the live neighbours here would sign stale corner data.
-        final long[] seen = chunk.youer$seenLight;
         if (seen != null) tag.putLongArray(OBSERVED, seen.clone());
         tag.putBoolean("isLightOn", false);
         tag.putInt(STARLIGHT_VERSION_TAG, STARLIGHT_LIGHT_VERSION);

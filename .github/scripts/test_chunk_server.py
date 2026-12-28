@@ -13,7 +13,7 @@ import tempfile
 import time
 import zipfile
 
-from check_regions import check_transfer, check_world_transfer, check_stale_edge, check_cold_saves
+from check_regions import check_transfer, check_world_transfer, check_stale_edge, check_cold_saves, check_cold_migration
 from chunk_client import walk, warp, watch_transfer, tracking_transfer, rejected_login, respawn, persist_death
 from server_artifacts import install_releases
 
@@ -383,6 +383,7 @@ spawn-animals=false
                 raise SystemExit(f"Missing generated region {region}")
         if boot(root, "read", port, args.releases, bool(args.legacy)) != stored_uuid:
             raise AssertionError("Transferred UUID changed on restart")
+        check_cold_migration(regions)
         check_conflict(root)
         for path, digest in installed.items():
             if not path.is_file() or hashlib.sha256(path.read_bytes()).digest() != digest:

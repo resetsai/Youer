@@ -464,6 +464,12 @@ public final class ProbeMod {
                         || !(clean ? pdc == null : Integer.valueOf(x).equals(pdc))) {
                     throw new AssertionError("Cold contents on restart " + x);
                 }
+                var actor = level.getEntity(new java.util.UUID(0x2BBCC787EEB045E9L, x));
+                if (!(actor instanceof net.minecraft.world.entity.decoration.ArmorStand)) {
+                    throw new AssertionError("Missing legacy entity " + x);
+                }
+                if (x == 180) actor.discard();
+                else actor.addTag("migrated-" + x);
                 level.getChunk(x + 1, COLD_Z);
                 if (level.getBrightness(LightLayer.BLOCK, lamp.east()) != (clean ? 10 : 0)) {
                     throw new AssertionError("Cold light on restart " + x);
@@ -483,7 +489,9 @@ public final class ProbeMod {
         }
         coldStage = 2;
         for (int x = 180; x <= 228; x += 24) {
-            var status = x == 204 ? ChunkStatus.LIGHT : ChunkStatus.EMPTY;
+            // LIGHT and FULL share a ticket level. INITIALIZE_LIGHT is
+            // the last level that cannot itself request a FULL promotion.
+            var status = x == 204 ? ChunkStatus.INITIALIZE_LIGHT : ChunkStatus.EMPTY;
             var view = scheduler.syncLoadNonFull(x, COLD_Z, status);
             var holder = manager.getChunkHolder(x, COLD_Z);
             if (!(view instanceof net.minecraft.world.level.chunk.ImposterProtoChunk proxy)
@@ -522,6 +530,7 @@ public final class ProbeMod {
             var legacy = new net.minecraft.world.entity.decoration.ArmorStand(probedLevel,
                     lamp.getX() - 3.5, 130.0, lamp.getZ() + 0.5);
             legacy.setNoGravity(true);
+            legacy.setUUID(new java.util.UUID(0x2BBCC787EEB045E9L, x));
             var data = new CompoundTag();
             if (!legacy.save(data)) throw new AssertionError("Legacy entity NBT");
             var list = new net.minecraft.nbt.ListTag();
