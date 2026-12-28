@@ -5,7 +5,6 @@ import ca.spottedleaf.moonrise.common.list.EntityList;
 import ca.spottedleaf.moonrise.patches.chunk_system.level.chunk.ChunkData;
 import ca.spottedleaf.moonrise.patches.chunk_system.entity.ChunkSystemEntity;
 import com.google.common.collect.ImmutableList;
-import it.unimi.dsi.fastutil.objects.Reference2ObjectMap;
 import it.unimi.dsi.fastutil.objects.Reference2ObjectOpenHashMap;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
@@ -25,7 +24,6 @@ import net.minecraft.world.level.entity.Visibility;
 import net.minecraft.world.phys.AABB;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Iterator;
 import java.util.List;
 import java.util.function.Predicate;
 
@@ -39,8 +37,8 @@ public final class ChunkEntitySlices {
 
     private final EntityCollectionBySection allEntities;
     private final EntityCollectionBySection hardCollidingEntities;
-    private final Reference2ObjectOpenHashMap<Class<? extends Entity>, EntityCollectionBySection> entitiesByClass;
-    private final Reference2ObjectOpenHashMap<EntityType<?>, EntityCollectionBySection> entitiesByType;
+    private Reference2ObjectOpenHashMap<Class<? extends Entity>, EntityCollectionBySection> entitiesByClass;
+    private Reference2ObjectOpenHashMap<EntityType<?>, EntityCollectionBySection> entitiesByType;
     private final EntityList entities = new EntityList();
 
     public FullChunkStatus status;
@@ -66,8 +64,6 @@ public final class ChunkEntitySlices {
 
         this.allEntities = new EntityCollectionBySection(this);
         this.hardCollidingEntities = new EntityCollectionBySection(this);
-        this.entitiesByClass = new Reference2ObjectOpenHashMap<>();
-        this.entitiesByType = new Reference2ObjectOpenHashMap<>();
 
         this.status = status;
         this.chunkData = chunkData;
@@ -184,7 +180,9 @@ public final class ChunkEntitySlices {
     }
 
     public int youer$entityCount(final int sectionY) {
-        final BasicEntityList<Entity> section = this.allEntities.entitiesBySection[sectionY - this.minSection];
+        final BasicEntityList<Entity>[] sections = this.allEntities.entitiesBySection;
+        if (sections == null) return 0;
+        final BasicEntityList<Entity> section = sections[sectionY - this.minSection];
         return section == null ? 0 : section.size();
     }
 
@@ -227,6 +225,17 @@ public final class ChunkEntitySlices {
         }
     }
 
+    private void updateClassIndex(final Entity entity, final int sectionIndex, final boolean add) {
+        if (this.entitiesByClass == null) return;
+        for (final var iterator = this.entitiesByClass.reference2ObjectEntrySet().fastIterator(); iterator.hasNext();) {
+            final var entry = iterator.next();
+            if (entry.getKey().isInstance(entity)) {
+                if (add) entry.getValue().addEntity(entity, sectionIndex);
+                else entry.getValue().removeEntity(entity, sectionIndex);
+            }
+        }
+    }
+
     public boolean addEntity(final Entity entity, final int chunkSection) {
         if (!this.entities.add(entity)) {
             return false;
@@ -241,22 +250,14 @@ public final class ChunkEntitySlices {
             this.hardCollidingEntities.addEntity(entity, sectionIndex);
         }
 
-        for (final Iterator<Reference2ObjectMap.Entry<Class<? extends Entity>, EntityCollectionBySection>> iterator =
-             this.entitiesByClass.reference2ObjectEntrySet().fastIterator(); iterator.hasNext();) {
-            final Reference2ObjectMap.Entry<Class<? extends Entity>, EntityCollectionBySection> entry = iterator.next();
+        this.updateClassIndex(entity, sectionIndex, true);
 
-            if (entry.getKey().isInstance(entity)) {
-                entry.getValue().addEntity(entity, sectionIndex);
-            }
-        }
-
+        if (this.entitiesByType == null) this.entitiesByType = new Reference2ObjectOpenHashMap<>(4);
         EntityCollectionBySection byType = this.entitiesByType.get(entity.getType());
-        if (byType != null) {
-            byType.addEntity(entity, sectionIndex);
-        } else {
+        if (byType == null) {
             this.entitiesByType.put(entity.getType(), byType = new EntityCollectionBySection(this));
-            byType.addEntity(entity, sectionIndex);
         }
+        byType.addEntity(entity, sectionIndex);
 
         return true;
     }
@@ -275,14 +276,7 @@ public final class ChunkEntitySlices {
             this.hardCollidingEntities.removeEntity(entity, sectionIndex);
         }
 
-        for (final Iterator<Reference2ObjectMap.Entry<Class<? extends Entity>, EntityCollectionBySection>> iterator =
-             this.entitiesByClass.reference2ObjectEntrySet().fastIterator(); iterator.hasNext();) {
-            final Reference2ObjectMap.Entry<Class<? extends Entity>, EntityCollectionBySection> entry = iterator.next();
-
-            if (entry.getKey().isInstance(entity)) {
-                entry.getValue().removeEntity(entity, sectionIndex);
-            }
-        }
+        this.updateClassIndex(entity, sectionIndex, false);
 
         final EntityCollectionBySection byType = this.entitiesByType.get(entity.getType());
         byType.removeEntity(entity, sectionIndex);
@@ -315,6 +309,7 @@ public final class ChunkEntitySlices {
 
     public <T extends Entity> void getEntities(final EntityType<?> type, final AABB box, final List<? super T> into,
                                                final Predicate<? super T> predicate) {
+        if (this.entitiesByType == null) return;
         final EntityCollectionBySection byType = this.entitiesByType.get(type);
 
         if (byType != null) {
@@ -324,6 +319,7 @@ public final class ChunkEntitySlices {
 
     public <T extends Entity> boolean getEntities(final EntityType<?> type, final AABB box, final List<? super T> into,
                                                final Predicate<? super T> predicate, final int maxCount) {
+        if (this.entitiesByType == null) return false;
         final EntityCollectionBySection byType = this.entitiesByType.get(type);
 
         if (byType != null) {
@@ -336,8 +332,10 @@ public final class ChunkEntitySlices {
     protected EntityCollectionBySection initClass(final Class<? extends Entity> clazz) {
         final EntityCollectionBySection ret = new EntityCollectionBySection(this);
 
-        for (int sectionIndex = 0; sectionIndex < this.allEntities.entitiesBySection.length; ++sectionIndex) {
-            final BasicEntityList<Entity> sectionEntities = this.allEntities.entitiesBySection[sectionIndex];
+        final BasicEntityList<Entity>[] all = this.allEntities.entitiesBySection;
+        if (all == null) return ret;
+        for (int sectionIndex = 0; sectionIndex < all.length; ++sectionIndex) {
+            final BasicEntityList<Entity> sectionEntities = all[sectionIndex];
             if (sectionEntities == null) {
                 continue;
             }
@@ -360,6 +358,7 @@ public final class ChunkEntitySlices {
     // NeoForge part hook is responsible for both dragon and modded parts.
     private EntityCollectionBySection byClass(final Class<? extends Entity> clazz) {
         if (clazz == Entity.class) return this.allEntities;
+        if (this.entitiesByClass == null) this.entitiesByClass = new Reference2ObjectOpenHashMap<>(4);
         EntityCollectionBySection collection = this.entitiesByClass.get(clazz);
         if (collection == null) this.entitiesByClass.put(clazz, collection = this.initClass(clazz));
         return collection;
@@ -367,11 +366,13 @@ public final class ChunkEntitySlices {
 
     public <T extends Entity> void getEntities(final Class<? extends T> clazz, final Entity except, final AABB box, final List<? super T> into,
                                                final Predicate<? super T> predicate) {
+        if (this.allEntities.count == 0) return;
         this.byClass(clazz).getEntities(except, box, (List)into, (Predicate)predicate);
     }
 
     public <T extends Entity> boolean getEntities(final Class<? extends T> clazz, final Entity except, final AABB box, final List<? super T> into,
                                                final Predicate<? super T> predicate, final int maxCount) {
+        if (this.allEntities.count == 0) return false;
         return this.byClass(clazz).getEntitiesLimited(except, box, (List)into, (Predicate)predicate, maxCount);
     }
 
@@ -454,18 +455,17 @@ public final class ChunkEntitySlices {
     private static final class EntityCollectionBySection {
 
         private final ChunkEntitySlices slices;
-        private final BasicEntityList<Entity>[] entitiesBySection;
+        private BasicEntityList<Entity>[] entitiesBySection;
         private int count;
 
         public EntityCollectionBySection(final ChunkEntitySlices slices) {
             this.slices = slices;
-
-            final int sectionCount = slices.maxSection - slices.minSection + 1;
-
-            this.entitiesBySection = new BasicEntityList[sectionCount];
         }
 
         public void addEntity(final Entity entity, final int sectionIndex) {
+            if (this.entitiesBySection == null) {
+                this.entitiesBySection = new BasicEntityList[this.slices.maxSection - this.slices.minSection + 1];
+            }
             BasicEntityList<Entity> list = this.entitiesBySection[sectionIndex];
 
             if (list != null && list.has(entity)) {
@@ -481,6 +481,7 @@ public final class ChunkEntitySlices {
         }
 
         public void removeEntity(final Entity entity, final int sectionIndex) {
+            if (this.count == 0) return;
             final BasicEntityList<Entity> list = this.entitiesBySection[sectionIndex];
 
             if (list == null || !list.remove(entity)) {

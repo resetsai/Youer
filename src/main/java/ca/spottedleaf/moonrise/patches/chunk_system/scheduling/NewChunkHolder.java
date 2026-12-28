@@ -31,8 +31,11 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonPrimitive;
 import it.unimi.dsi.fastutil.objects.Reference2ObjectLinkedOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Reference2ObjectMap;
+import it.unimi.dsi.fastutil.objects.Reference2ObjectMaps;
 import it.unimi.dsi.fastutil.objects.Reference2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ReferenceLinkedOpenHashSet;
+import it.unimi.dsi.fastutil.objects.ReferenceSet;
+import it.unimi.dsi.fastutil.objects.ReferenceSets;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.level.ChunkHolder;
 import net.minecraft.server.level.ChunkLevel;
@@ -537,19 +540,27 @@ public final class NewChunkHolder {
     /**
      * contains the neighbours that this chunk generation is blocking on
      */
-    private final ReferenceLinkedOpenHashSet<NewChunkHolder> neighboursBlockingGenTask = new ReferenceLinkedOpenHashSet<>(4);
+    private static final ReferenceSet<NewChunkHolder> NO_BLOCKERS = ReferenceSets.emptySet();
+    private ReferenceSet<NewChunkHolder> neighboursBlockingGenTask = NO_BLOCKERS;
 
     /**
      * map of ChunkHolder -> Required Status for this chunk
      */
-    private final Reference2ObjectLinkedOpenHashMap<NewChunkHolder, ChunkStatus> neighboursWaitingForUs = new Reference2ObjectLinkedOpenHashMap<>();
+    private static final Reference2ObjectMap<NewChunkHolder, ChunkStatus> NO_WAITERS = Reference2ObjectMaps.emptyMap();
+    private Reference2ObjectMap<NewChunkHolder, ChunkStatus> neighboursWaitingForUs = NO_WAITERS;
 
     public void addGenerationBlockingNeighbour(final NewChunkHolder neighbour) {
+        if (this.neighboursBlockingGenTask == NO_BLOCKERS) {
+            this.neighboursBlockingGenTask = new ReferenceLinkedOpenHashSet<>(4);
+        }
         this.neighboursBlockingGenTask.add(neighbour);
     }
 
     public void addWaitingNeighbour(final NewChunkHolder neighbour, final ChunkStatus requiredStatus) {
         final boolean wasEmpty = this.neighboursWaitingForUs.isEmpty();
+        if (this.neighboursWaitingForUs == NO_WAITERS) {
+            this.neighboursWaitingForUs = new Reference2ObjectLinkedOpenHashMap<>(4);
+        }
         this.neighboursWaitingForUs.put(neighbour, requiredStatus);
         if (wasEmpty) {
             this.checkUnload();
@@ -1565,7 +1576,7 @@ public final class NewChunkHolder {
             if (requestedGenStatus != null) {
                 // it looks like it has been requested, so we must reschedule
                 if (!this.neighboursWaitingForUs.isEmpty()) {
-                    for (final Iterator<Reference2ObjectMap.Entry<NewChunkHolder, ChunkStatus>> iterator = this.neighboursWaitingForUs.reference2ObjectEntrySet().fastIterator(); iterator.hasNext();) {
+                    for (final Iterator<Reference2ObjectMap.Entry<NewChunkHolder, ChunkStatus>> iterator = Reference2ObjectMaps.fastIterator(this.neighboursWaitingForUs); iterator.hasNext();) {
                         final Reference2ObjectMap.Entry<NewChunkHolder, ChunkStatus> entry = iterator.next();
 
                         final NewChunkHolder chunkHolder = entry.getKey();
@@ -1638,7 +1649,7 @@ public final class NewChunkHolder {
         List<NewChunkHolder> needsScheduling = null;
         boolean recalculatePriority = false;
         for (final Iterator<Reference2ObjectMap.Entry<NewChunkHolder, ChunkStatus>> iterator
-             = this.neighboursWaitingForUs.reference2ObjectEntrySet().fastIterator(); iterator.hasNext();) {
+             = Reference2ObjectMaps.fastIterator(this.neighboursWaitingForUs); iterator.hasNext();) {
             final Reference2ObjectMap.Entry<NewChunkHolder, ChunkStatus> entry = iterator.next();
             final NewChunkHolder neighbour = entry.getKey();
             final ChunkStatus requiredStatus = entry.getValue();
@@ -1681,6 +1692,10 @@ public final class NewChunkHolder {
         }
 
         if (newStatus == ChunkStatus.FULL) {
+            // All dependency updates are under the scheduling lock. Drop backing
+            // tables once this holder has finished generation, including grown maps.
+            if (this.neighboursBlockingGenTask.isEmpty()) this.neighboursBlockingGenTask = NO_BLOCKERS;
+            if (this.neighboursWaitingForUs.isEmpty()) this.neighboursWaitingForUs = NO_WAITERS;
             this.lockPriority();
             // try to push pending to FULL
             if (this.updatePendingStatus()) {
