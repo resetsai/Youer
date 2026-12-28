@@ -1874,6 +1874,32 @@ public final class ProbeMod {
         private EquipmentSlot[] order;
         private ItemStack held;
         private int slotReads, effects;
+        private int sharedChanges;
+
+        @Override public void onSyncedDataUpdated(net.minecraft.network.syncher.EntityDataAccessor<?> key) {
+            if (key == DATA_SHARED_FLAGS_ID) ++sharedChanges;
+            super.onSyncedDataUpdated(key);
+        }
+
+        private void checkSharedFlags() {
+            int original = this.entityData.get(DATA_SHARED_FLAGS_ID) & 255;
+            int bits = original;
+            var random = new java.util.Random(417109L);
+            for (int i = 0; i < 2048; ++i) {
+                int bit = random.nextInt(8);
+                boolean on = random.nextBoolean();
+                int expected = on ? bits | (1 << bit) : bits & ~(1 << bit);
+                int before = sharedChanges;
+                setSharedFlag(bit, on);
+                setSharedFlag(bit, on);
+                if (sharedChanges != before + (expected == bits ? 0 : 1)
+                        || (this.entityData.get(DATA_SHARED_FLAGS_ID) & 255) != expected) {
+                    throw new AssertionError("Wrong shared bit publication " + bit);
+                }
+                bits = expected;
+            }
+            this.entityData.set(DATA_SHARED_FLAGS_ID, (byte)original);
+        }
 
         @Override public ItemStack getItemBySlot(EquipmentSlot slot) {
             if (order == null) return super.getItemBySlot(slot);
@@ -1990,6 +2016,7 @@ public final class ProbeMod {
 
     private void checkEntityListeners(ServerLevel level) {
         TickActor sample = new TickActor(level);
+        sample.checkSharedFlags();
         sample.checkEquipment(level);
         var retained = new java.util.ArrayList<BlockPos>();
         var expected = new java.util.ArrayList<BlockPos>();

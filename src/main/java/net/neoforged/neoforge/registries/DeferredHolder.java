@@ -98,12 +98,17 @@ public class DeferredHolder<R, T extends R> implements Holder<R>, Supplier<T> {
     @SuppressWarnings("unchecked")
     @Override
     public T value() {
-        bind(true);
-        if (this.holder == null) {
-            throw new NullPointerException("Trying to access unbound value: " + this.key);
+        Holder<R> current = this.holder;
+        if (current == null) {
+            bind(true);
+            current = this.holder;
+            if (current == null) {
+                throw new NullPointerException("Trying to access unbound value: " + this.key);
+            }
         }
 
-        return (T) this.holder.value();
+        // Retain registry rebindings through Holder.value(), including on hot fluid checks.
+        return (T) current.value();
     }
 
     /**

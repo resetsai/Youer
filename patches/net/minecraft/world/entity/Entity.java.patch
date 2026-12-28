@@ -1365,6 +1365,14 @@
      }
  
      public boolean getSharedFlag(int p_20292_) {
+@@ -2322,5 +_,7 @@
+         byte b0 = this.entityData.get(DATA_SHARED_FLAGS_ID);
++        // Avoid a second data-table lookup for a bit that is already in the requested state.
++        if (((b0 & (1 << p_20116_)) != 0) == p_20117_) return;
+         if (p_20117_) {
+             this.entityData.set(DATA_SHARED_FLAGS_ID, (byte)(b0 | 1 << p_20116_));
+         } else {
+             this.entityData.set(DATA_SHARED_FLAGS_ID, (byte)(b0 & ~(1 << p_20116_)));
 @@ -2328,7 +_,7 @@
      }
  

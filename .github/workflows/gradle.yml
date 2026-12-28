@@ -167,27 +167,13 @@ jobs:
         mkdir -p "$RUNNER_TEMP/fixed"
         cp projects/youer/build/libs/*-server.jar "$RUNNER_TEMP/fixed/"
 
-    - name: Fetch the verified stream baseline
-      if: >-
-        github.event_name == 'push' && contains(github.event.head_commit.message, 'Stream-Server: ephemeral')
-      uses: actions/download-artifact@v5
-      with:
-        name: Youer-1.21.1-server
-        github-token: ${{ github.token }}
-        run-id: 52237416977
-        path: ${{ runner.temp }}/control
-
     - name: Compare sustained Bukkit reads on the same runner
       if: >-
         inputs.stream || (github.event_name == 'push' && contains(github.event.head_commit.message, 'Stream-Server: ephemeral'))
       timeout-minutes: 90
       run: |
         ./gradlew --no-configuration-cache -I .github/chunk-probe/probe.gradle :youer:chunkBenchmarkJar
-        options=()
-        if [[ -d "$RUNNER_TEMP/control" ]]; then
-          options=(--pairs 4 --lifetime unload --control "$RUNNER_TEMP/control")
-        fi
-        python3 -u .github/scripts/stream_chunks.py --accept-eula --window 64 "${options[@]}" \
+        python3 -u .github/scripts/stream_chunks.py --accept-eula --window 64 --pairs 6 \
           --youer projects/youer/build/libs/*-server.jar --fixtures projects/youer/build/benchmark
 
     - name: Preserve continuous read samples
@@ -241,6 +227,26 @@ jobs:
         python3 -u .github/scripts/check_players.py --accept-eula \
           --youer projects/youer/build/libs/*-server.jar --fixtures projects/youer/build/benchmark \
           --original "$RUNNER_TEMP/original" --reverse
+
+    - name: Fetch the verified tracking baseline
+      if: >-
+        github.event_name == 'push' && contains(github.event.head_commit.message, 'Pair-Server: ephemeral')
+      uses: actions/download-artifact@v5
+      with:
+        name: Youer-1.21.1-server
+        github-token: ${{ github.token }}
+        run-id: 52238860317
+        path: ${{ runner.temp }}/control
+
+    - name: Measure player paths in alternating JVM order
+      if: >-
+        github.event_name == 'push' && contains(github.event.head_commit.message, 'Pair-Server: ephemeral')
+      timeout-minutes: 85
+      run: |
+        ./gradlew --no-configuration-cache -I .github/chunk-probe/probe.gradle :youer:chunkBenchmarkJar
+        python3 -u .github/scripts/check_players.py --accept-eula \
+          --youer projects/youer/build/libs/*-server.jar --fixtures projects/youer/build/benchmark \
+          --control "$RUNNER_TEMP/control" --pairs 4 --drivers bukkit
 
     - name: Preserve player samples
       if: always() && hashFiles('players-results.json') != ''
