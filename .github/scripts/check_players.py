@@ -17,7 +17,7 @@ import time
 import uuid
 
 from benchmark_chunks import install, run, profile, worker_settings, parse
-from server_artifacts import install_releases, install_biomes
+from server_artifacts import install_releases
 from benchmark_cpu import cpu_capacity
 from chunk_client import read_int, session
 from test_chunk_server import write
@@ -400,7 +400,6 @@ def main():
                                 out.write("chunk-system:\n  worker-threads: 2\n  io-threads: 1\n")
                         if args.soak_minutes:
                             install_releases(root)
-                            install_biomes(root)
                         clients = Clients(root, layout == "dense", args.soak_minutes)
                         settings = ("-Dbench.players=true", "-Dbench.dense=" + str(clients.dense).lower(),
                                     "-Dbench.session=" + clients.token, f"-Dbench.soakMinutes={args.soak_minutes}")

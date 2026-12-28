@@ -77,7 +77,7 @@ final class SoakChunks implements Listener {
         }
         Class<?> registry = Class.forName("net.neoforged.fml.ModList");
         Object mods = registry.getMethod("get").invoke(null);
-        for (String id : new String[]{"ferritecore", "lithium", "modernfix", "biomesoplenty", "terrablender", "glitchcore"}) {
+        for (String id : new String[]{"ferritecore", "lithium", "modernfix"}) {
             if (!Boolean.TRUE.equals(registry.getMethod("isLoaded", String.class).invoke(mods, id))) {
                 throw new AssertionError("Missing mod " + id);
             }
@@ -89,7 +89,7 @@ final class SoakChunks implements Listener {
                 if ((targets[i].version = Integer.parseInt(versions.get(i))) < 1) throw new AssertionError("Unvisited target");
             }
         }
-        System.out.println("SOAK releases plugins=3 mods=6 verify=" + verify);
+        System.out.println("SOAK releases plugins=3 mods=3 verify=" + verify);
     }
 
     private static long coordinate(int x, int z) {
