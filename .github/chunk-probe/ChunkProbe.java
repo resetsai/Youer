@@ -1042,6 +1042,46 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
         later(1, () -> machinePoll(n + 1));
     }
 
+    private static String propertyName(int i) {
+        var modes = new String[]{"off", "on", "low", "high"};
+        return "youer_probe:" + (i < 4 ? "signal" : "volume") + "[mode=" + modes[i >> 1]
+                + ",powered=" + ((i & 1) != 0) + "]";
+    }
+
+    private Object[] propertyStates(org.bukkit.plugin.Plugin plugin) throws ReflectiveOperationException {
+        var loader = plugin.getClass().getClassLoader();
+        var getAdapter = plugin.getClass().getDeclaredMethod("getBukkitImplAdapter");
+        require(getAdapter.trySetAccessible(), "Cannot inspect WorldEdit adapter");
+        Object adapter = getAdapter.invoke(plugin);
+        require(adapter != null, "WorldEdit native adapter missing");
+        var data = org.bukkit.block.data.BlockData.class;
+        var convert = loader.loadClass("com.sk89q.worldedit.bukkit.BukkitAdapter").getMethod("adapt", data);
+        var state = loader.loadClass("com.sk89q.worldedit.world.block.BlockState");
+        var id = adapter.getClass().getMethod("getInternalBlockStateId", data);
+        var roundTrip = adapter.getClass().getMethod("getInternalBlockStateId", state);
+        var ids = new java.util.HashSet<Integer>();
+        Object[] states = new Object[8];
+        for (int i = 0; i < states.length; ++i) {
+            var input = Bukkit.createBlockData(propertyName(i));
+            var converted = convert.invoke(null, input);
+            var expected = (java.util.OptionalInt)id.invoke(adapter, input);
+            var actual = (java.util.OptionalInt)roundTrip.invoke(adapter, converted);
+            require(expected.isPresent() && expected.equals(actual) && ids.add(actual.getAsInt()),
+                    "WorldEdit property conversion " + input + " -> " + converted + " ids=" + expected + "/" + actual);
+            states[i] = converted;
+        }
+        return states;
+    }
+
+    private void verifyProperties(boolean undone) {
+        for (int i = 0; i < 8; ++i) {
+            var actual = world.getBlockAt(-514 + (i & 3), 122, -514 + ((i >> 2) * 4));
+            if (undone) require(actual.getType().isAir(), "WorldEdit left mod block " + i);
+            else require(actual.getBlockData().getAsString().equals(Bukkit.createBlockData(propertyName(i)).getAsString()),
+                    "Wrong mod properties " + propertyName(i) + " got " + actual.getBlockData());
+        }
+    }
+
     // Exercise the plugin's own class loader. The probe must still boot on the
     // migration server, where WorldEdit and the other releases are absent.
     private void checkWorldEdit() {
@@ -1070,9 +1110,14 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
                 var set = edit.getMethod("setBlock", vec, loader.loadClass("com.sk89q.worldedit.world.block.BlockStateHolder"));
                 var type = loader.loadClass("com.sk89q.worldedit.world.block.BlockTypes").getField("SEA_LANTERN").get(null);
                 var lamp = type.getClass().getMethod("getDefaultState").invoke(type);
+                Object[] props = propertyStates(plugin);
                 for (int pass = 0; pass < 2; ++pass) {
                     var history = (AutoCloseable)session.invoke(singleton, target);
                     try (history) {
+                        for (int i = 0; i < props.length; ++i) {
+                            var atBlock = at.invoke(null, -514 + (i & 3), 122, -514 + ((i >> 2) * 4));
+                            require(Boolean.TRUE.equals(set.invoke(history, atBlock, props[i])), "Mod property write " + i);
+                        }
                         for (int i = 0; i < 4; ++i) {
                             var atCorner = at.invoke(null, -513 + (i & 1), 126, -513 + (i >> 1));
                             require(Boolean.TRUE.equals(set.invoke(history, atCorner, lamp)), "WorldEdit did not change " + i);
@@ -1091,10 +1136,12 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
             }
         }
         verifyCorners(Material.SEA_LANTERN);
+        getLogger().info("CHUNK_PROBE MOD_PROPERTIES " + phase);
         awaitCornerLight(corners, key, 0);
     }
 
     private void verifyCorners(Material expected) {
+        verifyProperties(expected == Material.AIR);
         for (int i = 0; i < 4; ++i) {
             require(world.getBlockAt(-513 + (i & 1), 126, -513 + (i >> 1)).getType() == expected,
                     "Unexpected WorldEdit corner " + i + " expected " + expected);

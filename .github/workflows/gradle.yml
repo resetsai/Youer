@@ -313,28 +313,6 @@ jobs:
         name: chunk-benchmark
         path: benchmark-results.json
 
-    - name: Fetch the verified generation baseline
-      if: >-
-        github.event_name == 'push' && contains(github.event.head_commit.message, 'Generation-Pair: ephemeral')
-      uses: actions/download-artifact@v5
-      with:
-        name: Youer-1.21.1-server
-        github-token: ${{ github.token }}
-        run-id: 52232577256
-        path: ${{ runner.temp }}/control
-
-    - name: Measure terrain generation in alternating JVM order
-      if: >-
-        github.event_name == 'push' && contains(github.event.head_commit.message, 'Generation-Pair: ephemeral')
-      env:
-        CONTROL_SHA: 2a5be351fbe4b9e05d30bc6989a73fc40fe49b79
-      timeout-minutes: 90
-      run: |
-        ./gradlew --no-configuration-cache -I .github/chunk-probe/probe.gradle :youer:chunkBenchmarkJar
-        python3 -u .github/scripts/benchmark_chunks.py --accept-eula \
-          --youer projects/youer/build/libs/*-server.jar --fixtures projects/youer/build/benchmark \
-          --control "$RUNNER_TEMP/control" --pairs 6 --drivers neo --servers youer --support --generation --side 10 --rounds 7
-
     - name: Upload a Build Artifact
       uses: actions/upload-artifact@v6
       with:

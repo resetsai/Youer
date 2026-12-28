@@ -200,6 +200,7 @@ public final class ProbeMod {
         TYPES.register(modBus);
         FLUIDS.register(modBus);
         ITEMS.register(modBus);
+        ModProperties.register(BLOCKS);
         MachineTest.register(modBus, BLOCKS);
         BLOCKS.register(modBus);
         modBus.addListener((net.neoforged.neoforge.common.world.chunk.RegisterTicketControllersEvent event) ->

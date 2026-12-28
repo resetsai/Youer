@@ -246,6 +246,7 @@ def boot(root, phase, port, releases, migrate=False):
             or client_error is not None or (phase == "write" and "CHUNK_PROBE PLAYER" not in output)
             or (releases and f"CHUNK_PROBE CHUNKY {phase} 25" not in output)
             or (releases and output.count(f"CHUNK_PROBE WORLDEDIT {phase}") != 1)
+            or (releases and output.count(f"CHUNK_PROBE MOD_PROPERTIES {phase}") != 1)
             or (releases and "CHUNK_PROBE COMPOSE" not in output)
             or (releases and "CHUNK_PROBE ENTITY_TASKS" not in output)
             or (releases and "CHUNK_PROBE STALE_TRANSFER" not in output)
