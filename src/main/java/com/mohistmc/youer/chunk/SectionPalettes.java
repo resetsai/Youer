@@ -11,6 +11,7 @@ import net.minecraft.nbt.NbtOps;
 import net.minecraft.nbt.NbtUtils;
 import net.minecraft.nbt.Tag;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.util.SimpleBitStorage;
 import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
@@ -40,7 +41,7 @@ public final class SectionPalettes {
     // The existing worker that upgrades the root tag owns the input until
     // publication. Only primitive palette data crosses this boundary. Block
     // lookup, modded isEmpty/ticking checks and all load hooks stay on main.
-    private record Words(long[] snapshot, int bits, int[] counts) {}
+    private record Words(long[] source, long[] snapshot, SimpleBitStorage storage, int[] counts) {}
     private Prepared active;
 
     public static final class Prepared implements AutoCloseable {
@@ -48,12 +49,28 @@ public final class SectionPalettes {
         private final Words[] sections;
         private int cursor;
         private int size;
+        private Words pending;
         private Prepared outer;
         private boolean entered;
 
         private Prepared(CompoundTag root, int capacity) {
             this.root = root;
             this.sections = capacity == 0 ? null : new Words[capacity];
+        }
+
+        // A raw array may appear in multiple entries. Give each decoded section
+        // exclusive ownership exactly once, including on out-of-order reads.
+        private SimpleBitStorage claim(long[] raw, int bits) {
+            for (int i = cursor; i < size; ++i) {
+                Words data = sections[i];
+                if (data == null || data.source != raw) continue;
+                sections[i] = null;
+                while (cursor < size && sections[cursor] == null) ++cursor;
+                if (bits != data.storage.getBits() || !java.util.Arrays.equals(raw, data.snapshot)) return null;
+                pending = data;
+                return data.storage;
+            }
+            return null;
         }
 
         public CompoundTag root() {
@@ -74,6 +91,7 @@ public final class SectionPalettes {
             if (cache.active != this) throw new IllegalStateException("Unbalanced palette read");
             cache.active = outer;
             outer = null;
+            pending = null;
         }
     }
 
@@ -98,21 +116,32 @@ public final class SectionPalettes {
             // Count all IDs, including invalid ones. The original palette
             // lookup must report invalid IDs on the same thread as before.
             int[] counts = PaletteCounts.count(copy, bits, 4096);
-            result.sections[result.size++] = new Words(copy, bits, counts);
+            var storage = new SimpleBitStorage(bits, 4096, copy.clone());
+            result.sections[result.size++] = new Words(raw, copy, storage, counts);
         }
         return result;
+    }
+
+    public static SimpleBitStorage storage(long[] raw, int bits, int size) {
+        if (size == 4096) {
+            Prepared active = LOCAL.get().active;
+            if (active != null) {
+                SimpleBitStorage owned = active.claim(raw, bits);
+                if (owned != null) return owned;
+            }
+        }
+        return new SimpleBitStorage(bits, size, raw.clone());
     }
 
     public static int[] frequencies(long[] words, int bits, int size) {
         if (size == 4096) {
             Prepared active = LOCAL.get().active;
-            if (active != null && active.cursor < active.size) {
-                // Both the exposed NBT and live storage may be edited, including
-                // identical edits to both. Compare against a private snapshot.
-                // Frequencies depend only on the integer lanes, so a reordered
-                // or nested call can consume a hit safely, or just miss the cache.
-                Words data = active.sections[active.cursor++];
-                if (data.bits == bits && java.util.Arrays.equals(data.snapshot, words)) {
+            Words data = active == null ? null : active.pending;
+            if (data != null && data.storage.getRaw() == words) {
+                active.pending = null;
+                // The event tag and the live storage can both change before
+                // counting. Only the worker's private snapshot is immutable.
+                if (data.storage.getBits() == bits && java.util.Arrays.equals(data.snapshot, words)) {
                     return data.counts;
                 }
             }
