@@ -2,6 +2,7 @@
 package ca.spottedleaf.moonrise.patches.chunk_system.level.entity;
 
 import ca.spottedleaf.moonrise.common.list.EntityList;
+import ca.spottedleaf.moonrise.common.util.TickThread;
 import ca.spottedleaf.moonrise.patches.chunk_system.level.chunk.ChunkData;
 import ca.spottedleaf.moonrise.patches.chunk_system.entity.ChunkSystemEntity;
 import com.google.common.collect.ImmutableList;
@@ -294,7 +295,7 @@ public final class ChunkEntitySlices {
     }
 
     public void getEntities(final Entity except, final AABB box, final List<Entity> into, final Predicate<? super Entity> predicate) {
-        this.allEntities.getEntitiesWithEnderDragonParts(except, box, into, predicate);
+        this.allEntities.collect(except, box, into, predicate, Integer.MAX_VALUE, true);
     }
 
     public void getEntitiesWithoutDragonParts(final Entity except, final AABB box, final List<Entity> into, final Predicate<? super Entity> predicate) {
@@ -305,7 +306,7 @@ public final class ChunkEntitySlices {
     public boolean getEntities(final Entity except, final AABB box, final List<Entity> into, final Predicate<? super Entity> predicate,
                             final int maxCount) {
         if (into.size() >= maxCount) return true;
-        return this.allEntities.getEntitiesWithEnderDragonPartsLimited(except, box, into, predicate, maxCount);
+        return this.allEntities.collect(except, box, into, predicate, maxCount, true);
     }
 
     public boolean getEntitiesWithoutDragonParts(final Entity except, final AABB box, final List<Entity> into, final Predicate<? super Entity> predicate,
@@ -350,7 +351,7 @@ public final class ChunkEntitySlices {
 
             final Entity[] storage = sectionEntities.storage;
 
-            for (int i = 0, len = Math.min(storage.length, sectionEntities.size()); i < len; ++i) {
+            for (int i = 0, len = Math.min(storage.length, sectionEntities.end); i < len; ++i) {
                 final Entity entity = storage[i];
 
                 if (clazz.isInstance(entity)) {
@@ -392,6 +393,11 @@ public final class ChunkEntitySlices {
 
         private E[] storage;
         private int size;
+        // A predicate may remove or move entities, or start a nested query.
+        // Leave holes until the outermost reader exits. Appends go past its
+        // original end, so no snapshot or per-query iterator is necessary.
+        private int end;
+        private int readers;
 
         public BasicEntityList() {
             this(0);
@@ -418,19 +424,15 @@ public final class ChunkEntitySlices {
         }
 
         public void add(final E entity) {
-            final int idx = this.size++;
-            if (idx >= this.storage.length) {
-                this.resize();
-                this.storage[idx] = entity;
-            } else {
-                this.storage[idx] = entity;
-            }
+            if (this.end >= this.storage.length) this.resize();
+            this.storage[this.end++] = entity;
+            ++this.size;
         }
 
         public int indexOf(final E entity) {
             final E[] storage = this.storage;
 
-            for (int i = 0, len = Math.min(this.storage.length, this.size); i < len; ++i) {
+            for (int i = 0, len = Math.min(this.storage.length, this.end); i < len; ++i) {
                 if (storage[i] == entity) {
                     return i;
                 }
@@ -445,15 +447,27 @@ public final class ChunkEntitySlices {
                 return false;
             }
 
-            final int size = --this.size;
-            final E[] storage = this.storage;
-            if (idx != size) {
-                System.arraycopy(storage, idx + 1, storage, idx, size - idx);
+            --this.size;
+            if (this.readers != 0) {
+                this.storage[idx] = null;
+            } else {
+                final int last = --this.end;
+                if (idx != last) System.arraycopy(this.storage, idx + 1, this.storage, idx, last - idx);
+                this.storage[last] = null;
             }
-
-            storage[size] = null;
-
             return true;
+        }
+
+        private void finishRead() {
+            if (--this.readers != 0 || this.size == this.end) return;
+            final E[] storage = this.storage;
+            int write = 0;
+            for (int i = 0; i < this.end; ++i) {
+                final E entity = storage[i];
+                if (entity != null) storage[write++] = entity;
+            }
+            Arrays.fill(storage, write, this.end, null);
+            this.end = write;
         }
 
         public boolean has(final E entity) {
@@ -467,16 +481,11 @@ public final class ChunkEntitySlices {
         private BasicEntityList<Entity>[] entitiesBySection;
         private int count;
 
-        // Vanilla includes four blocks below the box for tall entities.
-        // Moonrise also searches above it. Keep both when a mod raises the radius.
-        private int minQuerySection(final AABB box, final double radius) {
-            if (radius > EntityLookup.SPARSE_QUERY_RADIUS) return this.slices.minSection;
-            return Mth.clamp(Mth.floor(box.minY - Math.max(4.0, radius)) >> 4, this.slices.minSection, this.slices.maxSection);
-        }
-
-        private int maxQuerySection(final AABB box, final double radius) {
-            if (radius > EntityLookup.SPARSE_QUERY_RADIUS) return this.slices.maxSection;
-            return Mth.clamp(Mth.floor(box.maxY + radius) >> 4, this.slices.minSection, this.slices.maxSection);
+        // Clamp before integer conversion. Mth.floor wraps below Integer.MIN_VALUE.
+        private int section(final double y) {
+            if (y <= (this.slices.minSection << 4)) return this.slices.minSection;
+            if (y >= (this.slices.maxSection << 4)) return this.slices.maxSection;
+            return Mth.floor(y) >> 4;
         }
 
         public EntityCollectionBySection(final ChunkEntitySlices slices) {
@@ -517,204 +526,80 @@ public final class ChunkEntitySlices {
         }
 
         public void getEntities(final Entity except, final AABB box, final List<Entity> into, final Predicate<? super Entity> predicate) {
-            if (this.count == 0) {
-                return;
-            }
-
-            final int minSection = this.slices.minSection;
-            final double radius = this.slices.world.getMaxEntityRadius();
-            final int min = this.minQuerySection(box, radius);
-            final int max = this.maxQuerySection(box, radius);
-
-            final BasicEntityList<Entity>[] entitiesBySection = this.entitiesBySection;
-
-            for (int section = min; section <= max; ++section) {
-                final BasicEntityList<Entity> list = entitiesBySection[section - minSection];
-
-                if (list == null) {
-                    continue;
-                }
-
-                final Entity[] storage = list.storage;
-
-                if (predicate == YOUER_NEEDS_ACTIVATION) {
-                    // Overlapping players often revisit the entire section. An
-                    // entity activated by an earlier player cannot be extended
-                    // by this pass, nor may we shorten a future immunity tick.
-                    for (int i = 0, len = Math.min(storage.length, list.size()); i < len; ++i) {
-                        final Entity entity = storage[i];
-                        if (entity != null && entity != except && YOUER_NEEDS_ACTIVATION.test(entity)
-                                && entity.getBoundingBox().intersects(box)) into.add(entity);
-                    }
-                    continue;
-                }
-
-                for (int i = 0, len = Math.min(storage.length, list.size()); i < len; ++i) {
-                    final Entity entity = storage[i];
-
-                    if (entity == null || entity == except || !entity.getBoundingBox().intersects(box)) {
-                        continue;
-                    }
-
-                    if (predicate != null && !predicate.test(entity)) {
-                        continue;
-                    }
-
-                    into.add(entity);
-                }
-            }
+            this.collect(except, box, into, predicate, Integer.MAX_VALUE, false);
         }
 
         public boolean getEntitiesLimited(final Entity except, final AABB box, final List<Entity> into, final Predicate<? super Entity> predicate,
                                           final int maxCount) {
-            if (this.count == 0) {
-                return false;
-            }
+            return this.collect(except, box, into, predicate, maxCount, false);
+        }
 
-            final int minSection = this.slices.minSection;
+        private boolean collect(final Entity except, final AABB box, final List<Entity> into, final Predicate<? super Entity> predicate,
+                                final int maxCount, final boolean includeDragonParts) {
+            if (this.count == 0) return false;
             final double radius = this.slices.world.getMaxEntityRadius();
-            final int min = this.minQuerySection(box, radius);
-            final int max = this.maxQuerySection(box, radius);
-
-            final BasicEntityList<Entity>[] entitiesBySection = this.entitiesBySection;
-
+            final boolean all = radius > EntityLookup.SPARSE_QUERY_RADIUS;
+            // Keep vanilla's four blocks below the box and Moonrise's margin above it.
+            final int min = all ? this.slices.minSection : this.section(box.minY - Math.max(4.0, radius));
+            final int max = all ? this.slices.maxSection : this.section(box.maxY + radius);
+            final boolean activation = !includeDragonParts && maxCount == Integer.MAX_VALUE && predicate == YOUER_NEEDS_ACTIVATION;
+            final BasicEntityList<Entity>[] sections = this.entitiesBySection;
             for (int section = min; section <= max; ++section) {
-                final BasicEntityList<Entity> list = entitiesBySection[section - minSection];
-
-                if (list == null) {
-                    continue;
-                }
-
-                final Entity[] storage = list.storage;
-
-                for (int i = 0, len = Math.min(storage.length, list.size()); i < len; ++i) {
-                    final Entity entity = storage[i];
-
-                    if (entity == null || entity == except || !entity.getBoundingBox().intersects(box)) {
-                        continue;
+                final BasicEntityList<Entity> list = sections[section - this.slices.minSection];
+                if (list == null) continue;
+                if (activation) {
+                    // This internal pass has no mod callback. Repeated player
+                    // boxes can skip an active entity before testing its bounds.
+                    final Entity[] storage = list.storage;
+                    for (int i = 0, len = Math.min(storage.length, list.end); i < len; ++i) {
+                        final Entity entity = storage[i];
+                        if (entity != null && entity != except && YOUER_NEEDS_ACTIVATION.test(entity)
+                                && entity.getBoundingBox().intersects(box)) into.add(entity);
                     }
-
-                    if (predicate != null && !predicate.test(entity)) {
-                        continue;
-                    }
-
-                    into.add(entity);
-                    if (into.size() >= maxCount) {
-                        return true;
-                    }
+                } else if (collectSection(list, except, box, into, predicate, maxCount, includeDragonParts)) {
+                    return true;
                 }
             }
-
             return false;
         }
 
-        public void getEntitiesWithEnderDragonParts(final Entity except, final AABB box, final List<Entity> into,
-                                                    final Predicate<? super Entity> predicate) {
-            if (this.count == 0) {
-                return;
-            }
-
-            final int minSection = this.slices.minSection;
-            final double radius = this.slices.world.getMaxEntityRadius();
-            final int min = this.minQuerySection(box, radius);
-            final int max = this.maxQuerySection(box, radius);
-
-            final BasicEntityList<Entity>[] entitiesBySection = this.entitiesBySection;
-
-            for (int section = min; section <= max; ++section) {
-                final BasicEntityList<Entity> list = entitiesBySection[section - minSection];
-
-                if (list == null) {
-                    continue;
-                }
-
-                final Entity[] storage = list.storage;
-
-                for (int i = 0, len = Math.min(storage.length, list.size()); i < len; ++i) {
-                    final Entity entity = storage[i];
-
-                    if (entity == null || entity == except || !entity.getBoundingBox().intersects(box)) {
-                        continue;
-                    }
-
-                    if (predicate == null || predicate.test(entity)) {
+        private static boolean collectSection(final BasicEntityList<Entity> list, final Entity except, final AABB box,
+                                              final List<Entity> into, final Predicate<? super Entity> predicate,
+                                              final int maxCount, final boolean includeDragonParts) {
+            final boolean limited = maxCount != Integer.MAX_VALUE;
+            // Only the owning tick thread can re-enter a mutation. Passive
+            // off-thread readers must never modify the compaction state.
+            final boolean owner = TickThread.isTickThread();
+            if (owner) ++list.readers;
+            try {
+                for (int i = 0, end = Math.min(list.storage.length, list.end); i < end; ++i) {
+                    final Entity entity = list.storage[i];
+                    if (entity == null || entity == except || !entity.getBoundingBox().intersects(box)) continue;
+                    final boolean matched = predicate == null || predicate.test(entity);
+                    // The predicate can fill the same output list, even when it rejects this entity.
+                    if (limited && into.size() >= maxCount) return true;
+                    if (list.storage[i] != entity) continue;
+                    if (matched) {
                         into.add(entity);
-                    } // else: continue to test the ender dragon parts
-
-                    if (entity instanceof EnderDragon) {
-                        for (final EnderDragonPart part : ((EnderDragon)entity).getSubEntities()) {
-                            if (part == except || !part.getBoundingBox().intersects(box)) {
-                                continue;
+                        if (limited && into.size() >= maxCount) return true;
+                    }
+                    if (includeDragonParts && entity instanceof EnderDragon dragon) {
+                        for (final EnderDragonPart part : dragon.getSubEntities()) {
+                            if (list.storage[i] != entity) break;
+                            if (part == except || !part.getBoundingBox().intersects(box)) continue;
+                            final boolean accepted = predicate == null || predicate.test(part);
+                            if (limited && into.size() >= maxCount) return true;
+                            if (accepted && list.storage[i] == entity) {
+                                into.add(part);
+                                if (limited && into.size() >= maxCount) return true;
                             }
-
-                            if (predicate != null && !predicate.test(part)) {
-                                continue;
-                            }
-
-                            into.add(part);
                         }
                     }
                 }
-            }
-        }
-
-        public boolean getEntitiesWithEnderDragonPartsLimited(final Entity except, final AABB box, final List<Entity> into,
-                                                              final Predicate<? super Entity> predicate, final int maxCount) {
-            if (this.count == 0) {
                 return false;
+            } finally {
+                if (owner) list.finishRead();
             }
-
-            final int minSection = this.slices.minSection;
-            final double radius = this.slices.world.getMaxEntityRadius();
-            final int min = this.minQuerySection(box, radius);
-            final int max = this.maxQuerySection(box, radius);
-
-            final BasicEntityList<Entity>[] entitiesBySection = this.entitiesBySection;
-
-            for (int section = min; section <= max; ++section) {
-                final BasicEntityList<Entity> list = entitiesBySection[section - minSection];
-
-                if (list == null) {
-                    continue;
-                }
-
-                final Entity[] storage = list.storage;
-
-                for (int i = 0, len = Math.min(storage.length, list.size()); i < len; ++i) {
-                    final Entity entity = storage[i];
-
-                    if (entity == null || entity == except || !entity.getBoundingBox().intersects(box)) {
-                        continue;
-                    }
-
-                    if (predicate == null || predicate.test(entity)) {
-                        into.add(entity);
-                        if (into.size() >= maxCount) {
-                            return true;
-                        }
-                    } // else: continue to test the ender dragon parts
-
-                    if (entity instanceof EnderDragon) {
-                        for (final EnderDragonPart part : ((EnderDragon)entity).getSubEntities()) {
-                            if (part == except || !part.getBoundingBox().intersects(box)) {
-                                continue;
-                            }
-
-                            if (predicate != null && !predicate.test(part)) {
-                                continue;
-                            }
-
-                            into.add(part);
-                            if (into.size() >= maxCount) {
-                                return true;
-                            }
-                        }
-                    }
-                }
-            }
-
-            return false;
         }
-
     }
 }

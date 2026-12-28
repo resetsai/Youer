@@ -182,6 +182,7 @@ final class IndexTest {
             var small = new AABB(-4, 78, -4, 4, 84, 4);
             order(level, stands, small);
             order(level, stands, small.inflate(1_000_000, 0, 1_000_000));
+            order(level, stands, new AABB(-4, -Double.MAX_VALUE, -4, 4, Double.MAX_VALUE, 4));
             if (ManagementFactory.getThreadMXBean() instanceof ThreadMXBean bean && bean.isThreadAllocatedMemoryEnabled()) {
                 var lookup = ((ChunkSystemServerLevel)(Object)level).moonrise$getEntityLookup();
                 var result = new ArrayList<Entity>(8);
@@ -216,6 +217,55 @@ final class IndexTest {
         var lookup = ((ChunkSystemServerLevel)(Object)level).moonrise$getEntityLookup();
         lookup.getEntities(Entity.class, null, box, seen, e -> e == entity, 1);
         if (!seen.equals(List.of(entity))) throw new AssertionError("Sparse query limit");
+    }
+
+    private static void reentrant(ServerLevel level) {
+        var slices = empty(level);
+        var box = new AABB(0, 64, 0, 16, 80, 16);
+        var first = new ArmorStand(level, 1, 65, 1);
+        var second = new ArmorStand(level, 2, 65, 2);
+        var third = new ArmorStand(level, 3, 65, 3);
+        var fourth = new ArmorStand(level, 4, 65, 4);
+        var fifth = new ArmorStand(level, 5, 65, 5);
+        for (var stand : List.of(first, second, third)) slices.addEntity(stand, 4);
+        List<Entity> result = new ArrayList<>();
+        slices.getEntitiesWithoutDragonParts(null, box, result, e -> {
+            if (e != first) return true;
+            if (!slices.removeEntity(first, 4)) throw new AssertionError("Missing current entity");
+            slices.addEntity(fourth, 4);
+            slices.addEntity(fifth, 4); // Grow the list while its original range is being read.
+            List<Entity> nested = new ArrayList<>();
+            slices.getEntitiesWithoutDragonParts(null, box, nested, inner -> {
+                if (inner == third) slices.removeEntity(third, 4);
+                return true;
+            });
+            if (!nested.equals(List.of(second, fourth, fifth))) throw new AssertionError("Nested removal");
+            return false;
+        });
+        if (!result.equals(List.of(second))) throw new AssertionError("Removal skipped next or exposed late append");
+        for (boolean accept : new boolean[]{true, false}) {
+            result.clear();
+            slices.getEntities(ArmorStand.class, null, box, result, e -> {
+                if (!result.isEmpty()) throw new AssertionError("Predicate after limit");
+                slices.getEntities(EntityType.ARMOR_STAND, box, result, inner -> inner == fifth, 1);
+                return accept;
+            }, 1);
+            if (!result.equals(List.of(fifth))) throw new AssertionError("Nested result limit");
+        }
+        var stop = new IllegalStateException("Expected query interruption");
+        result.clear();
+        try {
+            slices.getEntities(EntityType.ARMOR_STAND, box, result, e -> {
+                if (e != second || !slices.removeEntity(second, 4)) throw new AssertionError("Wrong selection");
+                throw stop;
+            });
+            throw new AssertionError("Missing predicate exception");
+        } catch (IllegalStateException expected) {
+            if (expected != stop) throw expected;
+        }
+        slices.getEntities((Entity)null, box, result, e -> true, 1);
+        if (!result.equals(List.of(fourth)) || slices.youer$entityCount(4) != 2) throw new AssertionError("Unwound scan");
+        System.out.println("CHUNK_PROBE INDEX_REENTRY");
     }
 
     private static void removeOnMove(ServerLevel level, ChunkPos source) {
@@ -260,6 +310,7 @@ final class IndexTest {
     }
 
     static void verify(ServerLevel level, ChunkPos source) {
+        reentrant(level);
         removeOnMove(level, source);
         radius(level, source);
         activation(level);

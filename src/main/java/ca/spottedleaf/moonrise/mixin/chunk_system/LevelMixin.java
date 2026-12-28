@@ -134,7 +134,7 @@ abstract class LevelMixin implements ChunkSystemLevel, ChunkSystemEntityGetter, 
             else if (predicate == null) filter = obj -> entityTypeTest.tryCast(obj) != null;
             else filter = obj -> {
                 final T casted = entityTypeTest.tryCast(obj);
-                return casted != null && predicate.test(casted);
+                return casted != null && (!limited || into.size() < maxCount) && predicate.test(casted);
             };
             if (base == null || base == Entity.class) {
                 if (limited) lookup.getEntitiesWithoutDragonParts(null, boundingBox, (List)into, filter, maxCount);
