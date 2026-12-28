@@ -57,6 +57,9 @@ abstract class ServerChunkCacheMixin extends ChunkSource implements ChunkSystemS
 
     // Only the owning server thread uses this direct-mapped cache. Every FULL transition
     // invalidates its slot before listeners can observe the next residency state.
+    // 96 = 3 * 32. The low five bits still encode x, but the high bits
+    // distinguish players separated by multiples of 32 along x. Any 32x32
+    // window still covers all slots once because 3 is coprime to 32.
     @Unique
     private final LevelChunk[] youer$nearbyFull = new LevelChunk[32 * 32];
 
@@ -66,7 +69,7 @@ abstract class ServerChunkCacheMixin extends ChunkSource implements ChunkSystemS
     @Override
     public final void moonrise$setFullChunk(final int chunkX, final int chunkZ, final LevelChunk chunk) {
         final long key = CoordinateUtils.getChunkKey(chunkX, chunkZ);
-        this.youer$nearbyFull[(chunkX & 31) | ((chunkZ & 31) << 5)] = chunk;
+        this.youer$nearbyFull[(chunkX + 96 * chunkZ) & 1023] = chunk;
         if (chunk == null) {
             this.fullChunks.remove(key);
         } else {
@@ -79,7 +82,7 @@ abstract class ServerChunkCacheMixin extends ChunkSource implements ChunkSystemS
         if (!this.level.getServer().isSameThread()) {
             return this.fullChunks.get(CoordinateUtils.getChunkKey(chunkX, chunkZ));
         }
-        final int index = (chunkX & 31) | ((chunkZ & 31) << 5);
+        final int index = (chunkX + 96 * chunkZ) & 1023;
         LevelChunk chunk = this.youer$nearbyFull[index];
         if (chunk != null && chunk.getPos().x == chunkX && chunk.getPos().z == chunkZ) return chunk;
         chunk = this.fullChunks.get(CoordinateUtils.getChunkKey(chunkX, chunkZ));

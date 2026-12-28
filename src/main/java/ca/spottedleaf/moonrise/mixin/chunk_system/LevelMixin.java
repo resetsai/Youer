@@ -128,13 +128,16 @@ abstract class LevelMixin implements ChunkSystemLevel, ChunkSystemEntityGetter, 
             }
         }
 
-        if (entityTypeTest == null) {
+        // The activation sweep already accepts every entity. Other type
+        // tests may still filter even with Entity.class as their base class.
+        final boolean all = org.spigotmc.ActivationRange.youer$isActivationQuery(entityTypeTest, predicate);
+        if (entityTypeTest == null || all) {
             if (maxCount != Integer.MAX_VALUE) {
-                ((ChunkSystemLevel)this).moonrise$getEntityLookup().getEntities((Entity)null, boundingBox, (List)into, (Predicate)predicate, maxCount);
+                ((ChunkSystemLevel)this).moonrise$getEntityLookup().getEntities((Entity)null, boundingBox, (List)into, all ? null : (Predicate)predicate, maxCount);
                 PlatformHooks.get().addToGetEntities((Level)(Object)this, entityTypeTest, boundingBox, predicate, into, maxCount);
                 return;
             } else {
-                ((ChunkSystemLevel)this).moonrise$getEntityLookup().getEntities((Entity)null, boundingBox, (List)into, (Predicate)predicate);
+                ((ChunkSystemLevel)this).moonrise$getEntityLookup().getEntities((Entity)null, boundingBox, (List)into, all ? null : (Predicate)predicate);
                 PlatformHooks.get().addToGetEntities((Level)(Object)this, entityTypeTest, boundingBox, predicate, into, maxCount);
                 return;
             }

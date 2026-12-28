@@ -205,11 +205,7 @@ public final class RegionizedPlayerChunkLoader {
 
     public void updatePlayer(final ServerPlayer player) {
         final PlayerChunkLoaderData loader = ((ChunkSystemServerPlayer)player).moonrise$getChunkLoader();
-        if (loader != null) {
-            loader.update();
-            // update view distances for nearby players
-            ((ChunkSystemServerLevel)loader.world).moonrise$getNearbyPlayers().tickPlayer(player);
-        }
+        if (loader != null && !loader.removed && loader.world == this.world) loader.update();
     }
 
     public void removePlayer(final ServerPlayer player) {
@@ -309,17 +305,28 @@ public final class RegionizedPlayerChunkLoader {
 
     public void tick() {
         TickThread.ensureTickThread("Cannot tick player chunk loader async");
-        long currTime = System.nanoTime();
-        for (final ServerPlayer player : new java.util.ArrayList<>(this.world.players())) {
-            final PlayerChunkLoaderData loader = ((ChunkSystemServerPlayer)player).moonrise$getChunkLoader();
-            if (loader == null || loader.removed || loader.world != this.world) {
-                // not our problem anymore
-                continue;
+        final int count = this.world.players().size();
+        if (count == 0) return;
+        final long currTime = System.nanoTime();
+        ServerPlayer[] buffer = this.tickBuffer;
+        if (buffer == null || buffer.length < count) buffer = new ServerPlayer[count + (count >>> 1)];
+        this.world.players().toArray(buffer);
+        this.tickBuffer = null;
+        try {
+            for (int i = 0; i < count; ++i) {
+                final ServerPlayer player = buffer[i];
+                final PlayerChunkLoaderData loader = ((ChunkSystemServerPlayer)player).moonrise$getChunkLoader();
+                if (loader == null || loader.removed || loader.world != this.world) continue;
+                loader.update();
+                if (!loader.removed) loader.updateQueues(currTime);
             }
-            loader.update();
-            if (!loader.removed) loader.updateQueues(currTime);
+        } finally {
+            java.util.Arrays.fill(buffer, 0, count, null);
+            this.tickBuffer = buffer;
         }
     }
+
+    private ServerPlayer[] tickBuffer;
 
     public static final class PlayerChunkLoaderData {
 
@@ -1015,12 +1022,21 @@ public final class RegionizedPlayerChunkLoader {
             this.loadingQueue.clear();
             this.loadQueue.clear();
 
+            final boolean viewChanged = loadViewDistance != this.lastLoadDistance || tickViewDistance != this.lastTickDistance;
             this.lastChunkX = currentChunkX;
             this.lastChunkZ = currentChunkZ;
             this.lastSendDistance = sendViewDistance;
             this.lastLoadDistance = loadViewDistance;
             this.lastTickDistance = tickViewDistance;
             this.canGenerateChunks = canGenerateChunks;
+
+            // Section changes already update proximity in ServerEntityLookup.
+            // Refresh distance changes here as well, including stationary players.
+            // An UnWatch listener may have removed this loader while changing maps.
+            if (viewChanged && !this.removed && this.player.serverLevel() == this.world
+                    && ((ChunkSystemServerPlayer)this.player).moonrise$getChunkLoader() == this) {
+                ((ChunkSystemServerLevel)this.world).moonrise$getNearbyPlayers().tickPlayer(this.player);
+            }
 
             // +1 since we need to load chunks +1 around the load view distance...
             final long[] toIterate = ParallelSearchRadiusIteration.getSearchIteration(loadViewDistance + 1);

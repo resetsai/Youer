@@ -1072,7 +1072,9 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
         require(first.isDone() && first.join() != null, "Warm lookup was deferred");
         first.obtrudeValue(null);
         require(world.getChunkAtAsync(63, 64, false, false).getNow(null) != null, "Shared mutable future");
-        // Collide two positions in the direct-mapped cache, including a negative coordinate.
+        // Both (-1,54) and (63,32) occupy the same cache slot as (63,64).
+        world.getChunkAt(-1, 54);
+        world.getChunkAt(63, 32);
         Chunk alias = world.getChunkAt(-1, 64);
         require(world.loadChunk(-1, 64, false), "Cannot retain generated terrain");
         if (write) {
@@ -1085,6 +1087,8 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
         for (int repeat = 0; repeat < 32; ++repeat) {
             require(world.getChunkAtAsync(63, 64, false, false).getNow(null).getX() == 63, "Positive cache alias");
             require(world.getChunkAtAsync(-1, 64, false, false).getNow(null).getX() == -1, "Negative cache alias");
+            require(world.getChunkAtAsync(-1, 54, false, false).getNow(null).getX() == -1, "Diagonal cache alias");
+            require(world.getChunkAtAsync(63, 32, false, false).getNow(null).getZ() == 32, "Vertical cache alias");
         }
         require(alias.isLoaded(), "Cache collision affected the held chunk");
         NamespacedKey entityKey = new NamespacedKey(this, "entity");

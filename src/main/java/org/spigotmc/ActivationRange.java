@@ -93,6 +93,12 @@ public class ActivationRange
 
     private static final net.minecraft.world.level.entity.EntityTypeTest<Entity, Entity> ALL_ENTITIES =
             net.minecraft.world.level.entity.EntityTypeTest.forClass(Entity.class);
+    private static final java.util.function.Predicate<Entity> ACCEPT_ALL = ignored -> true;
+
+    public static boolean youer$isActivationQuery(Object type, Object predicate) {
+        return type == ALL_ENTITIES && predicate == ACCEPT_ALL;
+    }
+
     static AABB maxBB = new AABB( 0, 0, 0, 0, 0, 0 );
 
     /**
@@ -220,7 +226,7 @@ public class ActivationRange
 
             // Paper start
             entities.clear();
-            world.getEntities(ALL_ENTITIES, ActivationRange.maxBB, e -> true, entities);
+            world.getEntities(ALL_ENTITIES, ActivationRange.maxBB, ACCEPT_ALL, entities);
             boolean tickMarkers = world.paperConfig().entities.markers.tick; // Paper - Configurable marker ticking
             for (Entity entity : entities) {
                 // Paper start - Configurable marker ticking
