@@ -72,13 +72,21 @@ public final class ProbeMod {
     static final Supplier<AttachmentType<Integer>> TOKEN = TYPES.register("token",
             () -> AttachmentType.builder(() -> 0).serialize(Codec.INT).build());
     private static final DeferredRegister.Blocks BLOCKS = DeferredRegister.createBlocks("youer_probe");
-    private static final Supplier<AttachmentType<CompoundTag>> MUTABLE = TYPES.register("mutable", () ->
+    static final Supplier<AttachmentType<CompoundTag>> MUTABLE = TYPES.register("mutable", () ->
             AttachmentType.builder(() -> new CompoundTag()).serialize(
                     new net.neoforged.neoforge.attachment.IAttachmentSerializer<CompoundTag, CompoundTag>() {
                         public CompoundTag read(net.neoforged.neoforge.attachment.IAttachmentHolder owner, CompoundTag tag,
-                                net.minecraft.core.HolderLookup.Provider provider) { return tag; }
+                                net.minecraft.core.HolderLookup.Provider provider) {
+                            if (tag.getBoolean("reject") || (WRITE && tag.getBoolean("nextBoot"))) {
+                                tag.remove("payload");
+                                throw new IllegalStateException("injected fixture attachment decoder");
+                            }
+                            if (tag.getBoolean("null")) return null;
+                            return tag;
+                        }
                         public CompoundTag write(CompoundTag value, net.minecraft.core.HolderLookup.Provider provider) {
                             if (value.getBoolean("throw")) throw new IllegalStateException("injected fixture failure");
+                            if (value.getBoolean("omit")) return null;
                             return value;
                         }
                     }).build());
@@ -1007,7 +1015,51 @@ public final class ProbeMod {
         mark(valid ? "SEEDS" : "FAIL shared structure salt");
     }
 
+    private void verifyAttachmentRecovery(ServerLevel level, LevelChunk chunk) {
+        var registry = level.registryAccess();
+        String id = "youer_probe:mutable", missing = "absent_mod:opaque";
+        var holder = new net.neoforged.neoforge.attachment.AttachmentHolder.AsField(chunk);
+        var tag = new CompoundTag();
+        var data = new CompoundTag();
+        data.putInt("payload", 711);
+        data.putBoolean("reject", true);
+        tag.put(id, data);
+        tag.put(missing, data.copy());
+        holder.deserializeAttachments(registry, tag);
+        data.putInt("payload", -1);
+        var promoted = new net.neoforged.neoforge.attachment.AttachmentHolder.AsField(chunk);
+        net.neoforged.neoforge.attachment.AttachmentInternals.copyChunkAttachmentsOnPromotion(registry, holder, promoted);
+        if (promoted.hasData(MUTABLE)) throw new AssertionError("Undecoded tag exposed as live attachment");
+        promoted.getData(MUTABLE).putInt("payload", 911);
+        var saved = promoted.serializeAttachments(registry);
+        if (saved.getCompound(id).getInt("payload") != 711 || saved.getCompound(missing).getInt("payload") != 711) {
+            throw new AssertionError("Lost failed or missing attachment");
+        }
+        saved.getCompound(id).putInt("payload", 0);
+        if (promoted.serializeAttachments(registry).getCompound(id).getInt("payload") != 711) {
+            throw new AssertionError("Saved tag aliased raw data");
+        }
+        holder.removeData(MUTABLE);
+        if (holder.serializeAttachments(registry).contains(id)) throw new AssertionError("Recreated removed attachment");
+        data.putBoolean("reject", false);
+        data.putBoolean("null", true);
+        promoted.deserializeAttachments(registry, tag);
+        if (!promoted.serializeAttachments(registry).getCompound(id).getBoolean("null")) {
+            throw new AssertionError("A null decoder replaced saved data");
+        }
+        var replace = new CompoundTag();
+        replace.putInt("payload", 37);
+        promoted.setData(MUTABLE, replace);
+        if (promoted.serializeAttachments(registry).getCompound(id).getInt("payload") != 37) {
+            throw new AssertionError("Explicit replacement ignored");
+        }
+        replace.putBoolean("omit", true);
+        if (promoted.serializeAttachments(registry).contains(id)) throw new AssertionError("Recreated omitted attachment");
+        mark("RECOVER_ATTACHMENTS");
+    }
+
     private void verifySnapshot(ServerLevel level, LevelChunk chunk) {
+        verifyAttachmentRecovery(level, chunk);
         var mutable = chunk.getData(MUTABLE);
         mutable.putInt("value", 41);
         try {

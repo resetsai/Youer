@@ -5,8 +5,6 @@
 
 package net.neoforged.neoforge.attachment;
 
-import com.mohistmc.youer.Youer;
-import com.mohistmc.youer.YouerConfig;
 import com.mojang.logging.LogUtils;
 import java.util.IdentityHashMap;
 import java.util.Map;
@@ -41,6 +39,38 @@ public abstract class AttachmentHolder implements IAttachmentHolder {
 
     @Nullable
     Map<AttachmentType<?>, Object> attachments = null;
+
+    // Only holders with unknown or undecodable persistent data pay for a map.
+    // These tags never enter the typed API or the network sync path.
+    @Nullable
+    private CompoundTag youer$unread;
+
+    private void youer$retain(String key, Tag raw) {
+        if (youer$unread == null) youer$unread = new CompoundTag();
+        youer$unread.put(key, raw.copy());
+    }
+
+    private void youer$forget(AttachmentType<?> type) {
+        if (youer$unread == null) return;
+        var id = NeoForgeRegistries.ATTACHMENT_TYPES.getKey(type);
+        if (id != null) youer$unread.remove(id.toString());
+        if (youer$unread.isEmpty()) youer$unread = null;
+    }
+
+    final void youer$copyUnreadTo(AttachmentHolder target, boolean death) {
+        if (youer$unread == null) return;
+        for (String key : youer$unread.getAllKeys()) {
+            ResourceLocation id = ResourceLocation.tryParse(key);
+            var type = id == null ? null : NeoForgeRegistries.ATTACHMENT_TYPES.get(id);
+            if (death && (type == null || !type.copyOnDeath)) continue;
+            if (type != null && target.hasData(type)) continue;
+            target.youer$retain(key, youer$unread.get(key));
+        }
+    }
+
+    final boolean youer$isUnread(AttachmentType<?> type) {
+        return youer$unread != null && youer$unread.contains(NeoForgeRegistries.ATTACHMENT_TYPES.getKey(type).toString());
+    }
 
     /**
      * Create the attachment map if it does not yet exist, or return the current map.
@@ -99,6 +129,7 @@ public abstract class AttachmentHolder implements IAttachmentHolder {
     public <T> @Nullable T setData(AttachmentType<T> type, T data) {
         validateAttachmentType(type);
         Objects.requireNonNull(data);
+        youer$forget(type);
         var previousData = (T) getAttachmentMap().put(type, data);
         syncData(type);
         return previousData;
@@ -108,6 +139,7 @@ public abstract class AttachmentHolder implements IAttachmentHolder {
     @MustBeInvokedByOverriders
     public <T> @Nullable T removeData(AttachmentType<T> type) {
         validateAttachmentType(type);
+        youer$forget(type);
         if (attachments == null) {
             return null;
         }
@@ -122,14 +154,15 @@ public abstract class AttachmentHolder implements IAttachmentHolder {
      */
     @Nullable
     public final CompoundTag serializeAttachments(HolderLookup.Provider provider) {
-        if (attachments == null) {
-            return null;
-        }
-        CompoundTag tag = null;
+        CompoundTag tag = youer$unread == null ? null : youer$unread.copy();
+        if (attachments == null) return tag;
         for (var entry : attachments.entrySet()) {
             var type = entry.getKey();
             var key = NeoForgeRegistries.ATTACHMENT_TYPES.getKey(type);
             if (type.serializer != null) {
+                // A lazy getData() may have installed a default for a failed decoder.
+                // Only an explicit setData/removeData may replace the saved value.
+                if (youer$unread != null && youer$unread.contains(key.toString())) continue;
                 try {
                     Tag serialized = ((IAttachmentSerializer<?, Object>) type.serializer).write(entry.getValue(), provider);
                     if (serialized != null) {
@@ -147,7 +180,7 @@ public abstract class AttachmentHolder implements IAttachmentHolder {
                     if (getExposedHolder() instanceof net.minecraft.world.entity.Entity entity) {
                         throw new IllegalStateException("Cannot serialize entity attachment " + key + " for " + entity.getUUID(), exception);
                     }
-                    LOGGER.error("Failed to serialize data attachment {}. Skipping.", key, exception);
+                    throw new IllegalStateException("Cannot serialize data attachment " + key, exception);
                 }
             }
         }
@@ -161,26 +194,22 @@ public abstract class AttachmentHolder implements IAttachmentHolder {
      */
     public final void deserializeAttachments(HolderLookup.Provider provider, CompoundTag tag) {
         for (var key : tag.getAllKeys()) {
-            // Use tryParse to not discard valid attachment type keys, even if there is a malformed key.
-            ResourceLocation keyLocation = ResourceLocation.tryParse(key);
-            if (keyLocation == null) {
-                if (Youer.DEBUG) LOGGER.error("Encountered invalid data attachment key {}. Skipping.", key);
-                continue;
-            }
-
-            var type = NeoForgeRegistries.ATTACHMENT_TYPES.get(keyLocation);
+            ResourceLocation id = ResourceLocation.tryParse(key);
+            var type = id == null ? null : NeoForgeRegistries.ATTACHMENT_TYPES.get(id);
+            Tag raw = tag.get(key);
             if (type == null || type.serializer == null) {
-                if (Youer.DEBUG) LOGGER.error("Encountered unknown or non-serializable data attachment {}. Skipping.", key);
+                youer$retain(key, raw);
                 continue;
             }
 
             try {
-                getAttachmentMap().put(type, ((IAttachmentSerializer<Tag, ?>) type.serializer).read(getExposedHolder(), tag.get(key), provider));
+                Object value = ((IAttachmentSerializer<Tag, ?>) type.serializer)
+                        .read(getExposedHolder(), raw.copy(), provider);
+                getAttachmentMap().put(type, Objects.requireNonNull(value, "Null attachment"));
+                youer$forget(type);
             } catch (Exception exception) {
-                if (getExposedHolder() instanceof net.minecraft.world.level.chunk.ChunkAccess chunk) {
-                    throw new IllegalStateException("Cannot deserialize chunk attachment " + key + " at " + chunk.getPos(), exception);
-                }
-                if (Youer.DEBUG) LOGGER.error("Failed to deserialize data attachment {}. Skipping.", key, exception);
+                youer$retain(NeoForgeRegistries.ATTACHMENT_TYPES.getKey(type).toString(), raw);
+                LOGGER.error("Cannot decode data attachment {}. Preserving its saved value.", key, exception);
             }
         }
     }

@@ -28,7 +28,7 @@ public final class AttachmentInternals {
         }
         for (var entry : from.attachments.entrySet()) {
             AttachmentType<?> type = entry.getKey();
-            if (type.serializer == null) {
+            if (type.serializer == null || from.youer$isUnread(type)) {
                 continue;
             }
             @SuppressWarnings("unchecked")
@@ -43,6 +43,7 @@ public final class AttachmentInternals {
     }
 
     public static void copyChunkAttachmentsOnPromotion(HolderLookup.Provider provider, AttachmentHolder.AsField from, AttachmentHolder.AsField to) {
+        from.youer$copyUnreadTo(to, false);
         copyAttachments(provider, from, to, type -> true);
     }
 
@@ -50,6 +51,7 @@ public final class AttachmentInternals {
      * Do not call directly, use {@link IEntityExtension#copyAttachmentsFrom(Entity, boolean)}.
      */
     public static void copyEntityAttachments(Entity from, Entity to, boolean isDeath) {
+        ((AttachmentHolder) from).youer$copyUnreadTo(to, isDeath);
         copyAttachments(from.registryAccess(), from, to, isDeath ? type -> type.copyOnDeath : type -> true);
     }
 

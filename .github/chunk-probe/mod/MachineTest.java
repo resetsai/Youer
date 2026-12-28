@@ -234,9 +234,15 @@ final class MachineTest {
                 if (WRITE) {
                     machine.items.setStackInSlot(0, new ItemStack(Items.EMERALD, 2));
                     machine.setData(ProbeMod.TOKEN, 84);
+                    var original = new CompoundTag();
+                    original.putInt("payload", 294);
+                    original.putBoolean("nextBoot", true);
+                    machine.setData(ProbeMod.MUTABLE, original);
                 } else {
                     check(machine.energy == 259 && machine.scheduled == 1, "shutdown state " + machine.energy + "/" + machine.scheduled);
                     verify();
+                    check(machine.getData(ProbeMod.MUTABLE).getInt("payload") == 294,
+                            "previously unreadable attachment missing after restart");
                     System.out.println("CHUNK_PROBE MOD MACHINE_RESTART");
                 }
                 System.setProperty(STEP, "warm");
@@ -274,6 +280,12 @@ final class MachineTest {
                 machine = (Machine)level.getBlockEntity(POS);
                 check(machine != null && machine != old && machine.items != old.items
                         && invalidations > baseline, "handler was not refreshed");
+                if (WRITE) {
+                    check(!machine.hasData(ProbeMod.MUTABLE), "rejected decoder leaked a value");
+                    machine.getData(ProbeMod.MUTABLE).putInt("payload", -294);
+                    machine.setChanged();
+                } else check(machine.getData(ProbeMod.MUTABLE).getInt("payload") == 294,
+                        "restored attachment lost on second cold read");
                 verify();
                 System.setProperty(STEP, "fresh");
             }

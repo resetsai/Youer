@@ -43,6 +43,17 @@ public class LevelAttachmentsSavedData extends SavedData {
     }
 
     @Override
+    public void save(java.io.File file, HolderLookup.Provider provider) {
+        try {
+            super.save(file, provider);
+        } catch (IllegalStateException failure) {
+            // SavedData serializes synchronously before enqueuing the disk write.
+            // Retain the last good file and retry this holder on the next save.
+            com.mojang.logging.LogUtils.getLogger().error("Cannot save level attachments to {}. Retaining last good file.", file, failure);
+        }
+    }
+
+    @Override
     public boolean isDirty() {
         // Always re-save
         return true;
