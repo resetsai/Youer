@@ -1159,7 +1159,79 @@ public final class ProbeMod {
         mark("SNAPSHOT");
     }
 
+    private static void verifyOrderedFour() {
+        var ids = Block.BLOCK_STATE_REGISTRY;
+        var strategy = net.minecraft.world.level.chunk.PalettedContainer.Strategy.SECTION_STATES;
+        var random = new java.util.Random(417109L);
+        for (int n = 2; n <= 16; ++n) {
+            for (int mode = 0; mode < 6; ++mode) {
+                var entries = new java.util.ArrayList<BlockState>(n);
+                var used = new java.util.ArrayList<BlockState>(n);
+                for (int id = 0; id < n; ++id) entries.add(ids.byId(mode == 3 && id == n - 1 ? 0 : id));
+                long[] packed = new long[256], expected = new long[256];
+                for (int i = 0; i < 4096; ++i) {
+                    int id = switch (mode) {
+                        case 0 -> i < n ? i : random.nextInt(n);
+                        case 1 -> i == 0 ? n - 1 : random.nextInt(n);
+                        case 2 -> i % (n - 1);
+                        case 3 -> i % n;
+                        case 4 -> i == 4095 ? 1 : 0;
+                        default -> 0;
+                    };
+                    BlockState state = entries.get(id);
+                    int mapped = used.indexOf(state);
+                    if (mapped < 0) {
+                        mapped = used.size();
+                        used.add(state);
+                    }
+                    int shift = (i & 15) * 4;
+                    packed[i >> 4] |= (long)id << shift;
+                    expected[i >> 4] |= (long)mapped << shift;
+                }
+                var palette = net.minecraft.world.level.chunk.PalettedContainer.youer$unpackLocal(ids, strategy, entries, packed);
+                var save = palette.youer$packForSave(ids, strategy);
+                if (!save.entries().equals(used) || !java.util.Arrays.equals(save.data(), used.size() == 1 ? null : expected)) {
+                    throw new AssertionError("Wrong packed section n=" + n + " mode=" + mode);
+                }
+                if (save.data() != null) {
+                    save.data()[0] ^= -1L;
+                    if (!java.util.Arrays.equals(palette.youer$packForSave(ids, strategy).data(), expected)) {
+                        throw new AssertionError("Shared section bytes");
+                    }
+                }
+            }
+        }
+        var invalid = new long[256];
+        invalid[255] = 15L << 60;
+        var malformed = net.minecraft.world.level.chunk.PalettedContainer.youer$unpackLocal(
+                ids, strategy, java.util.List.of(ids.byId(0), ids.byId(1)), invalid);
+        try {
+            malformed.youer$packForSave(ids, strategy);
+            throw new AssertionError("Accepted invalid final nibble");
+        } catch (RuntimeException expected) {
+            // Normal palette validation must still reject the invalid index.
+        }
+
+        // All seven distances have the same registry name. The input tags can
+        // be changed by a load listener immediately after decoding.
+        for (int pass = 0; pass < 3; ++pass) {
+            for (int distance = 1; distance <= 7; ++distance) {
+                var state = net.minecraft.world.level.block.Blocks.OAK_LEAVES.defaultBlockState()
+                        .setValue(net.minecraft.world.level.block.LeavesBlock.DISTANCE, distance);
+                var tag = net.minecraft.nbt.NbtUtils.writeBlockState(state);
+                var values = new net.minecraft.nbt.ListTag();
+                values.add(tag);
+                var section = new CompoundTag();
+                section.put("palette", values);
+                var decoded = SectionPalettes.blocks(section);
+                tag.getCompound("Properties").putString("distance", "8");
+                if (decoded == null || decoded.get(0, 0, 0) != state) throw new AssertionError("Wrong variant " + state);
+            }
+        }
+    }
+
     private void verifyPalette(ServerLevel level) {
+        verifyOrderedFour();
         var ids = Block.BLOCK_STATE_REGISTRY;
         var air = net.minecraft.world.level.block.Blocks.AIR.defaultBlockState();
         var palette = new net.minecraft.world.level.chunk.PalettedContainer<>(

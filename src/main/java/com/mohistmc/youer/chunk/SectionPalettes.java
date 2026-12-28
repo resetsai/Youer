@@ -26,6 +26,11 @@ public final class SectionPalettes {
     private static final ThreadLocal<SectionPalettes> LOCAL = ThreadLocal.withInitial(SectionPalettes::new);
     private final CompoundTag[] names = new CompoundTag[SLOTS];
     private final BlockState[] states = new BlockState[SLOTS];
+    // Multiple property sets can share one block name. This bounded second
+    // level owns its canonical tags, never the NBT received by load events.
+    private record Decoded(CompoundTag tag, BlockState state) {}
+    private final java.util.HashMap<CompoundTag, Decoded> variants = new java.util.HashMap<>();
+
 
     private final BlockState[] encodedStates = new BlockState[SLOTS];
     private final CompoundTag[] encodedTags = new CompoundTag[SLOTS];
@@ -88,10 +93,21 @@ public final class SectionPalettes {
         int slot = (hash ^ (hash >>> 16)) & (SLOTS - 1);
         // No input NBT is retained: mod load events can mutate it after this method returns.
         if (names[slot] != null && names[slot].equals(entry)) return states[slot];
+        Decoded known = variants.get(entry);
+        if (known != null) {
+            names[slot] = known.tag();
+            states[slot] = known.state();
+            return known.state();
+        }
         BlockState state = BlockState.CODEC.parse(NbtOps.INSTANCE, entry).result().orElse(null);
         if (state != null) {
-            names[slot] = NbtUtils.writeBlockState(state);
-            states[slot] = state;
+            CompoundTag canonical = NbtUtils.writeBlockState(state);
+            if (canonical.equals(entry)) {
+                if (variants.size() >= 2048) variants.clear();
+                variants.put(canonical, new Decoded(canonical, state));
+                names[slot] = canonical;
+                states[slot] = state;
+            }
         }
         return state;
     }

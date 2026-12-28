@@ -43,7 +43,7 @@
      private static <T> DataResult<PalettedContainer<T>> unpack(
          IdMap<T> p_188068_, PalettedContainer.Strategy p_188069_, PalettedContainerRO.PackedData<T> p_238258_
      ) {
-@@ -231,27 +_,61 @@
+@@ -231,27 +_,98 @@
      public PalettedContainerRO.PackedData<T> pack(IdMap<T> p_188065_, PalettedContainer.Strategy p_188066_) {
 +        var saved = this.youer$packForSave(p_188065_, p_188066_);
 +        return new PalettedContainerRO.PackedData<>(saved.entries(),
@@ -53,6 +53,38 @@
 +    // The disk writer owns the returned array. The public stream API can wrap it
 +    // without an additional copy, and a direct NBT save does not need a stream.
 +    public record SavedPalette<T>(List<T> entries, @javax.annotation.Nullable long[] data) {}
++
++    // A disk-loaded four-bit section often still uses the on-disk ID order.
++    // Prove it from the packed nibbles, without trusting the palette size or
++    // unpacking 4096 integers. Unknown layouts fall through to the general path.
++    @javax.annotation.Nullable
++    private static <T> SavedPalette<T> youer$orderedFour(Data<T> data) {
++        long[] words = data.storage.getRaw();
++        if (words.length != 256 || (words[0] & 15L) != 0L) return null;
++        Palette<T> palette = data.palette;
++        int prefix = 1;
++        long check = -1L;
++        scan: for (long word : words) {
++            // If all set bits fit below the last fully seen power of two,
++            // each nibble refers to the verified prefix.
++            if ((word & check) == 0L) continue;
++            for (; word != 0L; word >>>= 4) {
++                int id = (int)word & 15;
++                if (id < prefix) continue;
++                if (id != prefix || id >= palette.getSize()) return null;
++                if (++prefix == 16) break scan;
++                check = (16L - Integer.highestOneBit(prefix)) * 0x1111111111111111L;
++            }
++        }
++        if (prefix == 1) return new SavedPalette<>(List.of(palette.valueFor(0)), null);
++        var entries = new java.util.ArrayList<T>(prefix);
++        for (int i = 0; i < prefix; ++i) {
++            T value = palette.valueFor(i);
++            for (int j = 0; j < i; ++j) if (entries.get(j) == value) return null;
++            entries.add(value);
++        }
++        return new SavedPalette<>(entries, words.clone());
++    }
 +
 +    public SavedPalette<T> youer$packForSave(IdMap<T> p_188065_, PalettedContainer.Strategy p_188066_) {
          this.acquire();
@@ -67,6 +99,11 @@
 +                return new SavedPalette<>(List.of(current.palette.valueFor(0)), null);
 +            }
 +            int bits = current.storage.getBits();
++            if (bits == 4 && p_188066_ == Strategy.SECTION_STATES && current.storage.getClass() == SimpleBitStorage.class
++                    && current.palette.getClass() == LinearPalette.class) {
++                var ordered = youer$orderedFour(current);
++                if (ordered != null) return ordered;
++            }
 +            HashMapPalette<T> hashmappalette = new HashMapPalette<>(p_188065_, bits, this.dummyPaletteResize);
              int i = p_188066_.size();
 -            int[] aint = new int[i];
