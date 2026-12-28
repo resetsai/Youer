@@ -37,8 +37,8 @@
 +            }
 +        }
 +        // The source tag remains visible to ChunkDataEvent.Load.
-+        SimpleBitStorage owned = com.mohistmc.youer.chunk.SectionPalettes.storage(raw, bits, strategy.size());
-+        return new PalettedContainer<>(ids, strategy, config, owned, entries);
++        long[] owned = raw.clone();
++        return new PalettedContainer<>(ids, strategy, config, new SimpleBitStorage(bits, strategy.size(), owned), entries);
 +    }
 +
      private static <T> DataResult<PalettedContainer<T>> unpack(

@@ -1558,15 +1558,14 @@ public final class ProbeMod {
             var first = list.getCompound(0).getCompound("block_states");
             var original = first.getLongArray("data");
             // Request a later section first, then re-read it. Never return the same live array twice.
-            var last = list.getCompound(5).getCompound("block_states").getLongArray("data");
-            var outOfOrder = SectionPalettes.storage(last, bits, 4096);
-            var duplicate = SectionPalettes.storage(last, bits, 4096);
-            if (outOfOrder.getRaw() == duplicate.getRaw() || last == outOfOrder.getRaw() || last == duplicate.getRaw()) {
+            var last = list.getCompound(5).getCompound("block_states");
+            var outOfOrder = SectionPalettes.blocks(last);
+            var duplicate = SectionPalettes.blocks(last);
+            outOfOrder.getAndSet(0, 0, 0, Block.BLOCK_STATE_REGISTRY.byId(1));
+            if (duplicate.get(0, 0, 0) != Block.BLOCK_STATE_REGISTRY.byId(0) || last.getLongArray("data")[0] != original[0]) {
                 throw new AssertionError("Prepared sections shared mutable arrays");
             }
-            outOfOrder.set(0, 1);
-            if (duplicate.get(0) != 0 || last[0] != original[0]) throw new AssertionError("Leaked live palette mutation");
-            long[] owned = SectionPalettes.storage(original, bits, 4096).getRaw();
+            long[] owned = original.clone();
             try (var nested = SectionPalettes.prepare(root.copy()).enter()) {
                 var other = nested.root().getList("sections", 10).getCompound(0).getCompound("block_states");
                 var decoded = SectionPalettes.blocks(other);
