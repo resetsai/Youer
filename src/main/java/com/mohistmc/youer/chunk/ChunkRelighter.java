@@ -36,7 +36,7 @@ public final class ChunkRelighter {
     private final Long ticket = ChunkTaskScheduler.getNextChunkRelightId();
     private final CompletableFuture<Result> completion = MoonriseBridge.future();
     // Populated only by explicit waiters while linked under the bridge monitor.
-    private ArrayList<CompletableFuture<Void>> waiters;
+    private ArrayList<LightWaiter> waiters;
     private Publication publication;
 
     // A native callback may join a sibling handle while the server is still
@@ -47,13 +47,34 @@ public final class ChunkRelighter {
         volatile boolean ready;
     }
 
-    private static final class NativeWaiter extends MoonriseBridge.ManagedFuture<Void> {
-        final Publication publication;
-        NativeWaiter(Publication publication) { this.publication = publication; }
+    // A queued block update and an explicit repair can overlap. Keep both
+    // outcomes on the same handle. An ordinary thenCombine stage would lose
+    // publishIfReady and could pump the successor inside a sibling callback.
+    public static final class LightWaiter extends MoonriseBridge.ManagedFuture<Void> {
+        private final Publication publication;
+        private Throwable updateFailure;
+        private volatile boolean updateReady;
+
+        private LightWaiter(Publication publication, boolean pendingUpdate) {
+            this.publication = publication;
+            this.updateReady = !pendingUpdate;
+        }
+
+        public void updateFinished(Throwable failure) {
+            updateFailure = failure;
+            updateReady = true;
+            // Do not run dependent actions while the update owns the radius.
+            if (publication.ready && !isDone()) CompletableFuture.runAsync(this::publishIfReady);
+        }
+
         @Override void publishIfReady() {
-            if (publication.ready) signal(this, publication.failure);
+            if (!publication.ready || !updateReady || isDone()) return;
+            Throwable failure = updateFailure == null ? publication.failure : updateFailure;
+            if (failure == null) complete(null);
+            else completeExceptionally(failure);
         }
     }
+
     private final Iterator<LinkedHashSet<ChunkPos>> groups;
     private final LongOpenHashSet targets;
     private final ArrayList<Held> held = new ArrayList<>(64);
@@ -128,11 +149,10 @@ public final class ChunkRelighter {
         return targets.contains(key);
     }
 
-    CompletableFuture<Void> waitForCompletion() {
-        // A mod may wait on an earlier handle from inside its own callback.
-        // World close must also reject every waiter before releasing any pins.
-        if (allowProto && publication == null) publication = new Publication();
-        var waiter = allowProto ? bridge.track(new NativeWaiter(publication)) : bridge.<Void>track();
+    LightWaiter waitForCompletion(boolean pendingUpdate) {
+        if (publication == null) publication = new Publication();
+        var waiter = new LightWaiter(publication, pendingUpdate);
+        bridge.track(waiter);
         if (!waiter.isDone()) {
             if (waiters == null) waiters = new ArrayList<>(2);
             waiters.add(waiter);
@@ -140,29 +160,18 @@ public final class ChunkRelighter {
         return waiter;
     }
 
-    private static void signal(CompletableFuture<Void> waiter, Throwable failure) {
-        if (failure == null) waiter.complete(null);
-        else waiter.completeExceptionally(failure);
-    }
-
     private void publishWaiters(Throwable failure) {
         if (waiters == null) return;
-        if (allowProto) {
-            publication.failure = failure;
-            publication.ready = true;
-        }
+        publication.failure = failure;
+        publication.ready = true;
         // A command waiter may synchronously join the command result and vice
-        // versa. Complete them independently, as for normal light tasks. Native
-        // position callbacks must see all of their publication handles ready.
-        // Sibling waiters can also join each other, so expose them independently
-        // before completing the first one inline. CompletableFuture elects a
-        // single completing thread even if a worker has already won.
+        // versa. Native callbacks must also see every finished sibling ready.
         for (int i = allowProto ? 1 : 0; i < waiters.size(); ++i) {
             var waiter = waiters.get(i);
-            if (!waiter.isDone()) CompletableFuture.runAsync(() -> signal(waiter, failure));
+            if (waiter.updateReady && !waiter.isDone()) CompletableFuture.runAsync(waiter::publishIfReady);
         }
         if (allowProto) {
-            for (var waiter : waiters) if (!waiter.isDone()) signal(waiter, failure);
+            for (var waiter : waiters) waiter.publishIfReady();
         }
         waiters = null;
     }

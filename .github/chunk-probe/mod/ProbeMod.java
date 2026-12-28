@@ -1104,12 +1104,53 @@ public final class ProbeMod {
         mark("REPAIR_GAP");
     }
 
+    private java.util.concurrent.CountDownLatch holdLightUpdate(ServerLevel level) {
+        var engine = level.getChunkSource().getLightEngine();
+        var lighting = ((ca.spottedleaf.moonrise.patches.starlight.light.StarLightLightingProvider)(Object)engine)
+                .starlight$getLightEngine();
+        var running = new java.util.concurrent.CompletableFuture<Void>();
+        var release = new java.util.concurrent.CountDownLatch(1);
+        lighting.getServerLightQueue().queueChunkLightTask(LATE_CHUNK, () -> {
+            running.complete(null);
+            try {
+                if (!release.await(10, java.util.concurrent.TimeUnit.SECONDS)) mark("FAIL combined lighting timeout");
+            } catch (InterruptedException stopped) {
+                Thread.currentThread().interrupt();
+                mark("FAIL combined lighting interrupted");
+            }
+            return false;
+        }, ca.spottedleaf.concurrentutil.util.Priority.NORMAL);
+        running.orTimeout(10, java.util.concurrent.TimeUnit.SECONDS).join();
+        return release;
+    }
+
+    private void verifyLaterUpdate(ServerLevel level) {
+        // Queue the normal task after the radius completes, before the server
+        // has published the result. A combined handle must still wait for it.
+        var engine = level.getChunkSource().getLightEngine();
+        var repair = ChunkRelighter.run(level, java.util.List.of(LATE_CHUNK), false);
+        crossLightRadius(level);
+        var release = holdLightUpdate(level);
+        var gate = engine.waitForPendingTasks(LATE_CHUNK.x, LATE_CHUNK.z);
+        try {
+            if (repair.orTimeout(5, java.util.concurrent.TimeUnit.SECONDS).join().chunks() != 1 || gate.isDone()) {
+                throw new AssertionError("Skipped normal update after repair");
+            }
+        } finally {
+            release.countDown();
+        }
+        gate.orTimeout(5, java.util.concurrent.TimeUnit.SECONDS).join();
+        mark("COMBINED_LIGHT");
+    }
+
     private void verifyNativeRepair(ServerLevel level) {
         var engine = level.getChunkSource().getLightEngine();
         var api = (ca.spottedleaf.moonrise.patches.starlight.light.StarLightLightingProvider)(Object)engine;
         var beside = new ChunkPos(LATE.east());
         var first = level.getChunk(LATE_CHUNK.x, LATE_CHUNK.z);
         var second = level.getChunk(beside.x, beside.z);
+        // Make both publication handles include a real unfinished update.
+        var release = holdLightUpdate(level);
         first.setLightCorrect(false);
         var callbacks = new java.util.ArrayList<ChunkPos>();
         int[] totals = { -1, -1 };
@@ -1144,6 +1185,7 @@ public final class ProbeMod {
                     if (level.getServer().isSameThread()) totals[1] = count;
                 })).orTimeout(5, java.util.concurrent.TimeUnit.SECONDS).join();
         var secondGate = engine.waitForPendingTasks(beside.x, beside.z);
+        release.countDown();
         if (queued != 1 || secondGate.isDone()) throw new AssertionError("Repair queue lost an overlapping request");
         secondGate.orTimeout(10, java.util.concurrent.TimeUnit.SECONDS).join();
         firstGate.orTimeout(5, java.util.concurrent.TimeUnit.SECONDS).join();
@@ -1167,6 +1209,7 @@ public final class ProbeMod {
         var fromResult = repair.thenRun(() -> gate.orTimeout(5, java.util.concurrent.TimeUnit.SECONDS).join());
         fromResult.orTimeout(8, java.util.concurrent.TimeUnit.SECONDS).join();
         fromGate.orTimeout(8, java.util.concurrent.TimeUnit.SECONDS).join();
+        verifyLaterUpdate(level);
         mark("NATIVE_LIGHT");
     }
 

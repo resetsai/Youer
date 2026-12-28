@@ -65,6 +65,10 @@ public final class MoonriseBridge {
     }
 
     public CompletableFuture<Void> waitForRepair(int x, int z) {
+        return waitForRepair(x, z, false);
+    }
+
+    public ChunkRelighter.LightWaiter waitForRepair(int x, int z, boolean pendingUpdate) {
         if (relighting == null) return null;
         long key = ChunkPos.asLong(x, z);
         synchronized (this) {
@@ -72,7 +76,7 @@ public final class MoonriseBridge {
             for (var job = relighting; job != null; job = job.nextJob) {
                 if (job.includes(key)) last = job;
             }
-            return last == null ? null : last.waitForCompletion();
+            return last == null ? null : last.waitForCompletion(pendingUpdate);
         }
     }
 

@@ -867,10 +867,12 @@ public final class StarLightInterface {
             final var bridge = ((ServerLevel)this.lightInterface.world).getChunkSource().youerRequests;
             final ServerChunkTasks task = this.chunkTasks.get(CoordinateUtils.getChunkKey(x, z));
             if (bridge.isClosed()) return bridge.track();
-            final var repair = bridge.waitForRepair(x, z);
-            if (task == null) {
-                return repair != null ? repair : java.util.concurrent.CompletableFuture.completedFuture(null);
+            final var repair = bridge.waitForRepair(x, z, task != null);
+            if (repair != null) {
+                if (task != null) task.queueOrRunTask(() -> repair.updateFinished(task.youer$failure));
+                return repair;
             }
+            if (task == null) return java.util.concurrent.CompletableFuture.completedFuture(null);
             final var result = bridge.<Void>track();
             if (result.isDone()) return result;
             task.queueOrRunTask(() -> {
@@ -882,7 +884,7 @@ public final class StarLightInterface {
                     else result.completeExceptionally(failure);
                 });
             });
-            return repair == null ? result : result.thenCombine(repair, (normal, relit) -> null);
+            return result;
         }
 
         // Block and sky updates can span an edge. On a concurrent save, write
