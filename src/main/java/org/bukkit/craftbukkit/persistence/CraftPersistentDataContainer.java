@@ -81,10 +81,15 @@ public class CraftPersistentDataContainer extends io.papermc.paper.persistence.P
         Preconditions.checkArgument(other != null, "The target container cannot be null");
 
         CraftPersistentDataContainer target = (CraftPersistentDataContainer) other;
-        if (replace) {
-            target.customDataTags.putAll(this.customDataTags);
-        } else {
-            this.customDataTags.forEach(target.customDataTags::putIfAbsent);
+        if (target == this) return;
+        for (Entry<String, Tag> entry : this.customDataTags.entrySet()) {
+            String key = entry.getKey();
+            Tag value = entry.getValue();
+            Tag old = target.customDataTags.get(key);
+            if (old == null || (replace && !old.equals(value))) {
+                // Use the dirty-aware path for chunks and detach mutable NBT.
+                target.put(key, value.copy());
+            }
         }
     }
 

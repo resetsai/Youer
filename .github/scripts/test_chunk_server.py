@@ -127,7 +127,7 @@ def boot(root, phase, port, releases, migrate=False):
             print(line[:300])
     events = [line.split("CHUNK_PROBE MOD ")[1].strip() for line in markers if "CHUNK_PROBE MOD " in line]
     required = {"INIT", "LOAD", "LIGHT", "TICKET", "SAVE", "UNLOAD", "PREGEN", "EXPIRE", "EARLY", "IO", "PALETTE", "SEEDS", "CLOSED", "RECOVERY", "LIST", "FORCE", "OWNERS", "SNAPSHOT", "LIGHT_COPIES", "PENDING_LIGHT", "DETACHED", "REENTRANT_SAVE", "TICKET_RECOVER", "FLUID", "DYNAMIC_SHAPE", "DETECTOR", "TICK_DRAWS", "ENTITY_LISTENERS", "BURST_RELEASED"}
-    if phase != "legacy" and (events.count("MACHINE") != 1
+    if phase != "legacy" and (events.count("MACHINE") != 1 or events.count("HOPPER") != 1
                               or output.count(f"CHUNK_PROBE MACHINE {phase}") != 1):
         print(output[-3800:])
         raise AssertionError("Machine lifecycle or Bukkit bridge incomplete")

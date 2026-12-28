@@ -145,7 +145,7 @@
                      setChanged(p_155579_, p_155580_, p_155581_);
                      return true;
                  }
-@@ -136,7 +_,209 @@
+@@ -136,7 +_,226 @@
          return true;
      }
  
@@ -199,6 +199,25 @@
 +        return false;
 +    }
 +
++    // Both successful callers explicitly mark their own inventory changed.
++    // Other machines touched from setItem must still receive their updates.
++    private static void youer$setHopperItem(Container target, int slot, ItemStack value) {
++        if (!(target instanceof BlockEntity owner)) {
++            target.setItem(slot, value);
++            return;
++        }
++        boolean previous = owner.youer$hopperWriting;
++        owner.youer$hopperWriting = true;
++        boolean applied = false;
++        try {
++            target.setItem(slot, value);
++            applied = true;
++        } finally {
++            owner.youer$hopperWriting = previous;
++            if (!applied) owner.setChanged();
++        }
++    }
++
 +    private static boolean hopperPull(final Level level, final Hopper hopper, final Container container, ItemStack origItemStack, final int i) {
 +        ItemStack movedItem = origItemStack;
 +        final int originalItemCount = origItemStack.getCount();
@@ -226,9 +245,7 @@
 +                origItemStack.setCount(originalItemCount - movedItemCount + remainingItemCount);
 +            }
 +
-+            ignoreTileUpdates = true;
-+            container.setItem(i, origItemStack);
-+            ignoreTileUpdates = false;
++            youer$setHopperItem(container, i, origItemStack);
 +            container.setChanged();
 +            return true;
 +        }
@@ -448,15 +465,17 @@
              boolean flag = false;
              boolean flag1 = p_59322_.isEmpty();
              if (itemstack.isEmpty()) {
-+                // Spigot start - SPIGOT-6693, InventorySubcontainer#setItem
-+                if (!p_59323_.isEmpty() && p_59323_.getCount() > p_59322_.getMaxStackSize()) {
-+                    p_59323_ = p_59323_.split(p_59322_.getMaxStackSize());
+-                p_59322_.setItem(p_59324_, p_59323_);
+-                p_59323_ = ItemStack.EMPTY;
++                int capacity = Math.min(p_59322_.getMaxStackSize(), p_59323_.getMaxStackSize());
++                if (capacity <= 0) return p_59323_;
++                if (p_59323_.getCount() > capacity) {
++                    youer$setHopperItem(p_59322_, p_59324_, p_59323_.copyWithCount(capacity));
++                    p_59323_.shrink(capacity);
++                } else {
++                    youer$setHopperItem(p_59322_, p_59324_, p_59323_);
++                    p_59323_ = ItemStack.EMPTY;
 +                }
-+                // Spigot end
-+                ignoreTileUpdates = true; // Paper - Perf: Optimize Hoppers
-                 p_59322_.setItem(p_59324_, p_59323_);
-+                ignoreTileUpdates = false; // Paper - Perf: Optimize Hoppers
-                 p_59323_ = ItemStack.EMPTY;
                  flag = true;
              } else if (canMergeItems(itemstack, p_59323_)) {
 -                int i = p_59323_.getMaxStackSize() - itemstack.getCount();

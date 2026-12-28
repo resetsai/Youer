@@ -580,7 +580,21 @@ public final class ProbeMod {
         }
         if (x == 228) return;
         chunk.setData(TOKEN, 92);
-        chunk.persistentDataContainer.set(COLD_KEY, org.bukkit.persistence.PersistentDataType.INTEGER, x);
+        var source = new org.bukkit.craftbukkit.persistence.CraftPersistentDataContainer(
+                new org.bukkit.craftbukkit.persistence.CraftPersistentDataTypeRegistry());
+        source.set(COLD_KEY, org.bukkit.persistence.PersistentDataType.INTEGER, x);
+        var target = chunk.persistentDataContainer;
+        if (target.dirty()) throw new AssertionError("Cold PDC was dirty before copy");
+        source.copyTo(target, x == 180);
+        if (!target.dirty()) throw new AssertionError("PDC copy did not flag the chunk");
+        var nested = new CompoundTag();
+        nested.putInt("value", 7);
+        source.put("youer_probe:nested", nested);
+        source.copyTo(target, true);
+        nested.putInt("value", 9);
+        if (((CompoundTag)target.getRaw().get("youer_probe:nested")).getInt("value") != 7) {
+            throw new AssertionError("PDC copy aliased a nested key");
+        }
         chunk.getAuxLightManager(chunk.getPos()).removeLightAt(pos);
         mark("COLD_EDIT");
     }

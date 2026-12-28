@@ -35,7 +35,7 @@
 +    private static final CraftPersistentDataTypeRegistry DATA_TYPE_REGISTRY = new CraftPersistentDataTypeRegistry();
 +    public CraftPersistentDataContainer persistentDataContainer;
 +    // CraftBukkit end
-+    static boolean ignoreTileUpdates; // Paper - Perf: Optimize Hoppers
++    boolean youer$hopperWriting;
  
      public BlockEntity(BlockEntityType<?> p_155228_, BlockPos p_155229_, BlockState p_155230_) {
          this.type = p_155228_;
@@ -109,7 +109,7 @@
  
      public void setChanged() {
          if (this.level != null) {
-+            if (ignoreTileUpdates) return; // Paper - Perf: Optimize Hoppers
++            if (this.youer$hopperWriting) return;
              setChanged(this.level, this.worldPosition, this.blockState);
          }
      }

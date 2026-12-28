@@ -103,6 +103,40 @@ final class MachineTest {
         check(cache.getCapability() == machine.items, "stale capability");
     }
 
+    private void checkHopper(ServerLevel level) {
+        var limited = new net.minecraft.world.SimpleContainer(1) {
+            @Override public int getMaxStackSize() { return 3; }
+        };
+        var rest = net.minecraft.world.level.block.entity.HopperBlockEntity.addItem(
+                null, limited, new ItemStack(Items.EMERALD, 9), null);
+        check(rest.getCount() == 6 && limited.getItem(0).getCount() == 3, "hopper lost stack remainder");
+
+        var chunk = level.getChunk(X, Z);
+        var fault = new IllegalStateException("synthetic setItem failure");
+        var hopper = new net.minecraft.world.level.block.entity.HopperBlockEntity(
+                POS.above(), net.minecraft.world.level.block.Blocks.HOPPER.defaultBlockState()) {
+            @Override public void setItem(int slot, ItemStack value) {
+                machine.setChanged();
+                check(chunk.isUnsaved(), "hopper suppressed unrelated machine");
+                throw fault;
+            }
+        };
+        chunk.setUnsaved(false);
+        try {
+            net.minecraft.world.level.block.entity.HopperBlockEntity.addItem(
+                    null, hopper, new ItemStack(Items.EMERALD), null);
+            throw new AssertionError("Missing setItem failure");
+        } catch (IllegalStateException expected) {
+            if (expected != fault) throw expected;
+        } finally {
+            chunk.setUnsaved(true);
+        }
+        chunk.setUnsaved(false);
+        machine.setChanged();
+        check(chunk.isUnsaved(), "hopper suppressed updates after throw");
+        System.out.println("CHUNK_PROBE MOD HOPPER");
+    }
+
     private void tick(LevelTickEvent.Post event) {
         if (!(event.getLevel() instanceof ServerLevel level) || !level.dimension().equals(Level.OVERWORLD)) return;
         String step = System.getProperty(STEP);
@@ -127,6 +161,7 @@ final class MachineTest {
             case "warm" -> {
                 if (machine.ticks < 2) return;
                 check(cache.getCapability() == machine.items, "wrong initial handler");
+                checkHopper(level);
                 System.setProperty(STEP, "plugin");
             }
             case "edited" -> {
