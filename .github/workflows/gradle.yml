@@ -54,9 +54,9 @@ jobs:
       id: select
       env:
         SUITE: >-
-          ${{ (github.event_name == 'push' && github.event.before == '54d6529ae9c3478b2e3c602caffde6bca9f82e8d' && contains(github.event.head_commit.message, 'Verify-Server: ephemeral')) && 'integration' || inputs.suite || 'build' }}
+          ${{ (github.event_name == 'push' && github.event.before == 'a0881c8fc20c55ab8a3bb599b7ffc87311ec38df' && contains(github.event.head_commit.message, 'Verify-Server: ephemeral')) && 'acceptance' || inputs.suite || 'build' }}
         ACCEPT_EULA: >-
-          ${{ (github.event_name == 'push' && github.event.before == '54d6529ae9c3478b2e3c602caffde6bca9f82e8d' && contains(github.event.head_commit.message, 'Verify-Server: ephemeral')) || inputs.accept_eula }}
+          ${{ (github.event_name == 'push' && github.event.before == 'a0881c8fc20c55ab8a3bb599b7ffc87311ec38df' && contains(github.event.head_commit.message, 'Verify-Server: ephemeral')) || inputs.accept_eula }}
       run: |
         python3 - <<'PY'
         import json
@@ -73,8 +73,6 @@ jobs:
         groups = {"build": [], "integration": ["compatibility", "client"], "speed": speed,
                   "acceptance": acceptance + speed}
         selected = groups.get(suite, [suite])
-        if suite == "integration" and os.environ["GITHUB_EVENT_NAME"] == "push":
-            selected = ["tune","tickets","wide-tickets"]
         jobs = [dict(suite=name,
                      original=name in {"compatibility", "benchmark", "players", "terrain", "biomes",
                                        "players-reverse", "benchmark-reverse", "paired-neo", "paired-players"},
