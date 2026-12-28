@@ -316,7 +316,7 @@
          } else {
              BlockState blockstate1 = p_156374_.getBlockState();
              if (blockstate != blockstate1) {
-@@ -403,7 +_,18 @@
+@@ -403,7 +_,19 @@
              BlockEntity blockentity = this.blockEntities.put(blockpos.immutable(), p_156374_);
 +            this.youer$editPending(blockpos);
 +            this.youer$discardUnread(blockpos);
@@ -327,6 +327,7 @@
 +            }
 +            // Youer start - keep the per-chunk block entity counters in sync
 +            if (blockentity != p_156374_) {
++                if (this.youer$unloadCallbacks) this.setUnsaved(true);
 +                if (blockentity != null) {
 +                    this.youer$countBlockEntity(blockentity, -1);
 +                }
@@ -364,15 +365,16 @@
 +            }
              CompoundTag compoundtag = this.pendingBlockEntities.get(p_62932_);
              if (compoundtag != null) {
-@@ -430,12 +_,17 @@
+@@ -430,12 +_,18 @@
      public void removeBlockEntity(BlockPos p_62919_) {
 +        this.youer$editPending(p_62919_);
 +        this.youer$discardUnread(p_62919_);
-+        if (!this.pendingBlockEntities.isEmpty()) this.pendingBlockEntities.remove(p_62919_);
++        if (!this.pendingBlockEntities.isEmpty() && this.pendingBlockEntities.remove(p_62919_) != null) this.setUnsaved(true);
 -        if (this.isInLevel()) {
-+        if (this.isInLevel() || this.postLoad != null) {
++        if (this.isInLevel() || this.postLoad != null || this.youer$unloadCallbacks) {
              BlockEntity blockentity = this.blockEntities.remove(p_62919_);
              if (blockentity != null) {
++                this.setUnsaved(true);
                  if (this.level instanceof ServerLevel serverlevel) {
                      this.removeGameEventListener(blockentity, serverlevel);
                  }
@@ -550,10 +552,11 @@
      }
  
      @Override
-@@ -604,13 +_,22 @@
+@@ -604,13 +_,23 @@
      }
  
 +    public boolean youer$unloadPrepared;
++    public boolean youer$unloadCallbacks;
 +
      public void clearAllBlockEntities() {
 +        if (!this.youer$unloadPrepared) this.blockEntities.values().forEach(BlockEntity::onChunkUnloaded);

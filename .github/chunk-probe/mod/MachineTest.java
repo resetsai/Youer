@@ -50,6 +50,7 @@ final class MachineTest {
                 Capabilities.ItemHandler.BLOCK, TYPE.get(), (machine, side) -> handler(machine)));
         NeoForge.EVENT_BUS.addListener(new MachineTest()::tick);
         NeoForge.EVENT_BUS.addListener(MachineTest::onSave);
+        NeoForge.EVENT_BUS.addListener(MachineTest::onUnload);
     }
 
     private static final class MachineBlock extends Block implements EntityBlock {
@@ -359,7 +360,28 @@ final class MachineTest {
         return POS.offset(id + 3, 0, 0);
     }
 
+    private static int removals;
+
+    private static void onUnload(net.neoforged.neoforge.event.level.ChunkEvent.Unload event) {
+        if (!WRITE || !(event.getChunk() instanceof net.minecraft.world.level.chunk.LevelChunk chunk)
+                || chunk.getPos().x != X || chunk.getPos().z != Z) return;
+        int index = removals++;
+        BlockPos pos = fixture(6 + index);
+        var entity = (Machine)chunk.getBlockEntity(pos);
+        check(index < 2 && entity != null && entity.energy == 617 + index, "missing outgoing fixture " + index);
+        chunk.removeBlockEntity(pos);
+        check(entity.isRemoved() && chunk.getBlockEntity(pos) == null && chunk.isUnsaved(), "ignored removal " + index);
+        System.out.println("CHUNK_PROBE MOD UNLOAD_REMOVAL_" + index);
+    }
+
     private static void createFixtures(ServerLevel level) {
+        for (int i = 0; i < 2; ++i) {
+            BlockPos pos = fixture(6 + i);
+            level.setBlock(pos, block.get().defaultBlockState(), 18);
+            var machine = (Machine)level.getBlockEntity(pos);
+            machine.energy = 617 + i;
+            machine.setChanged();
+        }
         for (int i = 0; i < 6; ++i) {
             BlockPos pos = fixture(i);
             level.setBlock(pos, block.get().defaultBlockState(), 18);
@@ -479,6 +501,8 @@ final class MachineTest {
                     check(machine.energy == 259 && machine.scheduled == 1, "shutdown state " + machine.energy + "/" + machine.scheduled);
                     verify();
                     checkRecovery(level);
+                    check(level.getChunk(X, Z).getBlockEntity(fixture(6)) == null
+                            && level.getChunk(X, Z).getBlockEntity(fixture(7)) == null, "removed machine survived restart");
                     check(machine.getData(ProbeMod.MUTABLE).getInt("payload") == 294,
                             "previously unreadable attachment missing after restart");
                     System.out.println("CHUNK_PROBE MOD MACHINE_RESTART");
@@ -522,6 +546,7 @@ final class MachineTest {
                 if (WRITE) {
                     check(!machine.hasData(ProbeMod.MUTABLE), "rejected decoder leaked a value");
                     checkFailedDecoders(level);
+                    check(removals == 1 && level.getChunk(X, Z).getBlockEntity(fixture(6)) == null, "machine survived unload");
                     machine.getData(ProbeMod.MUTABLE).putInt("payload", -294);
                     machine.setChanged();
                 } else check(machine.getData(ProbeMod.MUTABLE).getInt("payload") == 294,

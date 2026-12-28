@@ -324,14 +324,7 @@ public final class ChunkHolderManager {
             for (int i = 0, len = holders.size(); i < len; ++i) {
                 final NewChunkHolder holder = holders.get(i);
                 if (holder.getCurrentChunk() instanceof LevelChunk levelChunk) {
-                    try {
-                        PlatformHooks.get().chunkUnloadFromWorld(levelChunk);
-                    } catch (final RuntimeException failure) {
-                        incomplete = true;
-                        LOGGER.error("Chunk unload listener failed at {} in '{}', continuing shutdown save",
-                                levelChunk.getPos(), WorldUtil.getWorldName(this.world), failure);
-                    }
-                    if (!this.world.youer$prepareUnload(levelChunk)) incomplete = true;
+                    if (!holder.youer$finishBlockEntities(levelChunk)) incomplete = true;
                 }
             }
         }

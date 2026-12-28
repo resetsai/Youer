@@ -154,6 +154,8 @@ def boot(root, phase, port, releases, migrate=False):
     if phase == "write":
         required |= {"WATCH", "UNLIT", "CLOSED_LOADS", "REPAIR", "CANCEL", "NATIVE_LIGHT", "REPAIR_GAP", "DRAIN_REPAIRS", "EDITED", "LOGIN_DENY", "LOGIN_ALLOW", "PLAYER_DENY", "PLAYER_ALLOW", "PLAYER_CHANGED"}
         required |= {"EDGE_SEEDED", "EDGE_VALUES", "COLD_PARTIAL", "LIGHT_ATTACH", "EMPTY_FORCE", "ACTIVATION_DISTANCE"}
+        if any(events.count(f"UNLOAD_REMOVAL_{i}") != 1 for i in range(2)):
+            failures.append("Expected block entity removals at unload and shutdown")
         if events.count("COLD_EDIT") != 2 or events.count("COLD_SAVE") != 2:
             failures.append("Unexpected cold read/write callbacks")
     if phase == "read":

@@ -942,6 +942,29 @@ public final class NewChunkHolder {
         return chunk instanceof ImposterProtoChunk view ? view.getWrapped() : chunk;
     }
 
+    // Both shutdown and ordinary unload must accept explicit removals until
+    // callbacks return, without registering new tickers on a detached chunk.
+    final boolean youer$finishBlockEntities(final LevelChunk levelChunk) {
+        final PlatformHooks hooks = PlatformHooks.get();
+        final LevelChunk previous = hooks.getCurrentlyLoadingChunk(this.vanillaChunkHolder);
+        hooks.setCurrentlyLoading(this.vanillaChunkHolder, levelChunk);
+        levelChunk.youer$unloadCallbacks = true;
+        try {
+            boolean complete = true;
+            try {
+                hooks.chunkUnloadFromWorld(levelChunk);
+            } catch (final RuntimeException failure) {
+                complete = false;
+                LOGGER.error("Chunk unload listener failed at {} in '{}', continuing save",
+                        levelChunk.getPos(), WorldUtil.getWorldName(this.world), failure);
+            }
+            return this.world.youer$prepareUnload(levelChunk) && complete;
+        } finally {
+            levelChunk.youer$unloadCallbacks = false;
+            hooks.setCurrentlyLoading(this.vanillaChunkHolder, previous);
+        }
+    }
+
     private void finishUnload(final UnloadState state) {
         final ChunkAccess chunk = state.chunk();
         final ChunkEntitySlices entityChunk = state.entityChunk();
@@ -954,22 +977,7 @@ public final class NewChunkHolder {
         if (chunk != null) {
             if (chunk instanceof LevelChunk levelChunk) {
                 levelChunk.setLoaded(false);
-                // Stage one detached the chunk. A block entity calling setChanged()
-                // must still find this exact owner without starting a recursive load.
-                final PlatformHooks hooks = PlatformHooks.get();
-                final LevelChunk previous = hooks.getCurrentlyLoadingChunk(this.vanillaChunkHolder);
-                hooks.setCurrentlyLoading(this.vanillaChunkHolder, levelChunk);
-                try {
-                    try {
-                        hooks.chunkUnloadFromWorld(levelChunk);
-                    } catch (final RuntimeException failure) {
-                        LOGGER.error("Chunk unload listener failed at {} in '{}', continuing save",
-                                levelChunk.getPos(), WorldUtil.getWorldName(this.world), failure);
-                    }
-                    this.world.youer$prepareUnload(levelChunk);
-                } finally {
-                    hooks.setCurrentlyLoading(this.vanillaChunkHolder, previous);
-                }
+                this.youer$finishBlockEntities(levelChunk);
             }
 
             if (!shouldLevelChunkNotSave) {
