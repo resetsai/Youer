@@ -72,9 +72,10 @@ def install(root, flavor, driver, args):
         shutil.copyfile(jar, root / "server.jar")
     binary = root / ("installer.jar" if flavor == "neoforge" else "server.jar")
     digest = hashlib.sha256(binary.read_bytes()).hexdigest()
-    folder, fixture = ("plugins", "BukkitBenchmark.jar") if driver == "bukkit" else ("mods", "NeoBenchmark.jar")
-    (root / folder).mkdir(exist_ok=True)
-    shutil.copyfile(args.fixtures / fixture, root / folder / fixture)
+    if driver is not None:
+        folder, fixture = ("plugins", "BukkitBenchmark.jar") if driver == "bukkit" else ("mods", "NeoBenchmark.jar")
+        (root / folder).mkdir(exist_ok=True)
+        shutil.copyfile(args.fixtures / fixture, root / folder / fixture)
     write(root, "eula.txt", "eula=true\n")
     write(root, "hosts", f"127.0.0.1 localhost {socket.gethostname()}\n::1 localhost\n")
     write(root, "server.properties", """server-ip=127.0.0.1
@@ -288,7 +289,7 @@ def run(root, launch, flavor, phase, args, settings=(), terrain=False, clients=N
             print(line[:300])
     completed = f"TERRAIN PASS {phase}" in output if terrain else rows and rows[-1]["kind"] == "done"
     if clients is not None:
-        completed = "PLAYER_BENCH PASS" in output and client_failure is None
+        completed = clients.success_marker in output and client_failure is None
     if (process.returncode or not completed
             or (flavor == "youer" and ENABLED not in output)
             or any(error in output for error in ("Exception stopping the server", "Failed to save chunk", "Incomplete region flush",

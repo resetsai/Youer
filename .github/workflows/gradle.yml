@@ -94,6 +94,17 @@ jobs:
     - name: Check packaged server for reporting integrations
       run: python3 .github/scripts/check_server_reporting.py projects/youer/build/libs/*-server.jar
 
+    - name: Check a modded NeoForge desktop client and both servers on loopback
+      if: >-
+        github.event_name == 'push' && contains(github.event.head_commit.message, 'Client-Server: ephemeral')
+      timeout-minutes: 50
+      run: |
+        work="$RUNNER_TEMP/neoclient"
+        python3 -u .github/scripts/check_modded_client.py --accept-eula --work "$work" --youer projects/youer/build/libs/*-server.jar
+        # The privileged part only creates the empty network and enables lo.
+        sudo -n unshare --net -- sh -ec 'ip link set lo up; exec runuser -u "$SUDO_USER" -- "$@"' sh \
+          env "PATH=$PATH" python3 -u .github/scripts/check_modded_client.py --accept-eula --work "$work"
+
     - name: Fetch the unmodified Youer baseline (bd845b6c)
       if: >-
         inputs.players || (github.event_name == 'push' && contains(github.event.head_commit.message, 'Player-Server: ephemeral')) ||

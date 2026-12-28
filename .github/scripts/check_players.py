@@ -27,23 +27,9 @@ PER_CLIENT = 256
 SERVERS = {"bukkit": ("original", "youer", "paper", "purpur"), "neo": ("original", "neoforge", "youer")}
 
 
-class Clients:
-    def __init__(self, root, dense, soak_minutes=0):
-        self.soak_minutes = soak_minutes
-        self.root, self.dense = root, dense
-        self.token = uuid.uuid4().hex
-        self.sockets = [None] * CLIENTS
-        self.barriers = {name: [threading.Event() for _ in range(CLIENTS)]
-                         for name in ("ready", "paused", "away", "returned", "done")}
-        self.progress = [None] * CLIENTS
-        self.move = threading.Event()
-        self.stop = threading.Event()
-        self.results = []
-        with socket.socket() as sock:
-            sock.bind(("127.0.0.1", 0))
-            self.port = sock.getsockname()[1]
-        write(root, "bukkit.yml", "settings:\n  allow-end: false\n  connection-throttle: -1\n")
-        write(root, "server.properties", """server-ip=127.0.0.1
+def configure_loopback(root, port):
+    write(root, "bukkit.yml", "settings:\n  allow-end: false\n  connection-throttle: -1\n")
+    write(root, "server.properties", """server-ip=127.0.0.1
 server-port=%d
 network-compression-threshold=-1
 online-mode=false
@@ -65,7 +51,27 @@ spawn-npcs=false
 allow-flight=true
 sync-chunk-writes=true
 max-tick-time=90000
-""" % self.port)
+""" % port)
+
+
+class Clients:
+    success_marker = "PLAYER_BENCH PASS"
+
+    def __init__(self, root, dense, soak_minutes=0):
+        self.soak_minutes = soak_minutes
+        self.root, self.dense = root, dense
+        self.token = uuid.uuid4().hex
+        self.sockets = [None] * CLIENTS
+        self.barriers = {name: [threading.Event() for _ in range(CLIENTS)]
+                         for name in ("ready", "paused", "away", "returned", "done")}
+        self.progress = [None] * CLIENTS
+        self.move = threading.Event()
+        self.stop = threading.Event()
+        self.results = []
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            self.port = sock.getsockname()[1]
+        configure_loopback(root, self.port)
 
     @staticmethod
     def expected_view(center_x, center_z):

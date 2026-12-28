@@ -1,0 +1,33 @@
+// Isolated development client based on the official 1.21.1 ModDevGradle MDK.
+plugins {
+    id 'java'
+    id 'net.neoforged.moddev' version '2.0.152'
+}
+
+java.toolchain.languageVersion = JavaLanguageVersion.of(21)
+def port = providers.gradleProperty('probePort').get().toInteger()
+if (port < 1 || port > 65535) throw new GradleException('Invalid loopback port')
+
+dependencies {
+    runtimeOnly fileTree(dir: 'libs', include: ['*.jar'])
+}
+
+neoForge {
+    version = '21.1.269'
+    mods {
+        youer_client_probe {
+            sourceSet sourceSets.main
+        }
+    }
+    runs {
+        client {
+            client()
+            gameDirectory = project.file('run')
+            programArguments.addAll '--quickPlayMultiplayer', "127.0.0.1:${port}".toString(), '--width', '640', '--height', '360'
+            jvmArgument '-Xmx2G'
+            systemProperty 'probe.port', port.toString()
+            systemProperty 'jdk.net.hosts.file', project.file('hosts').absolutePath
+            systemProperty 'java.net.preferIPv4Stack', 'true'
+        }
+    }
+}
