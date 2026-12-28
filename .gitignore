@@ -35,6 +35,12 @@ tests/src/generated/resources/.cache/
 # FML changelog
 changelog.txt
 *.py
+!/.github/scripts/*.py
+__pycache__/
+/*-results.json
+/players-profile.json
+/terrain-results/
+/biome-results/
 *.7z
 /logs/
 

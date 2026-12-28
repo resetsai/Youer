@@ -11,6 +11,7 @@ on:
           - build
           - acceptance
           - integration
+          - speed
           - compatibility
           - benchmark
           - benchmark-reverse
@@ -53,9 +54,9 @@ jobs:
       id: select
       env:
         SUITE: >-
-          ${{ (github.event_name == 'push' && github.event.before == '3a8eede651673e8cd3cf9b5ad917c76b0f4e97f8' && contains(github.event.head_commit.message, 'Verify-Server: ephemeral')) && 'integration' || inputs.suite || 'build' }}
+          ${{ (github.event_name == 'push' && github.event.before == '8f538804e17150a8b9298cbe1f17a276dca6286d' && contains(github.event.head_commit.message, 'Verify-Server: ephemeral')) && 'speed' || inputs.suite || 'build' }}
         ACCEPT_EULA: >-
-          ${{ (github.event_name == 'push' && github.event.before == '3a8eede651673e8cd3cf9b5ad917c76b0f4e97f8' && contains(github.event.head_commit.message, 'Verify-Server: ephemeral')) || inputs.accept_eula }}
+          ${{ (github.event_name == 'push' && github.event.before == '8f538804e17150a8b9298cbe1f17a276dca6286d' && contains(github.event.head_commit.message, 'Verify-Server: ephemeral')) || inputs.accept_eula }}
       run: |
         python3 - <<'PY'
         import json
@@ -64,18 +65,18 @@ jobs:
         suite = os.environ["SUITE"]
         acceptance = ["compatibility", "benchmark", "benchmark-reverse", "players", "players-reverse",
                       "terrain", "biomes", "client", "stream", "soak"]
+        speed = ["paired-bukkit", "paired-neo", "paired-players"]
         if suite != "build" and os.environ["ACCEPT_EULA"] != "true":
             raise SystemExit("Server checks require explicit acceptance of https://aka.ms/MinecraftEULA")
-        if suite not in acceptance + ["build", "acceptance", "integration", "tickets", "wide-tickets", "profile", "tune"]:
+        if suite not in acceptance + ["build", "acceptance", "integration", "speed", "tickets", "wide-tickets", "profile", "tune"]:
             raise SystemExit("Unknown test suite")
-        groups = {"build": [], "integration": ["compatibility", "client"], "acceptance": acceptance}
+        groups = {"build": [], "integration": ["compatibility", "client"], "speed": speed,
+                  "acceptance": acceptance + speed}
         selected = groups.get(suite, [suite])
-        if suite == "integration" and os.environ["GITHUB_EVENT_NAME"] == "push":
-            selected = ["compatibility","terrain","biomes","pair-generation"]
         jobs = [dict(suite=name,
                      original=name in {"compatibility", "benchmark", "players", "terrain", "biomes",
-                                       "players-reverse", "benchmark-reverse"},
-                     fixed=name in {"benchmark", "benchmark-reverse", "tickets", "wide-tickets"})
+                                       "players-reverse", "benchmark-reverse", "paired-neo", "paired-players"},
+                     fixed=name in {"benchmark", "benchmark-reverse", "tickets", "wide-tickets", "paired-bukkit"})
                 for name in selected]
         with open(os.environ["GITHUB_OUTPUT"], "a") as out:
             print("suites=" + json.dumps(jobs), file=out)
@@ -333,24 +334,16 @@ jobs:
           --youer projects/youer/build/libs/*-server.jar --fixtures projects/youer/build/benchmark \
           --tune --drivers bukkit neo --support --rounds 5 --side 10
 
-    - name: Fetch pinned Youer control 3a8eede6
-      if: matrix.suite == 'pair-generation'
-      uses: actions/download-artifact@v5
-      with:
-        name: Youer-1.21.1-server
-        github-token: ${{ github.token }}
-        run-id: 52304597250
-        path: ${{ runner.temp }}/control
-
-    - name: Compare generation on alternating JVMs
-      if: matrix.suite == 'pair-generation'
+    - name: Measure gains over the classic scheduler in alternating JVM order
+      if: startsWith(matrix.suite, 'paired-')
+      timeout-minutes: 195
       env:
-        CONTROL_SHA: 3a8eede651673e8cd3cf9b5ad917c76b0f4e97f8
-      timeout-minutes: 115
+        CHECK: ${{ matrix.suite }}
+        BASELINE: ${{ matrix.fixed && 'fixed' || 'original' }}
       run: |
-        python3 -u .github/scripts/benchmark_chunks.py --drivers neo --servers youer --support --generation --side 10 --rounds 7 --accept-eula \
+        python3 -u .github/scripts/compare_revisions.py --accept-eula --driver "${CHECK#paired-}" \
           --youer projects/youer/build/libs/*-server.jar --fixtures projects/youer/build/benchmark \
-          --control "$RUNNER_TEMP/control" --pairs 6
+          --baseline "$RUNNER_TEMP/$BASELINE" --pairs 8
 
     - name: Preserve workload measurements
       if: always() && matrix.suite != 'compatibility' && matrix.suite != 'client'
@@ -359,6 +352,7 @@ jobs:
         name: chunk-${{ matrix.suite }}
         if-no-files-found: error
         path: |
+          paired-results.json
           benchmark-results.json
           players-results.json
           stream-results.json
