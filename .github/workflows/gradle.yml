@@ -230,6 +230,16 @@ jobs:
           --youer projects/youer/build/libs/*-server.jar --fixtures projects/youer/build/benchmark \
           --original "$RUNNER_TEMP/original" --reverse
 
+    - name: Exercise repeated mixed-server unloads and verify persisted chunks after restart
+      if: >-
+        github.event_name == 'push' && contains(github.event.head_commit.message, 'Soak-Server: ephemeral')
+      timeout-minutes: 105
+      run: |
+        ./gradlew --no-configuration-cache -I .github/chunk-probe/probe.gradle :youer:chunkBenchmarkJar
+        python3 -u .github/scripts/check_players.py --accept-eula --soak-minutes 2 \
+          --youer projects/youer/build/libs/*-server.jar --fixtures projects/youer/build/benchmark \
+          --layout spread --servers youer --drivers bukkit
+
     - name: Preserve player samples
       if: always() && hashFiles('players-results.json') != ''
       uses: actions/upload-artifact@v6

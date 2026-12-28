@@ -10,6 +10,11 @@ import org.bukkit.plugin.java.JavaPlugin;
 public final class BukkitBenchmark extends JavaPlugin {
     @Override public void onEnable() {
         World world = Bukkit.getWorlds().get(0);
+        if ("verify".equals(System.getProperty("bench.phase"))) {
+            var verifier = new SoakChunks(this, world, true);
+            Bukkit.getScheduler().runTaskTimer(this, verifier::verifyTick, 40, 1);
+            return;
+        }
         if ("stream".equals(System.getProperty("bench.phase"))) {
             StreamWorkload workload = new StreamWorkload(this, world);
             Bukkit.getPluginManager().registerEvents(workload, this);
@@ -17,6 +22,7 @@ public final class BukkitBenchmark extends JavaPlugin {
             return;
         }
         if (Boolean.getBoolean("bench.players")) {
+            var soak = PlayerWorkload.SOAK_MINUTES == 0 ? null : new SoakChunks(this, world, false);
             PlayerWorkload workload = new PlayerWorkload() {
                 private final org.bukkit.entity.Player[] players = new org.bukkit.entity.Player[CLIENTS];
                 private final org.bukkit.Location check = new org.bukkit.Location(world, 0, 0, 0);
@@ -47,6 +53,7 @@ public final class BukkitBenchmark extends JavaPlugin {
                     return check.getZ() == z && check.getY() == -60 ? check.getX() : Double.NaN;
                 }
                 @Override protected long[] tickTimes() { return Bukkit.getServer().getTickTimes(); }
+                @Override protected boolean background(boolean drain) throws Exception { return soak.tick(drain); }
                 @Override protected void stop() { Bukkit.shutdown(); }
             };
             Bukkit.getScheduler().runTaskTimer(this, workload::tick, 1, 1);

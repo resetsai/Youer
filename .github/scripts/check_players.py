@@ -16,7 +16,8 @@ import threading
 import time
 import uuid
 
-from benchmark_chunks import install, run, profile, worker_settings
+from benchmark_chunks import install, run, profile, worker_settings, parse
+from server_artifacts import install_releases, install_biomes
 from benchmark_cpu import cpu_capacity
 from chunk_client import read_int, session
 from test_chunk_server import write
@@ -27,7 +28,8 @@ SERVERS = {"bukkit": ("original", "youer", "paper", "purpur"), "neo": ("original
 
 
 class Clients:
-    def __init__(self, root, dense):
+    def __init__(self, root, dense, soak_minutes=0):
+        self.soak_minutes = soak_minutes
         self.root, self.dense = root, dense
         self.token = uuid.uuid4().hex
         self.sockets = [None] * CLIENTS
@@ -243,7 +245,7 @@ max-tick-time=90000
             self.stands[uuid.UUID(identity).bytes] = (int(group), (float(x), float(z)))
         if len(self.stands) != CLIENTS * PER_CLIENT:
             raise ValueError(f"Bad stand count {len(self.stands)}")
-        deadline = time.monotonic() + 160
+        deadline = time.monotonic() + 160 + self.soak_minutes * 75
         with ThreadPoolExecutor(max_workers=CLIENTS) as pool:
             clients = []
             armed = set()
@@ -252,8 +254,13 @@ max-tick-time=90000
                     clients.append(pool.submit(self.serve, index))
                     time.sleep(0.25)
                 started = time.monotonic()
+                offset = 0
+                buffered = b""
                 while time.monotonic() < deadline:
-                    data = log.read_bytes()
+                    with log.open("rb") as stream:
+                        stream.seek(offset)
+                        data = buffered + stream.read()
+                        offset = stream.tell()
                     if b"PLAYER_BENCH PASS" in data:
                         break
                     if process.poll() is not None or b"PLAYER_BENCH FAIL" in data:
@@ -270,6 +277,7 @@ max-tick-time=90000
                         raise TimeoutError(f"Initial pairing stalled {self.progress}")
                     if b"PLAYER_BENCH MOVE" in data:
                         self.move.set()
+                    buffered = data[-48:]
                     time.sleep(0.05)
                 else:
                     raise TimeoutError(f"Client scenario stalled {armed} {self.progress}")
@@ -287,7 +295,7 @@ max-tick-time=90000
             self.results = [request.result() for request in clients]
 
 
-def summarize(output, clients):
+def summarize(output, clients, soak_minutes=0):
     samples = []
     for line in output.splitlines():
         if "PLAYER_BENCH sample " not in line:
@@ -298,11 +306,13 @@ def summarize(output, clients):
             row[key] = value if key == "phase" else float(value)
         samples.append(row)
     summary = {}
-    if len(clients) != CLIENTS or len(samples) != 8:
+    moving = soak_minutes * 12 if soak_minutes else 4
+    if len(clients) != CLIENTS or len(samples) != 4 + moving:
         raise AssertionError(f"Bad sample count: {len(clients)} clients, {len(samples)} windows")
     for phase in ("stationary", "moving"):
         rows = [r for r in samples if r["phase"] == phase]
-        if [r["window"] for r in rows] != [1, 2, 3, 4] or any(r["ticks"] != 100 for r in rows):
+        expected = 4 if phase == "stationary" else moving
+        if [r["window"] for r in rows] != list(range(1, expected + 1)) or any(r["ticks"] != 100 for r in rows):
             raise AssertionError("Missing or repeated windows")
         summary[phase] = {key: round(statistics.median(r[key] for r in rows), 4)
                           for key in ("p50_ms", "p95_ms", "p99_ms", "gap95_ms", "cpu_ms_tick", "main_ms_tick", "main_bytes_tick")}
@@ -314,6 +324,14 @@ def summarize(output, clients):
                                                                      and 286 <= r["moves"] <= 314 for r in rows)))
         summary[phase]["max_ms"] = max(r["max_ms"] for r in rows)
         summary[phase]["max_p95_ms"] = max(r["p95_ms"] for r in rows)
+        if soak_minutes:
+            summary[phase]["comparable"] = False
+            slow = sum(not 4800 <= r["wall_ms"] <= 5200 for r in rows)
+            summary[phase]["slow_windows"] = slow
+            if max(r["wall_ms"] for r in rows) > 9000 or summary[phase]["max_ms"] > 4000:
+                raise AssertionError(f"Severe stall during {phase}")
+            if phase == "moving" and any(c["moves"] < 550 * soak_minutes for c in clients):
+                raise AssertionError("Insufficient movement during soak")
     return dict(samples=samples, clients=clients, summary=summary)
 
 
@@ -340,6 +358,8 @@ def main():
     parser.add_argument("--control", type=Path, help="Pair this Moonrise Youer build with --youer, alternating order")
     parser.add_argument("--pairs", type=int, default=3, choices=range(1, 9))
     parser.add_argument("--profile", action="store_true", help="Collect diagnostic profiles outside comparative runs")
+    parser.add_argument("--soak-minutes", type=int, default=0, choices=range(0, 121), metavar="N",
+                        help="Stress Youer with six clients, release mods/plugins and a cold chunk rotation")
     parser.add_argument("--drivers", nargs="+", choices=tuple(SERVERS), default=tuple(SERVERS))
     parser.add_argument("--reverse", action="store_true", help="Reverse the JVM order in each driver")
     for option in ("youer", "fixtures"):
@@ -347,6 +367,9 @@ def main():
     parser.add_argument("--servers", choices=("youer", "original", "paper", "purpur", "neoforge"), nargs="+")
     parser.add_argument("--layout", choices=("dense", "spread"), nargs="+", default=("spread", "dense"))
     args = parser.parse_args()
+    if args.soak_minutes and (args.profile or args.control or args.servers != ["youer"] or args.drivers != ["bukkit"]
+                              or len(args.layout) != 1):
+        parser.error("--soak-minutes requires one layout, --servers youer --drivers bukkit, without --profile or --control")
     if args.control and (args.profile or args.servers or args.original):
         parser.error("--control runs only the two supplied jars without JFR")
     if not args.control and not args.original and (not args.servers or "original" in args.servers):
@@ -355,6 +378,7 @@ def main():
     destination = Path("players-profile.json" if args.profile else "players-results.json")
     environment = dict(cpu=os.cpu_count(), capacity=cpu_capacity(), platform=platform.platform(), commit=os.getenv("GITHUB_SHA"),
                        players=CLIENTS, profiled=args.profile, reverse=args.reverse, entities=CLIENTS * PER_CLIENT, distance=4,
+                       soak_minutes=args.soak_minutes,
                        seed=417109, pairs=args.pairs if args.control else None, drivers=args.drivers, layouts=args.layout,
                        java=subprocess.check_output(["java", "-version"], stderr=subprocess.STDOUT, text=True))
     if Path("/proc/cpuinfo").exists():
@@ -374,9 +398,12 @@ def main():
                         if flavor in ("paper", "purpur"):
                             with (root / "config/paper-global.yml").open("a") as out:
                                 out.write("chunk-system:\n  worker-threads: 2\n  io-threads: 1\n")
-                        clients = Clients(root, layout == "dense")
+                        if args.soak_minutes:
+                            install_releases(root)
+                            install_biomes(root)
+                        clients = Clients(root, layout == "dense", args.soak_minutes)
                         settings = ("-Dbench.players=true", "-Dbench.dense=" + str(clients.dense).lower(),
-                                    "-Dbench.session=" + clients.token)
+                                    "-Dbench.session=" + clients.token, f"-Dbench.soakMinutes={args.soak_minutes}")
                         server = "youer" if flavor == "control" else flavor
                         output = run(root, launch, server, "players", args, settings, clients=clients)
                         entry["resources"] = args.resources
@@ -384,7 +411,18 @@ def main():
                         if server in ("youer", "paper", "purpur") and (
                                 threads.get("workers") != 2 or threads.get("io") != 1):
                             raise AssertionError(f"Unmatched worker settings {label}: {threads}")
-                        entry.update(summarize(output, clients.results))
+                        entry.update(summarize(output, clients.results, args.soak_minutes))
+                        if args.soak_minutes:
+                            entry["rotation"] = parse(output)
+                            done = entry["rotation"][-1]
+                            if (done["kind"] != "done" or done["phase"] != "soak" or done["errors"]
+                                    or done["cycles"] < args.soak_minutes * 20):
+                                raise AssertionError(f"Insufficient completed rotations {done}")
+                            entry["restart"] = run(root, launch, server, "verify", args)
+                            verify = entry["restart"][-1]
+                            if verify["phase"] != "verify" or verify["errors"] or verify["loads"] != 256:
+                                raise AssertionError(f"Incomplete restart {verify}")
+                            print("SOAK VERIFIED", label, done, verify, flush=True)
                         if args.profile:
                             for values in entry["summary"].values():
                                 values["comparable"] = False
@@ -404,7 +442,8 @@ def main():
                               "removed", sum(row["removed"] for row in clients.results),
                               "paired_again", sum(row["paired_again"] for row in clients.results),
                               "before_chunk", early, flush=True)
-                        if not args.profile and any(not data["comparable"] for data in entry["summary"].values()):
+                        if not args.profile and not args.soak_minutes and any(
+                                not data["comparable"] for data in entry["summary"].values()):
                             raise AssertionError("Unmatched packets, movement or measurement duration")
                         if early and server == "youer":
                             raise AssertionError("Entity spawn before its chunk")

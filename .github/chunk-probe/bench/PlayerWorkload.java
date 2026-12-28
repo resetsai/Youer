@@ -17,6 +17,8 @@ abstract class PlayerWorkload {
     static final int PER_CLIENT = 256;
     private static final boolean DENSE = Boolean.getBoolean("bench.dense");
     private static final int WINDOWS = 4;
+    static final int SOAK_MINUTES = Integer.getInteger("bench.soakMinutes", 0);
+    private static final int MOVING_WINDOWS = SOAK_MINUTES == 0 ? WINDOWS : SOAK_MINUTES * 12;
     private static final int WINDOW = 100;
     private final double[] last = new double[CLIENTS];
     private final int[] changes = new int[CLIENTS];
@@ -39,6 +41,7 @@ abstract class PlayerWorkload {
     protected abstract void signal(int index, String message);
     protected abstract long[] tickTimes();
     protected abstract void stop();
+    protected boolean background(boolean drain) throws Exception { return true; }
 
     static String name(int index) { return "PerfClient" + index; }
     private static double x(int index) { return 1032.5 + (DENSE ? 0 : 256 * index); }
@@ -96,7 +99,9 @@ abstract class PlayerWorkload {
         Arrays.sort(times);
         Arrays.sort(elapsed);
         int min = Arrays.stream(changes).min().orElseThrow(), max = Arrays.stream(changes).max().orElseThrow();
-        if (times[0] <= 0 || (moving ? min < 40 || max > 60 : max != 0)) {
+        int minChanges = SOAK_MINUTES == 0 ? 40 : 25;
+        int maxChanges = SOAK_MINUTES == 0 ? 60 : 90;
+        if (times[0] <= 0 || (moving ? min < minChanges || max > maxChanges : max != 0)) {
             throw new AssertionError("Invalid sample times=" + times[0] + " moving=" + moving + " " + Arrays.toString(changes));
         }
         System.out.printf(Locale.ROOT, "PLAYER_BENCH sample phase=%s window=%d ticks=%d wall_ms=%.3f " +
@@ -108,7 +113,7 @@ abstract class PlayerWorkload {
                 processCost / 1e6 / WINDOW, mainCost / 1e6 / WINDOW, (double)allocated / WINDOW, gcCost, min, max,
                 Arrays.stream(changes).sum(), Arrays.stream(distance).min().orElseThrow(), Arrays.stream(distance).max().orElseThrow());
         start = 0;
-        if (windows == WINDOWS) {
+        if (windows == (moving ? MOVING_WINDOWS : WINDOWS)) {
             if (moving) {
                 if (recording != null) {
                     try (var active = recording) {
@@ -162,6 +167,7 @@ abstract class PlayerWorkload {
     }
 
     private boolean joined;
+    private boolean drained;
     private boolean clientsReady;
     private int warm = 400;
 
@@ -172,7 +178,11 @@ abstract class PlayerWorkload {
                 prepare();
                 return;
             }
-            if (age > 3400) throw new AssertionError("Client workload stalled");
+            if (age > 3400 + MOVING_WINDOWS * (WINDOW + 1)) throw new AssertionError("Client workload stalled");
+            if (SOAK_MINUTES != 0 && moving && !drained) {
+                drained = background(exitStep != 0);
+                if (exitStep != 0 && !drained) return;
+            }
             if (exitStep != 0) {
                 verifyRoundTrip();
                 return;

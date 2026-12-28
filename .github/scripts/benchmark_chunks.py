@@ -111,7 +111,7 @@ def parse(output):
         if "CHUNK_BENCH " not in line:
             continue
         kind, *items = line.split("CHUNK_BENCH ", 1)[1].split()
-        if kind not in {"batch", "hot", "collision", "tick", "warmup", "coverage", "settle", "workers", "stream", "session", "done"}:
+        if kind not in {"batch", "hot", "collision", "tick", "warmup", "coverage", "settle", "workers", "stream", "session", "progress", "done"}:
             continue
         row = dict(kind=kind)
         for item in items:
@@ -307,7 +307,7 @@ def run(root, launch, flavor, phase, args, settings=(), terrain=False, clients=N
         return output
     if terrain:
         return (root / (phase + ".tsv")).read_text().splitlines()
-    if phase == "stream":
+    if phase in ("stream", "verify"):
         return rows
     for kind in ("batch", "hot", "collision", "coverage", "settle"):
         section = [r for r in rows if r["kind"] == kind]
