@@ -60,17 +60,8 @@ abstract class RegionFileStorageMixin implements ChunkSystemRegionFileStorage, A
         final ChunkPos pos = new ChunkPos(chunkX, chunkZ);
         final RegionFile regionFile = this.youer$regionFiles.open(chunkX, chunkZ, true);
 
-        // note: not required to keep regionfile loaded after this call, as the write param takes a regionfile as input
-        // (and, the regionfile parameter is unused for writing until the write call)
-        final MoonriseRegionFileIO.RegionDataController.WriteData writeData = ((ChunkSystemRegionFile)regionFile).moonrise$startWrite(compound, pos);
-
-        try {
-            NbtIo.write(compound, writeData.output());
-        } finally {
-            writeData.output().close();
-        }
-
-        return writeData;
+        // Compression is detached. The commit reacquires the current channel after eviction.
+        return ((ChunkSystemRegionFile)regionFile).youer$encode(compound, pos);
     }
 
     @Override
@@ -101,10 +92,7 @@ abstract class RegionFileStorageMixin implements ChunkSystemRegionFileStorage, A
             // Internal reads return detached buffers. External reads own a separate file stream.
             final ChunkPos pos = new ChunkPos(chunkX, chunkZ);
             try {
-                input = regionFile.getChunkDataInputStream(pos);
-                if (input == null && regionFile.hasChunk(pos)) {
-                    throw new IOException("Unreadable allocated chunk " + pos);
-                }
+                input = RegionFileCache.input(regionFile, pos);
             } finally {
                 this.youer$regionFiles.release(regionFile);
             }
@@ -147,24 +135,13 @@ abstract class RegionFileStorageMixin implements ChunkSystemRegionFileStorage, A
     }
 
     /**
-     * @reason Make this method thread-safe
-     * @author Spottedleaf
+     * @reason Stop new requests and wait for active channel users before closing.
+     * @author Youer
      */
     @Override
     @Overwrite
     public void close() throws IOException {
-        synchronized (this) {
-            final ExceptionCollector<IOException> exceptionCollector = new ExceptionCollector<>();
-            for (final RegionFile regionFile : this.regionCache.values()) {
-                try {
-                    regionFile.close();
-                } catch (final IOException ex) {
-                    exceptionCollector.add(ex);
-                }
-            }
-
-            exceptionCollector.throwIfPresent();
-        }
+        this.youer$regionFiles.close();
     }
 
     /**

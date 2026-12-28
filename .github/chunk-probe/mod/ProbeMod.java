@@ -1851,6 +1851,8 @@ public final class ProbeMod {
         mark("SECTION_IO");
         RegionCacheTest.workers(level, WRITE);
         mark("WORKER_IO");
+        RegionCacheTest.closing(level);
+        mark("CLOSE_IO");
         regionFailure(level);
         // A separate region, outside the terrain workload. The sentinel lives for this test only.
         var pos = new ChunkPos(420, 420);

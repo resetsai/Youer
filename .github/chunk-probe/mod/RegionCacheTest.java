@@ -72,6 +72,79 @@ final class RegionCacheTest {
         }
     }
 
+    static void closing(ServerLevel level) {
+        try {
+            var info = new RegionStorageInfo("probe", level.dimension(), "close");
+            var directory = Files.createTempDirectory(Path.of("."), "close-");
+            var pos = pos(0);
+            try (var storage = new RegionFileStorage(info, directory, false)) {
+                storage.write(pos, value(1));
+                var broken = new CompoundTag() {
+                    @Override
+                    public void write(java.io.DataOutput output) throws IOException {
+                        output.writeInt(7);
+                        throw new IOException("injected partial encoding");
+                    }
+                };
+                try {
+                    storage.write(pos, broken);
+                    throw new AssertionError("Partial write reported success");
+                } catch (IOException expected) {
+                    if (!"injected partial encoding".equals(expected.getMessage())) throw expected;
+                }
+
+                var cache = (ChunkSystemRegionFileStorage) (Object) storage;
+                var other = pos(1);
+                var closed = new CompletableFuture<Void>();
+                var data = cache.moonrise$startWrite(other.x, other.z, value(2));
+                cache.moonrise$finishWrite(other.x, other.z, new WriteData(data.input(), data.result(), data.output(), file -> {
+                    try {
+                        storage.close();
+                        throw new AssertionError("Closed from inside a write");
+                    } catch (IOException expected) {
+                        if (!expected.getMessage().contains("reentrant")) throw expected;
+                    }
+                    closed.completeAsync(() -> {
+                        try {
+                            storage.close();
+                        } catch (IOException failure) {
+                            throw new UncheckedIOException(failure);
+                        }
+                        return null;
+                    });
+                    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+                    for (;;) {
+                        try {
+                            storage.getRegionFile(pos);
+                        } catch (IOException closing) {
+                            if (!closing.getMessage().contains("closed")) throw closing;
+                            break;
+                        }
+                        if (System.nanoTime() >= deadline) throw new AssertionError("Storage did not seal");
+                        java.util.concurrent.locks.LockSupport.parkNanos(100_000L);
+                    }
+                    if (closed.isDone()) throw new AssertionError("Closed an active writer");
+                    data.write().run(file);
+                }));
+                closed.orTimeout(10, TimeUnit.SECONDS).join();
+                if (!storage.regionCache.isEmpty()) throw new AssertionError("Retained closed files");
+                try {
+                    storage.read(pos);
+                    throw new AssertionError("Reopened a closed region");
+                } catch (IOException expected) {
+                    if (!expected.getMessage().contains("closed")) throw expected;
+                }
+            }
+            try (var reopened = new RegionFileStorage(info, directory, false)) {
+                if (!value(1).equals(reopened.read(pos)) || !value(2).equals(reopened.read(pos(1)))) {
+                    throw new AssertionError("Partial encoding or close race damaged the last complete record");
+                }
+            }
+        } catch (IOException failure) {
+            throw new UncheckedIOException(failure);
+        }
+    }
+
     static void workers(ServerLevel level, boolean write) {
         var map = level.getChunkSource().chunkMap;
         var worker = map.worker;

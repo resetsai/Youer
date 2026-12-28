@@ -27,7 +27,7 @@
 -        }
 +        return this.youer$regionFiles.open(p_63712_.x, p_63712_.z, true);
      }
-@@ -49,5 +_,6 @@
+@@ -49,6 +_,7 @@
      @Nullable
      public CompoundTag read(ChunkPos p_63707_) throws IOException {
 -        RegionFile regionfile = this.getRegionFile(p_63707_);
@@ -35,6 +35,8 @@
 +        if (regionfile == null) return null;
  
          CompoundTag compoundtag;
+-        try (DataInputStream datainputstream = regionfile.getChunkDataInputStream(p_63707_)) {
++        try (DataInputStream datainputstream = com.mohistmc.youer.chunk.RegionFileCache.input(regionfile, p_63707_)) {
 @@ -58,3 +_,5 @@
  
              compoundtag = NbtIo.read(datainputstream);
@@ -48,7 +50,8 @@
 +        RegionFile regionfile = this.youer$regionFiles.acquire(p_196957_.x, p_196957_.z, false);
 +        if (regionfile == null) return;
  
-         try (DataInputStream datainputstream = regionfile.getChunkDataInputStream(p_196957_)) {
+-        try (DataInputStream datainputstream = regionfile.getChunkDataInputStream(p_196957_)) {
++        try (DataInputStream datainputstream = com.mohistmc.youer.chunk.RegionFileCache.input(regionfile, p_196957_)) {
 @@ -70,4 +_,6 @@
                  NbtIo.parse(datainputstream, p_196958_, NbtAccounter.unlimitedHeap());
              }
@@ -56,7 +59,7 @@
 +            this.youer$regionFiles.release(regionfile);
          }
      }
-@@ -76,11 +_,16 @@
+@@ -76,11 +_,18 @@
 -        RegionFile regionfile = this.getRegionFile(p_63709_);
 -        if (p_63710_ == null) {
 -            regionfile.clear(p_63709_);
@@ -70,6 +73,8 @@
 +        try {
 +            if (p_63710_ == null) {
 +                regionfile.clear(p_63709_);
++            } else if (regionfile instanceof ca.spottedleaf.moonrise.patches.chunk_system.storage.ChunkSystemRegionFile scheduled) {
++                scheduled.youer$encode(p_63710_, p_63709_).write().run(regionfile);
 +            } else {
 +                try (DataOutputStream dataoutputstream = regionfile.getChunkDataOutputStream(p_63709_)) {
 +                    NbtIo.write(p_63710_, dataoutputstream);
