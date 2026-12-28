@@ -35,17 +35,38 @@ REQUIRED = {
 }
 
 
+PROBE_CONFIG = "youer-probe.mixins.json"
+OBSERVERS = {"ci/modprobe/mixin/SpawnObserver.class", "ci/modprobe/mixin/BlockTickObserver.class"}
+
+
+def check_fixtures(build):
+    fixtures = ("probe/ChunkProbeMod.jar", "probe/ChunkProbe.jar", "benchmark/BukkitBenchmark.jar",
+                "benchmark/NeoBenchmark.jar", "benchmark/ShipwreckProbe.jar", "benchmark/MountProbe.jar")
+    for path in fixtures:
+        with ZipFile(build / path) as archive:
+            names = set(archive.namelist())
+            metadata = "META-INF/neoforge.mods.toml"
+            toml = archive.read(metadata) if metadata in names else b""
+            observed = names.intersection(OBSERVERS | {PROBE_CONFIG})
+            probe = path == "probe/ChunkProbeMod.jar"
+            if observed != (OBSERVERS | {PROBE_CONFIG} if probe else set()) or (PROBE_CONFIG.encode() in toml) != probe:
+                sys.exit(f"Misplaced tick observer or Mixin declaration in {path}")
+    print("Verified the tick observers are isolated to the integration mod.")
+
+
 def check_jar(archive, label, missing, violations):
     for entry in archive.infolist():
         name = entry.filename
         missing.discard(name)
-        if name.endswith(".class") and name.startswith(FIXTURES):
+        if name == PROBE_CONFIG or (name.endswith(".class") and name.startswith(FIXTURES)):
             violations.add(f"{label}!{name} contains a test fixture")
         if name.endswith(".jar"):
             with ZipFile(BytesIO(archive.read(entry))) as nested:
                 check_jar(nested, f"{label}!{name}", missing, violations)
         elif name.endswith((".class", ".properties", ".txt", ".yml", ".toml")):
             data = (name.encode() + b"\n" + archive.read(entry)).lower()
+            if name.endswith(".toml") and PROBE_CONFIG.encode() in data:
+                violations.add(f"{label}!{name} registers a test Mixin config")
             for marker in FORBIDDEN:
                 if marker in data:
                     violations.add(f"{label}!{name} contains {marker.decode()}")
@@ -64,6 +85,8 @@ def main(path):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2:
-        sys.exit("Expected exactly one server JAR")
+    if len(sys.argv) not in (2, 3):
+        sys.exit("Expected the server JAR and an optional fixture build directory")
     main(Path(sys.argv[1]))
+    if len(sys.argv) == 3:
+        check_fixtures(Path(sys.argv[2]))

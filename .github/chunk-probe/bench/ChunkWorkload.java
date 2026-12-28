@@ -216,7 +216,7 @@ public abstract class ChunkWorkload {
 
     // Discover the pool once, during warmup, outside a timed interval. Its
     // threads are stable for the duration of a tuning JVM.
-    private long[] findWorkers() {
+    static long[] findWorkers() {
         var info = THREADS.getThreadInfo(THREADS.getAllThreadIds(), 0);
         long[] ids = Arrays.stream(info).filter(t -> t != null && t.getThreadName().startsWith("Moonrise Common Worker #"))
                 .mapToLong(java.lang.management.ThreadInfo::getThreadId).sorted().toArray();

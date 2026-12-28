@@ -411,11 +411,17 @@ def parse_comparison(parser):
     return args
 
 
+def check_worker_samples(rows, expected, rounds, label):
+    observed = [row["count"] for row in rows if row["kind"] == "workers"]
+    if observed != [expected] * rounds:
+        raise AssertionError(f"Unexpected live worker count {label}: {observed}")
+
+
 def paired_settings(candidate, control, options):
     if not candidate:
         return options, 2
     count = 2 if control else candidate
-    return options + (f"-DMoonrise.WorkerThreadCount={count}",), count
+    return options + (f"-DMoonrise.WorkerThreadCount={count}", "-Dbench.workerCpu=true"), count
 
 
 def verify_pair(first, second, workers):
@@ -469,6 +475,8 @@ def compare_builds(args, results):
                         threads = worker_settings((root / (phase + ".log")).read_text(errors="replace"), settings)
                         if threads != {"workers": expected, "io": 1, "population": 1} or rows[-1]["errors"]:
                             raise AssertionError(f"Unmatched configuration or invalid workload {label} {threads}")
+                        if args.compare_workers:
+                            check_worker_samples(rows, expected, args.rounds, label)
                         result = dict(sha256=digest, threads=threads, summary=summarize(rows, params.capacity),
                                       resources=params.resources, raw=rows)
                         if phase == "write":
@@ -622,10 +630,9 @@ def main():
                             raise AssertionError(f"Unverified worker settings {label}: {threads}")
                         if args.tune:
                             requested = next((int(s.split("=")[1]) for s in settings if s.startswith("-DMoonrise.WorkerThreadCount=")), 2)
-                            pools = [row for row in rows if row["kind"] == "workers"]
-                            if (threads.get("workers") != requested or threads.get("io") != 1
-                                    or len(pools) != args.rounds or any(row["count"] != requested for row in pools)):
+                            if threads.get("workers") != requested or threads.get("io") != 1:
                                 raise AssertionError(f"Unverified tuning pool {label}: {threads}")
+                            check_worker_samples(rows, requested, args.rounds, label)
                         result[phase] = {"summary": summarize(rows, args.capacity), "raw": rows,
                                          "threads": threads, "resources": args.resources}
                         print("BENCH RESULT", label, phase, result[phase]["summary"], flush=True)

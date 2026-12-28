@@ -4,7 +4,7 @@ from io import StringIO
 from unittest import TestCase, main
 from unittest.mock import patch
 
-from benchmark_chunks import callback_evidence, paired_settings, verify_pair
+from benchmark_chunks import callback_evidence, check_worker_samples, paired_settings, verify_pair
 from stream_chunks import balanced_trials
 
 
@@ -12,14 +12,22 @@ class ReportTest(TestCase):
     def test_worker_comparison(self):
         opts = ("-Dbench.support=true",)
         self.assertEqual(paired_settings(None, False, opts), (opts, 2))
-        self.assertEqual(paired_settings(3, True, opts), (opts + ("-DMoonrise.WorkerThreadCount=2",), 2))
-        self.assertEqual(paired_settings(3, False, opts), (opts + ("-DMoonrise.WorkerThreadCount=3",), 3))
+        self.assertEqual(paired_settings(3, True, opts), (opts + ("-DMoonrise.WorkerThreadCount=2", "-Dbench.workerCpu=true"), 2))
+        self.assertEqual(paired_settings(3, False, opts), (opts + ("-DMoonrise.WorkerThreadCount=3", "-Dbench.workerCpu=true"), 3))
         verify_pair("a", "a", 3)
         verify_pair("a", "b", None)
         with self.assertRaises(AssertionError):
             verify_pair("a", "b", 3)
         with self.assertRaises(AssertionError):
             verify_pair("a", "a", None)
+
+    def test_measured_pool(self):
+        rows = [{"kind": "workers", "count": 3}, {"kind": "batch"}, {"kind": "workers", "count": 3}]
+        check_worker_samples(rows, 3, 2, "test")
+        with self.assertRaises(AssertionError):
+            check_worker_samples(rows, 2, 2, "test")
+        with self.assertRaises(AssertionError):
+            check_worker_samples(rows[:-1], 3, 2, "test")
 
     def test_confirmed_unload(self):
         template = "CHUNK_BENCH rejected phase=read reason=not loaded worldLoaded={} order(request,load,unload,callback)={}"

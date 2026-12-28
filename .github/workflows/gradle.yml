@@ -55,9 +55,9 @@ jobs:
       id: select
       env:
         SUITE: >-
-          ${{ (github.event_name == 'push' && github.event.before == '6577146a5713c7d46094f5390f3c9cdbbb6b5981' && contains(github.event.head_commit.message, 'Verify-Server: ephemeral')) && 'compatibility' || inputs.suite || 'build' }}
+          ${{ (github.event_name == 'push' && github.event.before == 'da95af7875ecdb749e20d4d9cb28cc177773ff21' && contains(github.event.head_commit.message, 'Verify-Server: ephemeral')) && 'workers' || inputs.suite || 'build' }}
         ACCEPT_EULA: >-
-          ${{ (github.event_name == 'push' && github.event.before == '6577146a5713c7d46094f5390f3c9cdbbb6b5981' && contains(github.event.head_commit.message, 'Verify-Server: ephemeral')) || inputs.accept_eula }}
+          ${{ (github.event_name == 'push' && github.event.before == 'da95af7875ecdb749e20d4d9cb28cc177773ff21' && contains(github.event.head_commit.message, 'Verify-Server: ephemeral')) || inputs.accept_eula }}
       run: |
         python3 - <<'PY'
         import json
@@ -111,38 +111,14 @@ jobs:
         chmod +x ./gradlew
         ./gradlew setup
 
-    - name: Check line alignment against the generated base
-      if: always() && github.event_name == 'push' && github.event.before == '6577146a5713c7d46094f5390f3c9cdbbb6b5981'
-      run: |
-        python3 - <<'PY'
-        import pathlib, zipfile, zlib
-        root = pathlib.Path("projects")
-        name, start, end = "ChunkSerializer", 484, 540
-        def report(data):
-            lines = data.splitlines()
-            if len(lines) < start: return
-            print("LINES", name, start, "".join(f"{zlib.crc32(line):08x}" for line in lines[start - 1:end]))
-        for file in sorted(root.rglob(name + ".java"), reverse=True):
-            if "base" in file.parts:
-                print(file)
-                report(file.read_bytes())
-        for archive in sorted(root.rglob("*"), reverse=True):
-            if archive.suffix not in (".jar", ".zip") or not zipfile.is_zipfile(archive): continue
-            with zipfile.ZipFile(archive) as jar:
-                for path in jar.namelist():
-                    if path.endswith("/" + name + ".java"):
-                        print(archive)
-                        report(jar.read(path))
-        PY
-
     - name: Build with Gradle Wrapper
       run: ./gradlew youerJar
 
-    - name: Check packaged server for reporting integrations
-      run: python3 .github/scripts/check_server_reporting.py projects/youer/build/libs/*-server.jar
-
     - name: Compile the server tests and benchmark drivers
       run: ./gradlew --no-configuration-cache -I .github/chunk-probe/probe.gradle :youer:chunkBenchmarkJar :youer:chunkProbeJar
+
+    - name: Check reporting integrations and fixture isolation
+      run: python3 .github/scripts/check_server_reporting.py projects/youer/build/libs/*-server.jar projects/youer/build
 
     - name: Record the exact server and test binaries
       working-directory: projects/youer/build

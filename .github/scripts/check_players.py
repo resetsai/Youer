@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import re
 import select
 import socket
 import statistics
@@ -417,6 +418,11 @@ def main():
                         if server in ("youer", "paper", "purpur") and (
                                 threads.get("workers") != expected or threads.get("io") != 1):
                             raise AssertionError(f"Unmatched worker settings {label}: {threads}")
+                        if args.compare_workers:
+                            observed = re.findall(r"PLAYER_BENCH workers=(\d+)", output)
+                            if observed != [str(expected)]:
+                                raise AssertionError(f"Unexpected live worker count {label}: {observed}")
+                            entry["measured_workers"] = expected
                         entry.update(summarize(output, clients.results, args.soak_minutes))
                         if args.soak_minutes:
                             entry["rotation"] = parse(output)

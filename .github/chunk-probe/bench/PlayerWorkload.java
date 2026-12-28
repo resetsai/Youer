@@ -196,6 +196,9 @@ abstract class PlayerWorkload {
             if (!clientsReady) {
                 if (age % 5 != 0 || !Files.exists(Path.of("clients.ready"))) return;
                 clientsReady = true;
+                if (Boolean.getBoolean("bench.workerCpu")) {
+                    System.out.println("PLAYER_BENCH workers=" + ChunkWorkload.findWorkers().length);
+                }
                 if (Boolean.getBoolean("bench.profile")) {
                     recording = new jdk.jfr.Recording();
                     recording.enable("jdk.ExecutionSample").withPeriod(java.time.Duration.ofMillis(2)).withStackTrace();
