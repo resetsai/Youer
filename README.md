@@ -33,14 +33,22 @@
 - [x] Paper ([3cb8529bd](https://github.com/PaperMC/Paper-archive/commit/3cb8529bd))
   - [x] api (13)
   - [x] server (165)
-    - [ ] chunk_system (AsyncYouer)
-    - [ ] chunk_tick_iteration (AsyncYouer)
-    - [ ] starlight (AsyncYouer)
+    - [x] chunk_system (AsyncYouer)
+    - [x] chunk_tick_iteration (AsyncYouer)
+    - [x] starlight (AsyncYouer)
 - [x] PurPur ([803bf624](https://github.com/PurpurMC/Purpur/commit/803bf624))
   - [x] api
   - [x] server (273)
 
-🔄 **Compatible Progress**
+## AsyncYouer
+
+The dedicated server uses Moonrise for chunk scheduling, region I/O, entity
+lookup and player-driven tick iteration, with Starlight for lighting. Youer
+adapts these paths to NeoForge and Bukkit. The components above are built in.
+
+Back up worlds before testing a new build. See the [operator and test guide](.github/chunk-probe/README.md)
+for compatibility limits, worker settings, migration checks and reproducible
+benchmarks. [Moonrise source and license](LICENCE/Moonrise.md).
 
 ## 📚 Documentation
 
@@ -57,4 +65,5 @@
 | Spigot      | [Spigot](https://hub.spigotmc.org/stash/scm/spigot/spigot.git)      | Plugin support               | ✅     |
 | Paper       | [GitHub](https://github.com/PaperMC/Paper.git)                      | Plugin support               | ✅     |
 | PurPur      | [GitHub](https://github.com/PurpurMC/Purpur.git)                    | Plugin support               | ✅     |
+| Moonrise    | [GitHub](https://github.com/Tuinity/Moonrise/tree/2eae1b1f7318907cd9b6552e59156f6dc619b6cc) | Chunks and lighting | ✅ |
 | Arclight    | [GitHub](https://github.com/IzzelAliz/Arclight.git)                 | Plugin Remapping and Message | ✅     |

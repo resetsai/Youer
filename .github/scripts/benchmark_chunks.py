@@ -614,12 +614,19 @@ def main():
                 filename = ("profile-results.json" if args.profile else "tuning-results.json" if args.tune
                             else "ticket-results.json" if args.hold_ticks else "benchmark-results.json")
                 Path(filename).write_text(json.dumps(results, indent=2) + "\n")
+    columns = {"write": "Generate", "read": "Read"}
+    if args.direct:
+        columns["direct"] = "Direct"
+    if args.resident:
+        columns["resident"] = "Resident"
+    for ticks in args.hold_ticks:
+        columns[f"hold-{ticks}"] = f"Hold {ticks}t"
     report = ["## Valid chunk throughput per second", "",
-              "| Engine | Generate | Read | Direct | Resident | Confirmed unloads before callback |",
-              "|---|---:|---:|---:|---:|---:|"]
+              "| Engine | " + " | ".join(columns.values()) + " | Confirmed unloads before callback |",
+              "|---|" + "---:|" * (len(columns) + 1)]
     for engine, row in results["results"].items():
         fields = []
-        for phase in ("write", "read", "direct", "resident"):
+        for phase in columns:
             value = row.get(phase, {}).get("summary", {}).get("chunks_s")
             failed = (engine in failures and value is None) or engine + "/" + phase in failures
             fields.append("failed" if failed else ("—" if value is None else str(value)))

@@ -1,7 +1,7 @@
 # Moonrise
 
-The chunk scheduler, region I/O, tick iteration, entity lookup and Starlight
-lighting implementation under `src/main/java/ca/spottedleaf/moonrise` includes
+The chunk scheduler, region I/O, tick iteration, height bounds, entity lookup,
+palette access and Starlight lighting implementation under `src/main/java/ca/spottedleaf/moonrise` includes
 code from [Tuinity/Moonrise, Minecraft 1.21.1](https://github.com/Tuinity/Moonrise/tree/2eae1b1f7318907cd9b6552e59156f6dc619b6cc),
 by Spottedleaf and the Moonrise contributors. The code is distributed under
 the [GNU General Public License, version 3](GPL.md).
