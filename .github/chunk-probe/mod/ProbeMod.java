@@ -255,6 +255,17 @@ public final class ProbeMod {
         });
         bus.addListener((net.neoforged.neoforge.event.entity.EntityJoinLevelEvent event) -> {
             var owner = event.getEntity();
+            if (!WRITE && event.getLevel() instanceof ServerLevel level
+                    && (owner.getUUID().getMostSignificantBits() == 0x2BBCC787EEB045E9L || owner.getTags().contains("cold-probe"))) {
+                var pos = owner.chunkPosition();
+                var holder = ((ca.spottedleaf.moonrise.patches.chunk_system.level.ChunkSystemServerLevel)(Object)level)
+                        .moonrise$getChunkTaskScheduler().chunkHolderManager.getChunkHolder(pos.x, pos.z);
+                if (level.youer$activatingChunks == 0 || holder.save(false) != null) {
+                    throw new AssertionError("Partial save during join " + pos);
+                }
+                if (cold(pos)) pendingActivations.add(pos);
+                else mark("DEFER_ENTITY_SAVE");
+            }
             if (owner == pendingRespawn && clones == 3) {
                 pendingRespawn = null;
                 event.setCanceled(true);
@@ -421,6 +432,7 @@ public final class ProbeMod {
     private static final int COLD_Z = 222;
     private static final org.bukkit.NamespacedKey COLD_KEY = new org.bukkit.NamespacedKey("youer_probe", "cold");
     private int coldStage;
+    private final java.util.Set<ChunkPos> pendingActivations = new java.util.HashSet<>();
 
     private static boolean cold(ChunkPos pos) {
         return pos.z == COLD_Z && (pos.x == 180 || pos.x == 204 || pos.x == 228);
@@ -464,6 +476,7 @@ public final class ProbeMod {
                         || !(clean ? pdc == null : Integer.valueOf(x).equals(pdc))) {
                     throw new AssertionError("Cold contents on restart " + x);
                 }
+                if (pendingActivations.contains(pos)) throw new AssertionError("Deferred save not resumed " + pos);
                 var actor = level.getEntity(new java.util.UUID(0x2BBCC787EEB045E9L, x));
                 if (!(actor instanceof net.minecraft.world.entity.decoration.ArmorStand)) {
                     throw new AssertionError("Missing legacy entity " + x);
@@ -571,6 +584,13 @@ public final class ProbeMod {
     }
 
     private void save(ChunkDataEvent.Save event) {
+        if (!WRITE && event.getLevel() == probedLevel && pendingActivations.remove(event.getChunk().getPos())) {
+            if (!(event.getChunk() instanceof LevelChunk) || event.getData().contains("entities")
+                    || event.getData().getList("block_entities", 10).size() != 1) {
+                throw new AssertionError("Save resumed before post-load");
+            }
+            mark("DEFER_FULL_SAVE");
+        }
         if (coldStage != 0 && event.getLevel() == probedLevel && cold(event.getChunk().getPos())) coldSave(event);
         if (saveStage != 0 && event.getLevel() == probedLevel && event.getChunk() instanceof LevelChunk chunk
                 && chunk.getPos().equals(ISOLATED_CHUNK)) {

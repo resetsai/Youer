@@ -144,7 +144,7 @@
  
  public class ServerLevel extends Level implements WorldGenLevel {
      public static final BlockPos END_SPAWN_POINT = new BlockPos(100, 50, 0);
-@@ -184,6 +_,14 @@
+@@ -184,6 +_,15 @@
      public final PersistentEntitySectionManager<Entity> entityManager;
      private final GameEventDispatcher gameEventDispatcher;
      public boolean noSave;
@@ -153,6 +153,7 @@
 +    public volatile boolean youer$unloaded;
 +    public boolean youer$checkingUnload;
 +    public int youer$transfers;
++    public int youer$activatingChunks;
 +    // Tick-thread ownership. Another dimension can still save during this world's callbacks.
 +    public enum SaveStage { IDLE, WORLD, CHUNKS, HOLDER }
 +    public SaveStage youer$saveStage = SaveStage.IDLE;

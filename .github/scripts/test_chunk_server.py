@@ -139,7 +139,9 @@ def boot(root, phase, port, releases, migrate=False):
         if events.count("COLD_EDIT") != 2 or events.count("COLD_SAVE") != 2:
             raise AssertionError("Unexpected cold read/write callbacks")
     if phase == "read":
-        required |= {"LOAD_STAGES", "COLD_RESTART"}
+        required |= {"LOAD_STAGES", "COLD_RESTART", "DEFER_ENTITY_SAVE"}
+        if events.count("DEFER_FULL_SAVE") != 3:
+            raise AssertionError("Expected three saves deferred until activation")
         required |= {"READ", "DARK", "RELIT", "EDGE_RESTART"}
     print(f"NeoForge {phase}: {events} missing={sorted(required.difference(events))}")
     # Only the two deliberately injected I/O errors on these exact coordinates are expected.

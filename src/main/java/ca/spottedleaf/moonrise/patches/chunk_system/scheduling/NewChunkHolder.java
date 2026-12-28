@@ -120,12 +120,15 @@ public final class NewChunkHolder {
 
         if (!transientChunk) {
             if (entityChunk != null) {
+                this.beginActivation();
                 try {
                     final List<Entity> entities = ChunkEntitySlices.readEntities(this.world, entityChunk);
                     ((ChunkSystemServerLevel)this.world).moonrise$getEntityLookup().addEntityChunkEntities(entities, new ChunkPos(this.chunkX, this.chunkZ));
                 } catch (final RuntimeException | Error failure) {
                     this.entityReadFailed = true;
                     throw failure;
+                } finally {
+                    this.endActivation(!this.entityReadFailed);
                 }
             }
         }
@@ -136,6 +139,28 @@ public final class NewChunkHolder {
     // needed to distinguish whether the entity chunk has been read from disk but is empty or whether it has _not_
     // been read from disk
     private static final CompoundTag EMPTY_ENTITY_CHUNK = new CompoundTag();
+    // Activation callbacks can request a synchronous save before the last
+    // entity has joined. Never write a prefix of either store. Calls nest when
+    // FULL promotion itself loads a previously transient entity slice.
+    private int activationDepth;
+    private boolean saveAfterActivation;
+
+    public void beginActivation() {
+        if (this.activationDepth++ == 0) ++this.world.youer$activatingChunks;
+    }
+
+    public void endActivation(final boolean success) {
+        if (--this.activationDepth != 0) return;
+        try {
+            if (this.saveAfterActivation) {
+                this.saveAfterActivation = false;
+                if (success) this.save(false);
+            }
+        } finally {
+            --this.world.youer$activatingChunks;
+        }
+    }
+
     private volatile boolean entityReadFailed;
     private volatile boolean poiReadFailed;
 
@@ -1740,6 +1765,11 @@ public final class NewChunkHolder {
 
     public SaveStat save(final boolean shutdown) {
         TickThread.ensureTickThread(this.world, this.chunkX, this.chunkZ, "Cannot save data off-main");
+        if (this.activationDepth != 0) {
+            if (shutdown) throw new IllegalStateException("Cannot close a chunk during activation at " + this.chunkX + "," + this.chunkZ);
+            this.saveAfterActivation = true;
+            return null;
+        }
         final ServerLevel.SaveStage previous = this.world.youer$saveStage;
         if (previous == ServerLevel.SaveStage.HOLDER) return null;
         this.world.youer$saveStage = ServerLevel.SaveStage.HOLDER;

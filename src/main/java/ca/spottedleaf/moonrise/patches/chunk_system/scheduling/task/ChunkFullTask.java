@@ -1,4 +1,4 @@
-// From Tuinity/Moonrise @ 2eae1b1f (GPL-3.0). See LICENCE/Moonrise.md.
+// Adapted for Youer on 2026-12-27 from Tuinity/Moonrise @ 2eae1b1f (GPL-3.0). See LICENCE/Moonrise.md.
 package ca.spottedleaf.moonrise.patches.chunk_system.scheduling.task;
 
 import ca.spottedleaf.concurrentutil.executor.PrioritisedExecutor;
@@ -46,6 +46,16 @@ public final class ChunkFullTask extends ChunkProgressionTask implements Runnabl
 
     @Override
     public void run() {
+        this.chunkHolder.beginActivation();
+        boolean success = false;
+        try {
+            success = this.promote();
+        } finally {
+            this.chunkHolder.endActivation(success);
+        }
+    }
+
+    private boolean promote() {
         final PlatformHooks platformHooks = PlatformHooks.get();
 
         // See Vanilla ChunkPyramid#LOADING_PYRAMID.FULL for what this function should be doing
@@ -99,9 +109,10 @@ public final class ChunkFullTask extends ChunkProgressionTask implements Runnabl
             }
         } catch (final Throwable throwable) {
             this.complete(null, throwable);
-            return;
+            return false;
         }
         this.complete(chunk, null);
+        return true;
     }
 
     protected volatile boolean scheduled;
