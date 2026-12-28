@@ -1173,6 +1173,37 @@ public final class ProbeMod {
         mark("COMBINED_LIGHT");
     }
 
+    private static void verifyDiagnostics(ServerLevel level) {
+        var cause = new IllegalStateException("fixture cause");
+        var error = level.getChunkSource().chunkMap.debugFuturesAndCreateReportedException(cause, "fixture details");
+        var report = error.getReport().getFriendlyReport(net.minecraft.ReportType.TEST);
+        if (error.getCause() != cause || !report.contains("fixture details") || !report.contains("Moonrise holders")) {
+            throw new AssertionError("Lost chunk failure details");
+        }
+        var actor = new net.minecraft.world.entity.decoration.ArmorStand(level,
+                TARGET.getMinBlockX() + 3.5, 205, TARGET.getMinBlockZ() + 5.5);
+        if (!level.addFreshEntity(actor)) throw new AssertionError("Missing diagnostic entity");
+        try {
+            var dir = java.nio.file.Files.createTempDirectory(java.nio.file.Path.of("."), "probe-debug-");
+            level.saveDebugReport(dir);
+            var chunks = java.nio.file.Files.readAllLines(dir.resolve("chunks.csv"));
+            var sections = java.nio.file.Files.readAllLines(dir.resolve("entity_chunks.csv"));
+            if (!chunks.getFirst().startsWith("x,z,level,in_memory,status,full_status,")
+                    || chunks.stream().noneMatch(row -> row.startsWith(TARGET.x + "," + TARGET.z + ",")
+                            && row.contains(",true,") && row.contains(",done,"))
+                    || !sections.getFirst().equals("x,y,z,visibility,load_status,entity_count")
+                    || sections.stream().noneMatch(row -> row.startsWith(TARGET.x + ",12," + TARGET.z + ",")
+                            && row.endsWith(",LOADED,1"))) {
+                throw new AssertionError("Missing live chunk or entity section in the local debug dump");
+            }
+        } catch (java.io.IOException ex) {
+            throw new AssertionError("Failed to generate local debug report", ex);
+        } finally {
+            actor.discard();
+        }
+        mark("DIAGNOSTICS");
+    }
+
     private static void verifyMailbox(ServerLevel level) {
         var source = level.getChunkSource();
         var scheduler = ((ca.spottedleaf.moonrise.patches.chunk_system.level.ChunkSystemServerLevel)(Object)level)
@@ -3270,6 +3301,7 @@ public final class ProbeMod {
                 mark(net.neoforged.fml.ModList.get().isLoaded("lithium") ? "LITHIUM" : "FAIL Lithium missing");
             }
             verifyMailbox(level);
+            verifyDiagnostics(level);
             checkWorldBorder(level);
             verifyStructureSeeds(level);
             verifySnapshot(level, chunk);

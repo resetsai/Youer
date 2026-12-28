@@ -29,7 +29,6 @@ import net.minecraft.core.RegistryAccess;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ChunkHolder;
-import net.minecraft.server.level.ChunkMap;
 import net.minecraft.server.level.ServerChunkCache;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.util.profiling.ProfilerFiller;
@@ -521,20 +520,7 @@ abstract class ServerLevelMixin extends Level implements ChunkSystemServerLevel,
     }
 
     /**
-     * @reason dumpChunks not implemented
-     * @author Spottedleaf
-     */
-    @Redirect(
-            method = "saveDebugReport",
-            at = @At(
-                    value = "INVOKE",
-                    target = "Lnet/minecraft/server/level/ChunkMap;dumpChunks(Ljava/io/Writer;)V"
-            )
-    )
-    private void redirectChunkMapDebug(final ChunkMap instance, final Writer writer) {}
-
-    /**
-     * @reason dumpSections not implemented
+     * @reason Report entity counts from the live section index
      * @author Spottedleaf
      */
     @Redirect(
@@ -544,7 +530,10 @@ abstract class ServerLevelMixin extends Level implements ChunkSystemServerLevel,
                     target = "Lnet/minecraft/world/level/entity/PersistentEntitySectionManager;dumpSections(Ljava/io/Writer;)V"
             )
     )
-    private void redirectEntityManagerDebug(final PersistentEntitySectionManager<Entity> instance, final Writer writer) {}
+    private void redirectEntityManagerDebug(final PersistentEntitySectionManager<Entity> instance, final Writer writer)
+            throws java.io.IOException {
+        com.mohistmc.youer.chunk.ChunkDiagnostics.entities((ServerLevel)(Object)this, writer);
+    }
 
     /**
      * @reason Redirect to new entity manager

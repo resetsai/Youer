@@ -183,6 +183,11 @@ public final class ChunkEntitySlices {
         return this.entities.size() == 0;
     }
 
+    public int youer$entityCount(final int sectionY) {
+        final BasicEntityList<Entity> section = this.allEntities.entitiesBySection[sectionY - this.minSection];
+        return section == null ? 0 : section.size();
+    }
+
     public void mergeInto(final ChunkEntitySlices slices) {
         final Entity[] entities = this.entities.getRawData();
         for (int i = 0, size = Math.min(entities.length, this.entities.size()); i < size; ++i) {

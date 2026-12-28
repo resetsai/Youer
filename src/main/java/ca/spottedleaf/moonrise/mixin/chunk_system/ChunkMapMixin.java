@@ -433,12 +433,22 @@ abstract class ChunkMapMixin extends ChunkStorage implements ChunkSystemChunkMap
     }
 
     /**
-     * @reason Destroy old chunk system hooks
-     * @author Spottedleaf
+     * @author Youer
+     * @reason Preserve the original failure without traversing retired future maps.
+     */
+    @Overwrite
+    public net.minecraft.ReportedException debugFuturesAndCreateReportedException(final IllegalStateException cause,
+                                                                                 final String details) {
+        return com.mohistmc.youer.chunk.ChunkDiagnostics.failure(this.level, cause, details);
+    }
+
+    /**
+     * @author Youer
+     * @reason Use the live scheduler for the local debug CSV.
      */
     @Overwrite
     public void dumpChunks(final Writer writer) throws IOException {
-        throw new UnsupportedOperationException();
+        com.mohistmc.youer.chunk.ChunkDiagnostics.chunks(this.level, (ChunkMap)(Object)this, writer);
     }
 
     @Override
