@@ -489,6 +489,10 @@ public final class ChunkHolderManager {
         return this.tickets.size();
     }
 
+    public boolean hasForcedTickTickets() {
+        return !this.forceTickets.isEmpty();
+    }
+
     public boolean shouldForceTicks(final long key) {
         return this.forceTickets.get(key) != null;
     }

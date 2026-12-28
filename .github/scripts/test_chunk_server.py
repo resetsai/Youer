@@ -50,7 +50,7 @@ def boot(root, phase, port, releases, migrate=False):
                             ready = time.monotonic() + 40
                             while process.poll() is None and time.monotonic() < ready:
                                 match = re.search(rb"CHUNK_PROBE WARP_READY ([a-z0-9._:/-]+)", log.read_bytes())
-                                if match:
+                                if match and b"CHUNK_PROBE MOD EMPTY_FORCE" in log.read_bytes():
                                     rejected_login(port)
                                     clean = time.monotonic() + 10
                                     while b"CHUNK_PROBE LOGIN_CLEAN" not in log.read_bytes():
@@ -135,7 +135,7 @@ def boot(root, phase, port, releases, migrate=False):
         required |= {"MODERNFIX", "LITHIUM", "DENY_TRAVEL", "DENY_JOIN", "DISCARD_JOIN"}
     if phase == "write":
         required |= {"WATCH", "UNLIT", "CLOSED_LOADS", "REPAIR", "CANCEL", "NATIVE_LIGHT", "DRAIN_REPAIRS", "EDITED", "LOGIN_DENY", "LOGIN_ALLOW", "PLAYER_DENY", "PLAYER_ALLOW", "PLAYER_CHANGED"}
-        required |= {"EDGE_SEEDED", "COLD_PARTIAL", "LIGHT_ATTACH"}
+        required |= {"EDGE_SEEDED", "COLD_PARTIAL", "LIGHT_ATTACH", "EMPTY_FORCE"}
         if events.count("COLD_EDIT") != 2 or events.count("COLD_SAVE") != 2:
             raise AssertionError("Unexpected cold read/write callbacks")
     if phase == "read":

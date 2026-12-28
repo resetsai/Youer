@@ -488,12 +488,15 @@
              profilerfiller.pop();
          }
  
-@@ -380,7 +_,7 @@
+@@ -380,7 +_,10 @@
  
          this.handlingTick = false;
          profilerfiller.pop();
 -        boolean flag1 = !this.players.isEmpty() || !this.getForcedChunks().isEmpty();
-+        boolean flag1 = !paperConfig().unsupportedSettings.disableWorldTickingWhenEmpty || !this.players.isEmpty() || net.neoforged.neoforge.common.world.chunk.ForcedChunkManager.hasForcedChunks(this); // Neo: Replace vanilla's has forced chunk check with neo's that checks both the vanilla and neo added ones
++        boolean flag1 = !paperConfig().unsupportedSettings.disableWorldTickingWhenEmpty || !this.players.isEmpty()
++                || ((ca.spottedleaf.moonrise.patches.chunk_system.level.ChunkSystemServerLevel)(Object)this)
++                        .moonrise$getChunkTaskScheduler().chunkHolderManager.hasForcedTickTickets()
++                || net.neoforged.neoforge.common.world.chunk.ForcedChunkManager.hasForcedChunks(this);
          if (flag1) {
              this.resetEmptyTime();
          }

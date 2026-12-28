@@ -1719,7 +1719,61 @@ public final class ProbeMod {
         mark("PENDING_LIGHT");
     }
 
+    private int emptyTicks;
+    private TickActor alone;
+    private boolean oldEmptySetting, forceAdded;
+    private void emptyWorld(ServerLevel level) {
+        var settings = level.paperConfig().unsupportedSettings;
+        var source = level.getChunkSource();
+        var pos = new ChunkPos(0, 0);
+        if (emptyTicks++ == 0) {
+            oldEmptySetting = settings.disableWorldTickingWhenEmpty;
+            settings.disableWorldTickingWhenEmpty = true;
+        }
+        // Exercise the real 300-tick idle timeout with no other world owner.
+        if (emptyTicks < 305) return;
+        if (!level.players().isEmpty() || net.neoforged.neoforge.common.world.chunk.ForcedChunkManager.hasForcedChunks(level)) {
+            throw new AssertionError("Unexpected player or persisted ticket in idle world");
+        }
+        var normal = net.minecraft.server.level.TicketType.PORTAL;
+        var force = net.minecraft.server.level.TicketType.POST_TELEPORT;
+        if (emptyTicks == 305) {
+            source.addRegionTicket(normal, pos, 2, BlockPos.ZERO, false);
+            return;
+        }
+        var manager = ((ca.spottedleaf.moonrise.patches.chunk_system.level.ChunkSystemServerLevel)(Object)level)
+                .moonrise$getChunkTaskScheduler().chunkHolderManager;
+        var holder = manager.getChunkHolder(0, 0);
+        if (holder == null || !holder.getChunkStatus().isOrAfter(net.minecraft.server.level.FullChunkStatus.ENTITY_TICKING)) {
+            if (emptyTicks > 500) throw new AssertionError("Idle chunk never became entity ticking");
+            return;
+        }
+        if (alone == null) {
+            alone = new TickActor(level);
+            alone.setPos(7.5, 90.0, 7.5);
+            if (!level.addFreshEntity(alone)) throw new AssertionError("Cannot add idle actor");
+            return;
+        }
+        if (!forceAdded) {
+            if (alone.calls != 0 || manager.hasForcedTickTickets()) throw new AssertionError("Idle control is still ticking");
+            source.addRegionTicket(force, pos, 2, -1401, true);
+            forceAdded = true;
+            return;
+        }
+        if (alone.calls != 1 || !manager.shouldForceTicks(pos.toLong())) throw new AssertionError("Failed to wake idle actor");
+        alone.discard();
+        alone = null;
+        source.removeRegionTicket(force, pos, 2, -1401, true);
+        source.removeRegionTicket(normal, pos, 2, BlockPos.ZERO, false);
+        if (manager.hasForcedTickTickets()) throw new AssertionError("Lingering world activity");
+        settings.disableWorldTickingWhenEmpty = oldEmptySetting;
+        emptyTicks = -1;
+        mark("EMPTY_FORCE");
+    }
+
     private void tick(LevelTickEvent.Post event) {
+        if (WRITE && emptyTicks >= 0 && event.getLevel() instanceof ServerLevel idle
+                && "probe-warp".equals(idle.getWorld().getName())) emptyWorld(idle);
         if (coldStage == 1 && event.getLevel() == probedLevel) coldReload(probedLevel);
         if (retainedTag != null) {
             retainedTag.putInt("youer_probe:save_tag", 0);
