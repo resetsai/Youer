@@ -1170,6 +1170,8 @@ public final class ProbeMod {
             throw new AssertionError("Wrong mailbox priority supplier");
         }
         var chunk = level.getChunk(TARGET.x, TARGET.z);
+        ProxySectionTest.verify(chunk);
+        mark("PROXY");
         if (holder.getFullChunkNow() != chunk || holder.currentlyLoading != null || chunk.getSkyLightSources() != null) {
             throw new AssertionError("Wrong published holder or light owner");
         }

@@ -44,10 +44,15 @@
 +        }
          if (p_187626_ != null) {
              if (this.sections.length == p_187626_.length) {
-@@ -109,7 +_,11 @@
+@@ -109,7 +_,15 @@
          }
  
-         replaceMissingSections(p_187624_, this.sections);
+-        replaceMissingSections(p_187624_, this.sections);
++        // The exact server proxy delegates section reads to a wrapped LevelChunk.
++        // Subclasses may access the protected array directly, including in their constructors.
++        if (this.getClass() != ImposterProtoChunk.class || !(this instanceof ca.spottedleaf.moonrise.patches.starlight.chunk.StarlightChunk)) {
++            replaceMissingSections(p_187624_, this.sections);
++        }
 +        // CraftBukkit start
 +        this.biomeRegistry = p_187624_;
      }
@@ -102,7 +107,7 @@
                              }
                          }
                      }
-@@ -435,6 +_,28 @@
+@@ -435,6 +_,33 @@
          }
      }
  
@@ -114,7 +119,12 @@
 +            int j1 = Mth.clamp(j, l, i1);
 +            int k1 = this.getSectionIndex(QuartPos.toBlock(j1));
 +
-+            this.sections[k1].setBiome(i & 3, j1 & 3, k & 3, biome);
++            LevelChunkSection section = this.sections[k1];
++            if (section == null && this.getClass() == ImposterProtoChunk.class) {
++                // CraftBukkit writes here are private to the proxy, even for an allowWrites view.
++                this.sections[k1] = section = new LevelChunkSection(this.biomeRegistry);
++            }
++            section.setBiome(i & 3, j1 & 3, k & 3, biome);
 +        } catch (Throwable throwable) {
 +            CrashReport crashreport = CrashReport.forThrowable(throwable, "Setting biome");
 +            CrashReportCategory crashreportsystemdetails = crashreport.addCategory("Biome being set");
