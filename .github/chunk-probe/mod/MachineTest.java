@@ -45,10 +45,15 @@ final class MachineTest {
         modBus.addListener((RegisterCapabilitiesEvent e) -> e.registerBlockEntity(
                 Capabilities.ItemHandler.BLOCK, TYPE.get(), (machine, side) -> machine.items));
         NeoForge.EVENT_BUS.addListener(new MachineTest()::tick);
+        NeoForge.EVENT_BUS.addListener(MachineTest::onSave);
     }
 
     private static final class MachineBlock extends Block implements EntityBlock {
         MachineBlock() { super(BlockBehaviour.Properties.of()); }
+        @Override protected void createBlockStateDefinition(
+                net.minecraft.world.level.block.state.StateDefinition.Builder<Block, BlockState> builder) {
+            builder.add(net.minecraft.world.level.block.state.properties.BlockStateProperties.POWERED);
+        }
         @Override public Machine newBlockEntity(BlockPos pos, BlockState state) {
             return new Machine(pos, state);
         }
@@ -85,6 +90,13 @@ final class MachineTest {
             tag.putInt("Scheduled", scheduled);
         }
         @Override protected void loadAdditional(CompoundTag tag, HolderLookup.Provider r) {
+            if (WRITE && tag.getInt("Energy") >= 431 && tag.getInt("Energy") <= 436) {
+                ++rejections;
+                tag.getCompound("MachineItems").remove("Items");
+                tag.getCompound("neoforge:attachments").remove("youer_probe:token");
+                tag.putInt("Energy", -1);
+                throw new IllegalStateException("injected fixture machine decoder");
+            }
             super.loadAdditional(tag, r);
             items.deserializeNBT(r, tag.getCompound("MachineItems"));
             energy = tag.getInt("Energy");
@@ -216,6 +228,82 @@ final class MachineTest {
         System.out.println("CHUNK_PROBE MOD HOPPER");
     }
 
+    private static int rejections;
+    private static boolean removeFromSave;
+
+    private static BlockPos fixture(int id) {
+        return POS.offset(id + 3, 0, 0);
+    }
+
+    private static void createFixtures(ServerLevel level) {
+        for (int i = 0; i < 6; ++i) {
+            BlockPos pos = fixture(i);
+            level.setBlock(pos, block.get().defaultBlockState(), 18);
+            var machine = (Machine) level.getBlockEntity(pos);
+            machine.energy = 431 + i;
+            machine.items.setStackInSlot(0, new ItemStack(Items.DIAMOND, i + 1));
+            machine.setData(ProbeMod.TOKEN, 901 + i);
+            machine.setChanged();
+        }
+    }
+
+    private static void onSave(net.neoforged.neoforge.event.level.ChunkDataEvent.Save event) {
+        if (!WRITE || event.getChunk().getPos().x != X || event.getChunk().getPos().z != Z) return;
+        var list = event.getData().getList("block_entities", 10);
+        for (int i = list.size() - 1; i >= 0; --i) {
+            CompoundTag tag = list.getCompound(i);
+            int id = tag.getInt("Energy") - 431;
+            if (id < 0 || id >= 6) continue;
+            if (id == 5 && removeFromSave) list.remove(i);
+            else tag.putBoolean("keepPacked", (id & 1) != 0);
+        }
+    }
+
+    private static void checkFailedDecoders(ServerLevel level) {
+        var chunk = level.getChunk(X, Z);
+        var immediate = net.minecraft.world.level.chunk.LevelChunk.EntityCreationType.IMMEDIATE;
+        for (int i = 0; i < 6; ++i) {
+            BlockPos pos = fixture(i);
+            check(chunk.getBlockEntity(pos, immediate) == null && chunk.getBlockEntity(pos, immediate) == null,
+                    "replaced rejected block entity " + pos);
+            var raw = chunk.getBlockEntityNbtForSaving(pos, level.registryAccess());
+            check(raw != null && raw.getInt("Energy") == 431 + i && raw.getBoolean("keepPacked") == ((i & 1) != 0)
+                    && raw.getCompound("neoforge:attachments").getInt("youer_probe:token") == 901 + i,
+                    "lost raw machine " + pos);
+            raw.putInt("Energy", -2);
+        }
+        check(rejections == 6, "repeated machine decoding " + rejections);
+        level.setBlock(fixture(0), level.getBlockState(fixture(0)).cycle(
+                net.minecraft.world.level.block.state.properties.BlockStateProperties.POWERED), 18);
+        check(chunk.getBlockEntity(fixture(0), immediate) == null, "same-block change lost raw state");
+        chunk.removeBlockEntity(fixture(2));
+        level.setBlock(fixture(3), net.minecraft.world.level.block.Blocks.AIR.defaultBlockState(), 18);
+        var replacement = new Machine(fixture(4), level.getBlockState(fixture(4)));
+        replacement.energy = 1234;
+        chunk.setBlockEntity(replacement);
+        removeFromSave = true;
+        chunk.setUnsaved(true);
+        System.out.println("CHUNK_PROBE MOD MACHINE_REJECTED");
+    }
+
+    private static void checkRecovery(ServerLevel level) {
+        var chunk = level.getChunk(X, Z);
+        for (int i = 0; i < 2; ++i) {
+            var restored = (Machine) level.getBlockEntity(fixture(i));
+            check(restored != null && restored.energy == 431 + i && restored.items.getStackInSlot(0).is(Items.DIAMOND)
+                    && restored.items.getStackInSlot(0).getCount() == i + 1
+                    && Integer.valueOf(901 + i).equals(restored.getExistingDataOrNull(ProbeMod.TOKEN)),
+                    "recovery failed " + i);
+        }
+        for (int i : new int[] {2, 3, 5}) {
+            var entity = (Machine) chunk.getBlockEntity(fixture(i));
+            check(entity == null || entity.energy == 0, "resurrected removed data " + i);
+        }
+        check(level.getBlockState(fixture(3)).isAir() && ((Machine) level.getBlockEntity(fixture(4))).energy == 1234,
+                "replaced machine came back");
+        System.out.println("CHUNK_PROBE MOD MACHINE_RECOVERED");
+    }
+
     private void tick(LevelTickEvent.Post event) {
         if (!(event.getLevel() instanceof ServerLevel level) || !level.dimension().equals(Level.OVERWORLD)) return;
         String step = System.getProperty(STEP);
@@ -233,6 +321,7 @@ final class MachineTest {
                         () -> true, () -> ++invalidations);
                 if (WRITE) {
                     machine.items.setStackInSlot(0, new ItemStack(Items.EMERALD, 2));
+                    createFixtures(level);
                     machine.setData(ProbeMod.TOKEN, 84);
                     var original = new CompoundTag();
                     original.putInt("payload", 294);
@@ -241,6 +330,7 @@ final class MachineTest {
                 } else {
                     check(machine.energy == 259 && machine.scheduled == 1, "shutdown state " + machine.energy + "/" + machine.scheduled);
                     verify();
+                    checkRecovery(level);
                     check(machine.getData(ProbeMod.MUTABLE).getInt("payload") == 294,
                             "previously unreadable attachment missing after restart");
                     System.out.println("CHUNK_PROBE MOD MACHINE_RESTART");
@@ -282,6 +372,7 @@ final class MachineTest {
                         && invalidations > baseline, "handler was not refreshed");
                 if (WRITE) {
                     check(!machine.hasData(ProbeMod.MUTABLE), "rejected decoder leaked a value");
+                    checkFailedDecoders(level);
                     machine.getData(ProbeMod.MUTABLE).putInt("payload", -294);
                     machine.setChanged();
                 } else check(machine.getData(ProbeMod.MUTABLE).getInt("payload") == 294,

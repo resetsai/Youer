@@ -36,7 +36,7 @@
  import org.slf4j.Logger;
  
  public class LevelChunk extends ChunkAccess implements net.neoforged.neoforge.attachment.IAttachmentHolder {
-@@ -82,6 +_,48 @@
+@@ -82,6 +_,88 @@
      private final Int2ObjectMap<GameEventListenerRegistry> gameEventListenerRegistrySections;
      private final LevelChunkTicks<Block> blockTicks;
      private final LevelChunkTicks<Fluid> fluidTicks;
@@ -57,6 +57,46 @@
 +        }
 +    }
 +    // CraftBukkit end
++
++    // Unreadable block entities are neither live nor candidates for implicit
++    // reconstruction. Keep them separate from the pending map, which is
++    // drained by postProcessGeneration even when a decoder has failed.
++    @Nullable
++    private Map<BlockPos, CompoundTag> youer$unreadBlockEntities;
++
++    @Nullable
++    public BlockEntity youer$decodeBlockEntity(BlockPos pos, BlockState state, CompoundTag raw) {
++        BlockEntity decoded = BlockEntity.loadStatic(pos, state, raw.copy(), this.level.registryAccess());
++        if (decoded == null && !"DUMMY".equals(raw.getString("id")) && !this.blockEntities.containsKey(pos)) {
++            if (this.youer$unreadBlockEntities == null) this.youer$unreadBlockEntities = new java.util.HashMap<>();
++            this.youer$unreadBlockEntities.put(pos.immutable(), raw.copy());
++            LOGGER.warn("Retaining unreadable block entity {} at {} for a future load", raw.getString("id"), pos);
++        }
++        return decoded;
++    }
++
++    private boolean youer$unread(BlockPos pos) {
++        return this.youer$unreadBlockEntities != null && this.youer$unreadBlockEntities.containsKey(pos);
++    }
++
++    private void youer$discardUnread(BlockPos pos) {
++        if (this.youer$unreadBlockEntities == null || this.youer$unreadBlockEntities.remove(pos) == null) return;
++        if (this.youer$unreadBlockEntities.isEmpty()) this.youer$unreadBlockEntities = null;
++        this.setUnsaved(true);
++    }
++
++    @Override
++    public java.util.Set<BlockPos> getBlockEntitiesPos() {
++        var positions = super.getBlockEntitiesPos();
++        if (this.youer$unreadBlockEntities != null) positions.addAll(this.youer$unreadBlockEntities.keySet());
++        return positions;
++    }
++
++    @Override
++    public void setBlockEntityNbt(CompoundTag raw) {
++        if (this.youer$unreadBlockEntities != null) this.youer$discardUnread(BlockEntity.getPosFromTag(raw));
++        super.setBlockEntityNbt(raw);
++    }
 +
 +    // Youer start - per-chunk block entity tick limit
 +    /**
@@ -176,9 +216,10 @@
      @Nullable
      @Override
      public BlockState setBlockState(BlockPos p_62865_, BlockState p_62866_, boolean p_62867_) {
-@@ -269,7 +_,7 @@
+@@ -269,7 +_,8 @@
                  }
  
++                if (this.youer$unreadBlockEntities != null && !blockstate.is(block)) this.youer$discardUnread(p_62865_);
                  boolean flag2 = blockstate.hasBlockEntity();
 -                if (!this.level.isClientSide) {
 +                if (!this.level.isClientSide && !this.level.restoringBlockSnapshots) { // Youer - don't run onRemove when undoing a cancelled place
@@ -195,6 +236,12 @@
                          p_62866_.onPlace(this.level, p_62865_, blockstate, p_62867_);
                      }
  
+@@ -292,4 +_,4 @@
+                         if (blockentity == null) {
+-                            blockentity = ((EntityBlock)block).newBlockEntity(p_62865_, p_62866_);
++                            blockentity = this.youer$unread(p_62865_) ? null : ((EntityBlock)block).newBlockEntity(p_62865_, p_62866_);
+                             if (blockentity != null) {
+                                 this.addAndRegisterBlockEntity(blockentity);
 @@ -327,6 +_,10 @@
      @Nullable
      public BlockEntity getBlockEntity(BlockPos p_62868_, LevelChunk.EntityCreationType p_62869_) {
@@ -206,6 +253,12 @@
          if (blockentity == null) {
              CompoundTag compoundtag = this.pendingBlockEntities.remove(p_62868_);
              if (compoundtag != null) {
+@@ -340,4 +_,4 @@
+         if (blockentity == null) {
+-            if (p_62869_ == LevelChunk.EntityCreationType.IMMEDIATE) {
++            if (p_62869_ == LevelChunk.EntityCreationType.IMMEDIATE && !this.youer$unread(p_62868_)) {
+                 blockentity = this.createBlockEntity(p_62868_);
+                 if (blockentity != null) {
 @@ -344,9 +_,6 @@
                      this.addAndRegisterBlockEntity(blockentity);
                  }
@@ -232,8 +285,9 @@
          } else {
              BlockState blockstate1 = p_156374_.getBlockState();
              if (blockstate != blockstate1) {
-@@ -403,7 +_,16 @@
+@@ -403,7 +_,17 @@
              BlockEntity blockentity = this.blockEntities.put(blockpos.immutable(), p_156374_);
++            this.youer$discardUnread(blockpos);
              if (blockentity != null && blockentity != p_156374_) {
                  blockentity.setRemoved();
 -            }
@@ -250,7 +304,7 @@
          }
      }
  
-@@ -412,9 +_,13 @@
+@@ -412,9 +_,17 @@
      public CompoundTag getBlockEntityNbtForSaving(BlockPos p_62932_, HolderLookup.Provider p_323699_) {
          BlockEntity blockentity = this.getBlockEntity(p_62932_);
          if (blockentity != null && !blockentity.isRemoved()) {
@@ -262,10 +316,15 @@
 +                throw new IllegalStateException("Cannot serialize " + blockentity.getClass().getName() + " at " + p_62932_, e);
 +            }
          } else {
++            if (this.youer$unreadBlockEntities != null) {
++                var retained = this.youer$unreadBlockEntities.get(p_62932_);
++                if (retained != null) return retained.copy();
++            }
              CompoundTag compoundtag = this.pendingBlockEntities.get(p_62932_);
              if (compoundtag != null) {
-@@ -430,12 +_,21 @@
+@@ -430,12 +_,22 @@
      public void removeBlockEntity(BlockPos p_62919_) {
++        this.youer$discardUnread(p_62919_);
          if (this.isInLevel()) {
              BlockEntity blockentity = this.blockEntities.remove(p_62919_);
 +
@@ -428,7 +487,8 @@
 +                if (Youer.DEBUG) LOGGER.warn("Tried to load a DUMMY block entity @ {} but found not block entity block {} at location", p_62871_, blockstate);
              }
          } else {
-             blockentity = BlockEntity.loadStatic(p_62871_, blockstate, p_62872_, this.level.registryAccess());
+-            blockentity = BlockEntity.loadStatic(p_62871_, blockstate, p_62872_, this.level.registryAccess());
++            blockentity = this.youer$decodeBlockEntity(p_62871_, blockstate, p_62872_);
 @@ -569,7 +_,7 @@
              blockentity.setLevel(this.level);
              this.addAndRegisterBlockEntity(blockentity);

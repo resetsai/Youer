@@ -401,7 +401,7 @@
 +                if (data.getBoolean("keepPacked")) {
 +                    chunk.setBlockEntityNbt(data);
 +                } else {
-+                    BlockEntity entity = BlockEntity.loadStatic(pos, chunk.getBlockState(pos), data, level.registryAccess());
++                    BlockEntity entity = chunk.youer$decodeBlockEntity(pos, chunk.getBlockState(pos), data);
 +                    if (entity != null) chunk.setBlockEntity(entity);
 +                }
 +            }
