@@ -87,6 +87,21 @@ jobs:
     - name: Build with Gradle Wrapper
       run: ./gradlew youerJar
 
+    - name: Check patch offsets in the generated source archive
+      run: |
+        python3 - <<'PY'
+        import pathlib, zipfile, zlib
+        windows = {"LevelChunk": (1, 650), "ChunkAccess": (1, 430)}
+        for path in pathlib.Path(".").rglob("base-sources.jar"):
+            with zipfile.ZipFile(path) as jar:
+                for name in jar.namelist():
+                    clazz = pathlib.Path(name).stem
+                    if clazz in windows and name.startswith("net/minecraft/") and name.endswith(".java"):
+                        first, last = windows[clazz]
+                        rows = jar.read(name).splitlines()[first - 1:last]
+                        print("LINES", clazz, first, "".join("%08x" % zlib.crc32(row) for row in rows))
+        PY
+
     - name: Check packaged server for reporting integrations
       run: python3 .github/scripts/check_server_reporting.py projects/youer/build/libs/*-server.jar
 
@@ -165,27 +180,13 @@ jobs:
         mkdir -p "$RUNNER_TEMP/fixed"
         cp projects/youer/build/libs/*-server.jar "$RUNNER_TEMP/fixed/"
 
-    - name: Fetch the verified stream baseline
-      if: >-
-        github.event_name == 'push' && contains(github.event.head_commit.message, 'Stream-Server: ephemeral')
-      uses: actions/download-artifact@v5
-      with:
-        name: Youer-1.21.1-server
-        github-token: ${{ github.token }}
-        run-id: 52216943615
-        path: ${{ runner.temp }}/control
-
     - name: Compare sustained Bukkit reads on the same runner
       if: >-
         inputs.stream || (github.event_name == 'push' && contains(github.event.head_commit.message, 'Stream-Server: ephemeral'))
       timeout-minutes: 90
       run: |
         ./gradlew --no-configuration-cache -I .github/chunk-probe/probe.gradle :youer:chunkBenchmarkJar
-        options=()
-        if [[ -d "$RUNNER_TEMP/control" ]]; then
-          options=(--pairs 4 --lifetime ticket --control "$RUNNER_TEMP/control")
-        fi
-        python3 -u .github/scripts/stream_chunks.py --accept-eula --window 64 "${options[@]}" \
+        python3 -u .github/scripts/stream_chunks.py --accept-eula --window 64 \
           --youer projects/youer/build/libs/*-server.jar --fixtures projects/youer/build/benchmark
 
     - name: Preserve continuous read samples

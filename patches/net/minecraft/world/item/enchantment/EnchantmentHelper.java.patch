@@ -57,6 +57,21 @@
 @@ -149,1 +_,1 @@
 -        for (EquipmentSlot equipmentslot : EquipmentSlot.values()) {
 +        for (EquipmentSlot equipmentslot : YOUER_EQUIPMENT_SLOTS) {
+@@ -260,3 +_,13 @@
+     public static void tickEffects(ServerLevel p_345788_, LivingEntity p_344873_) {
+-        runIterationOnEquipment(p_344873_, (p_344432_, p_344433_, p_344434_) -> p_344432_.value().tick(p_345788_, p_344433_, p_344434_, p_344873_));
++        // Empty equipment is common. Keep slot lookup and modded enchantment
++        // iteration interleaved so an earlier effect can change a later slot.
++        EnchantmentInSlotVisitor visitor = null;
++        for (EquipmentSlot slot : YOUER_EQUIPMENT_SLOTS) {
++            ItemStack stack = p_344873_.getItemBySlot(slot);
++            if (stack.isEmpty()) continue;
++            if (visitor == null) {
++                visitor = (enchantment, rank, inUse) -> enchantment.value().tick(p_345788_, rank, inUse, p_344873_);
++            }
++            runIterationOnItem(stack, slot, p_344873_, visitor);
++        }
+     }
 @@ -325,7 +_,13 @@
          return Math.max(0, mutablefloat.intValue());
      }

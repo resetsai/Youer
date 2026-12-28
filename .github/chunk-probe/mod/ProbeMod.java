@@ -1,6 +1,12 @@
 package ci.modprobe;
 
 import com.mohistmc.youer.chunk.SectionPalettes;
+import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.enchantment.Enchantment;
+import net.minecraft.world.item.enchantment.EnchantmentHelper;
+import net.minecraft.world.item.enchantment.ItemEnchantments;
 import com.mohistmc.youer.chunk.ChunkRelighter;
 import com.mojang.serialization.Codec;
 import net.minecraft.nbt.CompoundTag;
@@ -72,6 +78,25 @@ public final class ProbeMod {
     static final Supplier<AttachmentType<Integer>> TOKEN = TYPES.register("token",
             () -> AttachmentType.builder(() -> 0).serialize(Codec.INT).build());
     private static final DeferredRegister.Blocks BLOCKS = DeferredRegister.createBlocks("youer_probe");
+    private static final DeferredRegister<Item> ITEMS =
+            DeferredRegister.create(net.minecraft.core.registries.Registries.ITEM, "youer_probe");
+    private static final Supplier<EquipmentProbe> EQUIPMENT = ITEMS.register("equipment", EquipmentProbe::new);
+
+    private static final class EquipmentProbe extends Item {
+        Runnable onLookup;
+
+        EquipmentProbe() { super(new Item.Properties()); }
+
+        @Override public ItemEnchantments getAllEnchantments(ItemStack stack,
+                net.minecraft.core.HolderLookup.RegistryLookup<Enchantment> lookup) {
+            if (onLookup == null) return ItemEnchantments.EMPTY;
+            onLookup.run();
+            var effects = new ItemEnchantments.Mutable(ItemEnchantments.EMPTY);
+            effects.set(lookup.getOrThrow(net.minecraft.world.item.enchantment.Enchantments.UNBREAKING), 1);
+            return effects.toImmutable();
+        }
+    }
+
     static final Supplier<AttachmentType<CompoundTag>> MUTABLE = TYPES.register("mutable", () ->
             AttachmentType.builder(() -> new CompoundTag()).serialize(
                     new net.neoforged.neoforge.attachment.IAttachmentSerializer<CompoundTag, CompoundTag>() {
@@ -174,6 +199,7 @@ public final class ProbeMod {
     public ProbeMod(IEventBus modBus) {
         TYPES.register(modBus);
         FLUIDS.register(modBus);
+        ITEMS.register(modBus);
         MachineTest.register(modBus, BLOCKS);
         BLOCKS.register(modBus);
         modBus.addListener((net.neoforged.neoforge.common.world.chunk.RegisterTicketControllersEvent event) ->
@@ -1634,6 +1660,34 @@ public final class ProbeMod {
 
     public static final class TickActor extends net.minecraft.world.entity.decoration.ArmorStand {
         int calls;
+        private EquipmentSlot[] order;
+        private ItemStack held;
+        private int slotReads, effects;
+
+        @Override public ItemStack getItemBySlot(EquipmentSlot slot) {
+            if (order == null) return super.getItemBySlot(slot);
+            if (slot != order[slotReads++]) throw new AssertionError("Equipment iteration order");
+            return slotReads == 1 || (slotReads == 2 && effects == 1) ? held : ItemStack.EMPTY;
+        }
+
+        void checkEquipment(ServerLevel level) {
+            EquipmentProbe probe = EQUIPMENT.get();
+            held = new ItemStack(probe);
+            order = EquipmentSlot.values();
+            probe.onLookup = () -> ++effects;
+            try {
+                EnchantmentHelper.tickEffects(level, this);
+                if (effects != 2 || slotReads != order.length) throw new AssertionError("Dynamic enchantment lookup " + effects);
+                held = ItemStack.EMPTY;
+                slotReads = 0;
+                EnchantmentHelper.tickEffects(level, this);
+                if (effects != 2 || slotReads != order.length) throw new AssertionError("Empty equipment lookup");
+            } finally {
+                order = null;
+                probe.onLookup = null;
+            }
+        }
+
 
         TickActor(ServerLevel level) {
             super(level, POS.getX() + 0.5D, POS.getY() + 20, POS.getZ() + 0.5D);
@@ -1698,6 +1752,7 @@ public final class ProbeMod {
 
     private void checkEntityListeners(ServerLevel level) {
         TickActor sample = new TickActor(level);
+        sample.checkEquipment(level);
         var retained = new java.util.ArrayList<BlockPos>();
         var expected = new java.util.ArrayList<BlockPos>();
         for (double x : new double[] { -16.001, -16.0, -0.001, 0.0, 0.99999, 1.0, 18.5 }) {
