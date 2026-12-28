@@ -1581,25 +1581,44 @@ public final class CraftServer implements Server {
             return false;
         }
 
+        var scheduler = ((ca.spottedleaf.moonrise.patches.chunk_system.level.ChunkSystemServerLevel) (Object) handle)
+                .moonrise$getChunkTaskScheduler();
+        boolean complete;
         handle.youer$unloaded = true;
         try {
             if (save) {
-                handle.save(null, true, false); // Paper - Fix saving in unloadWorld
+                handle.save(null, true, false);
+                if (scheduler.chunkHolderManager.youer$incompleteFlush()) {
+                    handle.youer$unloaded = false;
+                    this.getLogger().severe("Refusing to unload world " + world.getName() + " after an incomplete chunk save");
+                    return false;
+                }
             }
 
             handle.getChunkSource().close(save);
+            complete = !scheduler.chunkHolderManager.youer$incompleteFlush();
+        } catch (Exception ex) {
+            this.getLogger().log(Level.SEVERE, "Unable to unload world " + world.getName(), ex);
+            if (!scheduler.hasShutdown()) {
+                handle.youer$unloaded = false;
+                return false;
+            }
+            complete = false;
+        }
+
+        // Once the scheduler is sealed this world cannot safely resume ticking.
+        try {
             handle.convertable.close();
         } catch (Exception ex) {
-            handle.youer$unloaded = false;
-            this.getLogger().log(Level.SEVERE, "Unable to unload world " + world.getName(), ex);
-            return false;
+            this.getLogger().log(Level.SEVERE, "Unable to close world storage for " + world.getName(), ex);
+            complete = false;
         }
 
         String worldname = world.getName().startsWith("DIM") ? world.getName() : world.getName().toLowerCase(java.util.Locale.ENGLISH);
         this.worlds.remove(worldname);
         Level2LevelStem.plugin_worlds.remove(worldname);
         this.console.removeLevel(handle);
-        return true;
+        return complete;
     }
 
     public void removeWorld(ServerLevel world) {

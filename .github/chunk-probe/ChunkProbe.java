@@ -972,9 +972,26 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
         checkEntityTasks(extra);
         if (write) {
             marker.setType(Material.GOLD_BLOCK, false);
+            var chest = extra.getBlockAt(8, 80, 7);
+            chest.setType(Material.CHEST, false);
+            ((org.bukkit.block.Chest) chest.getState()).getBlockInventory().setItem(7,
+                    new org.bukkit.inventory.ItemStack(Material.EMERALD, 17));
+            System.setProperty("youer.probe.rejectExtraSave", "true");
+            try {
+                require(!Bukkit.unloadWorld(extra, true) && Bukkit.getWorld("probe-extra") == extra
+                        && extra.getChunkAtAsync(0, 0, false).join() != null, "Failed save detached the live world");
+            } finally {
+                System.clearProperty("youer.probe.rejectExtraSave");
+            }
+            // Do not touch the target chunk between rejection and retry.
             require(Bukkit.unloadWorld(extra, true), "Cannot save and unload a plugin world");
         } else {
             require(marker.getType() == Material.GOLD_BLOCK, "Lost secondary world marker on restart");
+            var chest = (org.bukkit.block.Chest) extra.getBlockAt(8, 80, 7).getState();
+            var retained = chest.getBlockInventory().getItem(7);
+            require(retained != null && retained.getType() == Material.EMERALD && retained.getAmount() == 17,
+                    "Lost inventory after retrying world save");
+            getLogger().info("CHUNK_PROBE RETRIED_SAVE");
             marker.setType(Material.AIR, false);
             require(Bukkit.unloadWorld(extra, false), "Cannot discard a plugin world");
             World reopened = Bukkit.createWorld(creator);

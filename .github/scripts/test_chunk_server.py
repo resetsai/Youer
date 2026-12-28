@@ -234,6 +234,22 @@ def boot(root, phase, port, releases, migrate=False):
             errors.append("Target data, load and unload events out of order")
     listener_failures = [line for line in output.splitlines() if "Chunk unload listener failed at " in line]
     incomplete = [line for line in output.splitlines() if "Incomplete chunk save" in line]
+    save_errors = [line for line in output.splitlines() if "Failed to save chunk" in line]
+    refusals = [line for line in output.splitlines() if "Refusing to unload world" in line]
+    if phase == "write" and releases:
+        if (events.count("REFUSE_SAVE") != 1 or "injected fixture save failure" not in output
+                or len(save_errors) != 1 or "Failed to save chunk data (0,0)" not in save_errors[0]
+                or len(refusals) != 1 or "Refusing to unload world probe-extra after an incomplete chunk save" not in refusals[0]
+                or len(incomplete) != 2 or "probe-extra" not in incomplete[0]):
+            errors.append(f"Unexpected rejection of an explicit world save: {save_errors} {refusals} {incomplete}")
+        else:
+            incomplete.pop(0)
+            print("CHUNK_PROBE rejected failed world save, kept the scheduler open and retried")
+    else:
+        errors.extend(save_errors)
+        errors.extend(refusals)
+        if phase == "read" and releases and "CHUNK_PROBE RETRIED_SAVE" not in output:
+            errors.append("Missing persisted inventory after retry")
     if phase == "write":
         if (len(listener_failures) != 1 or "[23, 10]" not in listener_failures[0] or len(incomplete) != 1
                 or "injected fixture unload failure" not in output or "UNLIT" not in events):
@@ -263,7 +279,7 @@ def boot(root, phase, port, releases, migrate=False):
             or (phase != "legacy" and "Moonrise chunk scheduler, region I/O and Starlight enabled" not in output)
             or (migrate and f"CHUNK_PROBE MIGRATION {phase}" not in output)
             or any(error in output for error in (
-                "CHUNK_PROBE FAIL", "Could not pass event", "Exception stopping the server", "Failed to save chunk",
+                "CHUNK_PROBE FAIL", "Could not pass event", "Exception stopping the server",
                 "Failed to save level", "Exception in server tick loop",
                 "Could not save data", "Mixin apply failed", "Exception when flushing regions", "Incomplete region flush", "Failed to save entity data", "Failed to save poi data",
             ))):

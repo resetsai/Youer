@@ -191,9 +191,18 @@ public final class ChunkHolderManager {
         };
     }
 
+    // Only the tick thread can flush a world. A later successful flush supersedes
+    // an earlier failure, including a region write retried from the I/O queue.
+    private boolean incompleteFlush;
+
+    public boolean youer$incompleteFlush() {
+        return this.incompleteFlush;
+    }
+
     public void close(final boolean save, final boolean halt) {
         TickThread.ensureTickThread("Closing world off-main");
         if (this.taskScheduler.hasShutdown()) return;
+        this.incompleteFlush = false;
         // Seal cold loads before callbacks or executor shutdown. Existing holders
         // and the independent region I/O scheduler remain available for saving.
         this.taskScheduler.setShutdown(true);
@@ -225,6 +234,7 @@ public final class ChunkHolderManager {
 
     private void closeRegionFiles(final boolean halt) {
         MoonriseRegionFileIO.closeAndFlush(this.world);
+        this.incompleteFlush |= MoonriseRegionFileIO.hasUnsavedData(this.world);
         if (halt) {
             LOGGER.info("Waiting 60s for chunk I/O to halt for world '" + WorldUtil.getWorldName(this.world) + "'");
             boolean haltIODone = this.taskScheduler.haltIO(true, TimeUnit.SECONDS.toNanos(60L));
@@ -242,6 +252,7 @@ public final class ChunkHolderManager {
             try {
                 MoonriseRegionFileIO.getControllerFor(this.world, type).getCache().close();
             } catch (final IOException ex) {
+                this.incompleteFlush = true;
                 LOGGER.error("Failed to close '" + type.name() + "' regionfile cache for world '" + WorldUtil.getWorldName(this.world) + "'", ex);
             }
         }
@@ -376,6 +387,7 @@ public final class ChunkHolderManager {
                 incomplete = true;
                 LOGGER.error("Exception when flushing regions in world '" + WorldUtil.getWorldName(this.world) + "'", ex);
             }
+            this.incompleteFlush = incomplete;
         }
         if (incomplete) {
             LOGGER.error("Incomplete chunk save for world '{}'", WorldUtil.getWorldName(this.world));

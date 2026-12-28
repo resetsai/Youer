@@ -844,6 +844,12 @@ public final class ProbeMod {
     }
 
     private void save(ChunkDataEvent.Save event) {
+        if (WRITE && Boolean.getBoolean("youer.probe.rejectExtraSave")
+                && event.getLevel() instanceof ServerLevel level && "probe-extra".equals(level.getWorld().getName())
+                && event.getChunk().getPos().x == 0 && event.getChunk().getPos().z == 0) {
+            mark("REFUSE_SAVE");
+            throw new IllegalStateException("injected fixture save failure");
+        }
         if (!WRITE && event.getLevel() == probedLevel && pendingActivations.remove(event.getChunk().getPos())) {
             if (!(event.getChunk() instanceof LevelChunk) || event.getData().contains("entities")
                     || event.getData().getList("block_entities", 10).size() != (event.getChunk().getPos().x == 228 ? 1 : 2)) {
