@@ -17,18 +17,20 @@
 +    private AttributeInstance youer$movement;
  
      public AttributeMap(AttributeSupplier p_22144_) {
-@@ -50,4 +_,10 @@
+@@ -49,3 +_,13 @@
+ 
      @Nullable
      public AttributeInstance getInstance(Holder<Attribute> p_250010_) {
--        return this.attributes.computeIfAbsent(p_250010_, p_326793_ -> this.supplier.createInstance(this::onAttributeModified, (Holder<Attribute>)p_326793_));
 +        if (p_250010_ == Attributes.OXYGEN_BONUS && this.youer$oxygen != null) return this.youer$oxygen;
 +        if (p_250010_ == Attributes.MOVEMENT_SPEED && this.youer$movement != null) return this.youer$movement;
-+        AttributeInstance result = this.attributes.computeIfAbsent(p_250010_, p_326793_ ->
-+            this.supplier.createInstance(this::onAttributeModified, (Holder<Attribute>)p_326793_));
++        AttributeInstance result = this.youer$lookup(p_250010_);
 +        if (p_250010_ == Attributes.OXYGEN_BONUS) this.youer$oxygen = result;
 +        else if (p_250010_ == Attributes.MOVEMENT_SPEED) this.youer$movement = result;
 +        return result;
-     }
++    }
++
++    @Nullable
++    private AttributeInstance youer$lookup(Holder<Attribute> p_250010_) {
 @@ -134,10 +_,21 @@
                      if (attributeinstance != null) {
                          attributeinstance.load(compoundtag);
