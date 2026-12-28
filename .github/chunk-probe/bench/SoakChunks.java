@@ -36,6 +36,82 @@ final class SoakChunks implements Listener {
     private int pending, group = -1, draining;
     private volatile Throwable failure;
 
+    private static final com.sun.management.ThreadMXBean THREADS =
+            (com.sun.management.ThreadMXBean)ManagementFactory.getThreadMXBean();
+    private long started, mainCpu, mainBytes, firstSave, beforeSaveCpu, beforeSaveBytes;
+    private int saves;
+    private jdk.jfr.Recording recording;
+    private boolean captured;
+
+    @EventHandler public void beginTick(com.destroystokyo.paper.event.server.ServerTickStartEvent event) {
+        if (verify) return;
+        saves = 0;
+        started = System.nanoTime();
+        mainCpu = THREADS.getCurrentThreadCpuTime();
+        mainBytes = THREADS.getCurrentThreadAllocatedBytes();
+    }
+
+    @EventHandler public void save(org.bukkit.event.world.WorldSaveEvent event) {
+        if (verify || saves++ != 0) return;
+        firstSave = System.nanoTime();
+        beforeSaveCpu = THREADS.getCurrentThreadCpuTime();
+        beforeSaveBytes = THREADS.getCurrentThreadAllocatedBytes();
+    }
+
+    @EventHandler public void endTick(com.destroystokyo.paper.event.server.ServerTickEndEvent event) {
+        if (verify || started == 0) return;
+        long end = System.nanoTime();
+        if (saves == 0 && end - started < 50_000_000L) return;
+        long cpu = THREADS.getCurrentThreadCpuTime();
+        long bytes = THREADS.getCurrentThreadAllocatedBytes();
+        // The suffix includes all remaining work after the first WorldSaveEvent.
+        // Attribute actual save CPU with the independent JFR trace below.
+        System.out.printf(java.util.Locale.ROOT,
+                "PLAYER_BENCH tick number=%d age=%d saves=%d wall_ms=%.3f main_ms=%.3f bytes=%d"
+                        + " suffix_ms=%.3f suffix_main_ms=%.3f suffix_bytes=%d%n",
+                event.getTickNumber(), age, saves, (end - started) / 1e6, (cpu - mainCpu) / 1e6, bytes - mainBytes,
+                saves == 0 ? 0.0 : (end - firstSave) / 1e6, saves == 0 ? 0.0 : (cpu - beforeSaveCpu) / 1e6,
+                saves == 0 ? 0 : bytes - beforeSaveBytes);
+        if (recording != null && saves > 0) captured = true;
+    }
+
+    private void endTrace() throws Exception {
+        Path file = Path.of("first-save.jfr");
+        try (var active = recording) {
+            active.dump(file);
+            recording = null;
+        }
+        // Only report method counts. Raw recordings never leave the temporary JVM directory.
+        Map<String, Integer> counts = new HashMap<>();
+        int samples = 0;
+        try (var input = new jdk.jfr.consumer.RecordingFile(file)) {
+            while (input.hasMoreEvents()) {
+                var event = input.readEvent();
+                if (!event.getEventType().getName().equals("jdk.ExecutionSample") || event.getStackTrace() == null) continue;
+                var thread = event.getThread("sampledThread");
+                if (thread == null || !"Server thread".equals(thread.getJavaName())) continue;
+                var frames = event.getStackTrace().getFrames();
+                if (frames.stream().noneMatch(f -> f.getMethod().getName().equals("saveEverything")
+                        && f.getMethod().getType().getName().equals("net.minecraft.server.MinecraftServer"))) continue;
+                ++samples;
+                for (var frame : frames) {
+                    var method = frame.getMethod();
+                    String name = method.getType().getName() + "." + method.getName();
+                    if (name.startsWith("com.mohistmc.") || name.startsWith("ca.spottedleaf.")
+                            || name.startsWith("net.minecraft.") || name.startsWith("net.neoforged.")) {
+                        counts.merge(name, 1, Integer::sum);
+                        break;
+                    }
+                }
+            }
+        } finally {
+            Files.deleteIfExists(file);
+        }
+        System.out.println("PLAYER_BENCH save_samples=" + samples);
+        counts.entrySet().stream().sorted(Map.Entry.<String, Integer>comparingByValue().reversed()).limit(16)
+                .forEach(entry -> System.out.println("PLAYER_BENCH save_site " + entry));
+    }
+
     private static final class Target {
         final int x, z;
         int version, loads, unloads;
@@ -69,6 +145,13 @@ final class SoakChunks implements Listener {
             positions.put(coordinate(target.x, target.z), target);
         }
         Bukkit.getPluginManager().registerEvents(this, plugin);
+        if (!verify && Boolean.getBoolean("bench.traceSaves")) {
+            recording = new jdk.jfr.Recording();
+            recording.setMaxSize(12L << 20);
+            recording.setMaxAge(java.time.Duration.ofSeconds(15));
+            recording.enable("jdk.ExecutionSample").withPeriod(java.time.Duration.ofMillis(1)).withStackTrace();
+            recording.start();
+        }
     }
 
     private void start() throws Exception {
@@ -210,6 +293,10 @@ final class SoakChunks implements Listener {
                 || acquired != cycles * BATCH || released != acquired || loads != acquired || unloads != loads) {
             throw new AssertionError("Unbalanced cycles=" + cycles + " completed=" + completed + " loads=" + loads);
         }
+        if (recording != null) {
+            if (!captured) throw new AssertionError("No complete world save captured");
+            endTrace();
+        }
         if (!verify) Files.write(MANIFEST, Arrays.stream(targets).map(t -> Integer.toString(t.version)).toList());
         System.out.println("CHUNK_BENCH done phase=" + (verify ? "verify" : "soak") + " errors=0 cycles=" + cycles
                 + " requests=" + requests + " callbacks=" + completed + " cancelled=" + cancelled
@@ -218,6 +305,7 @@ final class SoakChunks implements Listener {
     }
 
     boolean tick(boolean stop) throws Exception {
+        if (captured && recording != null && recording.getState() == jdk.jfr.RecordingState.RUNNING) recording.stop();
         if (++age == 1) start();
         if (failure != null) throw new AssertionError("Soak callback", failure);
         if (group >= 0) updateBatch();

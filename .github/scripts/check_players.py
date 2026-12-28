@@ -365,6 +365,7 @@ def main():
     parser.add_argument("--control", type=Path, help="Pair this Moonrise Youer build with --youer, alternating order")
     parser.add_argument("--pairs", type=int, default=3, choices=range(1, 9))
     parser.add_argument("--profile", action="store_true", help="Collect diagnostic profiles outside comparative runs")
+    parser.add_argument("--trace-saves", action="store_true", help="Sample the first full save in an isolated soak")
     parser.add_argument("--soak-minutes", type=int, default=0, choices=range(0, 121), metavar="N",
                         help="Stress Youer with six clients, release mods/plugins and a cold chunk rotation")
     parser.add_argument("--drivers", nargs="+", choices=tuple(SERVERS), default=tuple(SERVERS))
@@ -374,6 +375,8 @@ def main():
     parser.add_argument("--servers", choices=("youer", "original", "paper", "purpur", "neoforge"), nargs="+")
     parser.add_argument("--layout", choices=("dense", "spread"), nargs="+", default=("spread", "dense"))
     args = parse_comparison(parser)
+    if args.trace_saves and args.soak_minutes < 6:
+        parser.error("--trace-saves requires at least six minutes of soak time")
     if args.soak_minutes and (args.profile or args.control or args.servers != ["youer"] or args.drivers != ["bukkit"]
                               or len(args.layout) != 1):
         parser.error("--soak-minutes requires one layout, --servers youer --drivers bukkit, without --profile or --control")
@@ -384,7 +387,7 @@ def main():
     args.rounds, args.side = 0, 0
     destination = Path("players-profile.json" if args.profile else "players-results.json")
     environment = dict(cpu=os.cpu_count(), capacity=cpu_capacity(), platform=platform.platform(), commit=os.getenv("GITHUB_SHA"),
-                       players=CLIENTS, profiled=args.profile, reverse=args.reverse, entities=CLIENTS * PER_CLIENT, distance=4,
+                       players=CLIENTS, profiled=args.profile or args.trace_saves, reverse=args.reverse, entities=CLIENTS * PER_CLIENT, distance=4,
                        soak_minutes=args.soak_minutes, compare_workers=args.compare_workers, control=os.getenv("CONTROL_SHA"),
                        seed=417109, pairs=args.pairs if args.control else None, drivers=args.drivers, layouts=args.layout,
                        java=subprocess.check_output(["java", "-version"], stderr=subprocess.STDOUT, text=True))
@@ -410,6 +413,8 @@ def main():
                         clients = Clients(root, layout == "dense", args.soak_minutes)
                         settings = ("-Dbench.players=true", "-Dbench.dense=" + str(clients.dense).lower(),
                                     "-Dbench.session=" + clients.token, f"-Dbench.soakMinutes={args.soak_minutes}")
+                        if args.trace_saves:
+                            settings += ("-Dbench.traceSaves=true",)
                         settings, expected = paired_settings(args.compare_workers, flavor == "control", settings)
                         server = "youer" if flavor == "control" else flavor
                         output = run(root, launch, server, "players", args, settings, clients=clients)
@@ -425,6 +430,19 @@ def main():
                             entry["measured_workers"] = expected
                         entry.update(summarize(output, clients.results, args.soak_minutes))
                         if args.soak_minutes:
+                            ticks = [dict((k, float(v)) for k, v in (pair.split("=", 1) for pair in line.split()))
+                                     for line in re.findall(r"PLAYER_BENCH tick ([^\r\n]+)", output)]
+                            entry["slow_or_saving_ticks"] = ticks
+                            saves = [tick for tick in ticks if tick["saves"]]
+                            if args.soak_minutes >= 6 and not saves:
+                                raise AssertionError("No world save during the soak")
+                            if saves:
+                                print("SOAK SAVE", len(saves), "first", saves[0], "max suffix ms",
+                                      max(tick["suffix_ms"] for tick in saves), flush=True)
+                            if args.trace_saves:
+                                entry["save_samples"] = int(re.search(r"PLAYER_BENCH save_samples=(\d+)", output)[1])
+                                entry["save_sites"] = dict((site, int(count)) for site, count in
+                                                           re.findall(r"PLAYER_BENCH save_site (\S+)=(\d+)", output))
                             entry["rotation"] = parse(output)
                             done = entry["rotation"][-1]
                             if (done["kind"] != "done" or done["phase"] != "soak" or done["errors"]

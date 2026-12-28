@@ -23,6 +23,7 @@ on:
           - stream
           - stream-reverse
           - soak
+          - save-trace
           - tickets
           - wide-tickets
           - profile
@@ -56,9 +57,9 @@ jobs:
       id: select
       env:
         SUITE: >-
-          ${{ (github.event_name == 'push' && github.event.before == '6cba8ac8649179aec01894eb1403652964e7c151' && contains(github.event.head_commit.message, 'Verify-Server: ephemeral')) && 'integration' || inputs.suite || 'build' }}
+          ${{ (github.event_name == 'push' && github.event.before == 'b0d948a34619168c6c5f55ba58b3bb993114a6cf' && contains(github.event.head_commit.message, 'Verify-Server: ephemeral')) && 'save-trace' || inputs.suite || 'build' }}
         ACCEPT_EULA: >-
-          ${{ (github.event_name == 'push' && github.event.before == '6cba8ac8649179aec01894eb1403652964e7c151' && contains(github.event.head_commit.message, 'Verify-Server: ephemeral')) || inputs.accept_eula }}
+          ${{ (github.event_name == 'push' && github.event.before == 'b0d948a34619168c6c5f55ba58b3bb993114a6cf' && contains(github.event.head_commit.message, 'Verify-Server: ephemeral')) || inputs.accept_eula }}
       run: |
         python3 - <<'PY'
         import json
@@ -70,14 +71,12 @@ jobs:
         speed = ["paired-bukkit", "paired-neo", "paired-players"]
         if suite != "build" and os.environ["ACCEPT_EULA"] != "true":
             raise SystemExit("Server checks require explicit acceptance of https://aka.ms/MinecraftEULA")
-        if suite not in acceptance + ["build", "acceptance", "integration", "speed", "tickets", "wide-tickets", "profile", "tune", "workers", "stream-reverse"]:
+        if suite not in acceptance + ["build", "acceptance", "integration", "speed", "tickets", "wide-tickets", "profile", "tune", "workers", "stream-reverse", "save-trace"]:
             raise SystemExit("Unknown test suite")
         groups = {"build": [], "integration": ["compatibility", "client"], "speed": speed,
                   "workers": ["workers-bukkit", "workers-neo", "workers-read", "workers-players"],
                   "acceptance": acceptance + speed}
         selected = groups.get(suite, [suite])
-        if suite == "integration" and os.environ["GITHUB_EVENT_NAME"] == "push":
-            selected = ["compatibility","client","terrain","biomes","profile","pair-generation"]
         jobs = [dict(suite=name,
                      original=name in {"compatibility", "benchmark", "players", "terrain", "biomes",
                                        "players-reverse", "benchmark-reverse", "paired-neo", "paired-players"},
@@ -300,10 +299,12 @@ jobs:
           --original "$RUNNER_TEMP/original" $ORDER
 
     - name: Exercise repeated mixed-server unloads and verify persisted chunks after restart
-      if: matrix.suite == 'soak'
+      if: matrix.suite == 'soak' || matrix.suite == 'save-trace'
+      env:
+        SOAK: ${{ matrix.suite == 'save-trace' && '--soak-minutes 6 --trace-saves' || '--soak-minutes 60' }}
       timeout-minutes: 105
       run: |
-        python3 -u .github/scripts/check_players.py --accept-eula --soak-minutes 60 \
+        python3 -u .github/scripts/check_players.py --accept-eula $SOAK \
           --youer projects/youer/build/libs/*-server.jar --fixtures projects/youer/build/benchmark \
           --layout spread --servers youer --drivers bukkit
 
@@ -376,25 +377,6 @@ jobs:
         python3 -u .github/scripts/compare_revisions.py --accept-eula --driver "${CHECK#paired-}" \
           --youer projects/youer/build/libs/*-server.jar --fixtures projects/youer/build/benchmark \
           --baseline "$RUNNER_TEMP/$BASELINE" --pairs 8
-
-    - name: Fetch pinned Youer control df84d903
-      if: matrix.suite == 'pair-generation'
-      uses: actions/download-artifact@v5
-      with:
-        name: Youer-1.21.1-server
-        github-token: ${{ github.token }}
-        run-id: 52339338410
-        path: ${{ runner.temp }}/control
-
-    - name: Compare generation on alternating JVMs
-      if: matrix.suite == 'pair-generation'
-      env:
-        CONTROL_SHA: df84d903c343bf7673f9bf933bb4c5c412422e72
-      timeout-minutes: 115
-      run: |
-        python3 -u .github/scripts/benchmark_chunks.py --drivers neo --servers youer --support --generation --side 10 --rounds 7 --accept-eula \
-          --youer projects/youer/build/libs/*-server.jar --fixtures projects/youer/build/benchmark \
-          --control "$RUNNER_TEMP/control" --pairs 6
 
     - name: Preserve workload measurements
       if: always() && matrix.suite != 'compatibility' && matrix.suite != 'client'
