@@ -38,17 +38,19 @@ public class BlockSnapshot {
     private final BlockState state;
     @Nullable
     private final CompoundTag nbt;
+    private final boolean unread;
 
     private WeakReference<LevelAccessor> level;
     @Nullable
     private String toString = null;
 
-    private BlockSnapshot(ResourceKey<Level> dim, LevelAccessor level, BlockPos pos, BlockState state, @Nullable CompoundTag nbt, int flags) {
+    private BlockSnapshot(ResourceKey<Level> dim, LevelAccessor level, BlockPos pos, BlockState state, @Nullable CompoundTag nbt, boolean unread, int flags) {
         this.dim = dim;
         this.pos = pos.immutable();
         this.state = state;
         this.flags = flags;
         this.nbt = nbt;
+        this.unread = unread;
 
         this.level = new WeakReference<>(level);
 
@@ -67,7 +69,14 @@ public class BlockSnapshot {
      * @return A captured block snapshot, containing the state and BE data from the given position.
      */
     public static BlockSnapshot create(ResourceKey<Level> dim, LevelAccessor level, BlockPos pos, int flag) {
-        return new BlockSnapshot(dim, level, pos, level.getBlockState(pos), getBlockEntityTag(level, pos), flag);
+        BlockState state = level.getBlockState(pos);
+        BlockEntity be = level.getBlockEntity(pos);
+        CompoundTag saved = be == null ? null : be.saveWithFullMetadata(level.registryAccess()).copy();
+        if (be == null && state.hasBlockEntity() && level instanceof net.minecraft.server.level.ServerLevel real) {
+            var chunk = real.getChunkSource().getChunkNow(pos.getX() >> 4, pos.getZ() >> 4);
+            if (chunk != null) saved = chunk.youer$copyUnreadBlockEntity(pos);
+        }
+        return new BlockSnapshot(dim, level, pos, state, saved, saved != null && be == null, flag);
     }
 
     /**
@@ -143,7 +152,7 @@ public class BlockSnapshot {
      */
     @Nullable
     public BlockEntity recreateBlockEntity(HolderLookup.Provider provider) {
-        return getTag() != null ? BlockEntity.loadStatic(getPos(), getState(), getTag(), provider) : null;
+        return getTag() != null ? BlockEntity.loadStatic(getPos(), getState(), getTag().copy(), provider) : null;
     }
 
     /**
@@ -192,11 +201,18 @@ public class BlockSnapshot {
      * @return true if any data was loaded
      */
     public boolean restoreBlockEntity(LevelAccessor level, BlockPos pos) {
-        BlockEntity be = null;
+        if (unread) {
+            if (level instanceof Level real && level.getBlockState(pos).is(state.getBlock())) {
+                real.getChunkAt(pos).youer$restoreUnreadBlockEntity(pos, nbt);
+                return true;
+            }
+            return false;
+        }
+        BlockEntity be;
         if (getTag() != null) {
             be = level.getBlockEntity(pos);
             if (be != null) {
-                be.loadWithComponents(getTag(), level.registryAccess());
+                be.loadWithComponents(getTag().copy(), level.registryAccess());
                 be.setChanged();
                 return true;
             }
@@ -216,6 +232,7 @@ public class BlockSnapshot {
                 this.pos.equals(other.pos) &&
                 this.state == other.state &&
                 this.flags == other.flags &&
+                this.unread == other.unread &&
                 Objects.equals(this.nbt, other.nbt);
     }
 
@@ -227,7 +244,7 @@ public class BlockSnapshot {
         hash = 73 * hash + this.state.hashCode();
         hash = 73 * hash + this.flags;
         hash = 73 * hash + Objects.hashCode(this.getTag());
-        return hash;
+        return 73 * hash + Boolean.hashCode(unread);
     }
 
     @Override
@@ -242,14 +259,5 @@ public class BlockSnapshot {
                     ']';
         }
         return this.toString;
-    }
-
-    /**
-     * Checks for a block entity at a given position, and saves it to NBT with full metadata if it exists.
-     */
-    @Nullable
-    private static CompoundTag getBlockEntityTag(LevelAccessor level, BlockPos pos) {
-        BlockEntity be = level.getBlockEntity(pos);
-        return be == null ? null : be.saveWithFullMetadata(level.registryAccess());
     }
 }

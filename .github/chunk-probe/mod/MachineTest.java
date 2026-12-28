@@ -79,6 +79,7 @@ final class MachineTest {
         // No onContentsChanged hook. The inventory bridge must mark direct edits dirty.
         final ItemStackHandler items = new ItemStackHandler(2);
         int energy, scheduled;
+        private CompoundTag internal = new CompoundTag();
         boolean heldForShutdown;
 
         Machine(BlockPos pos, BlockState state) { super(TYPE.get(), pos, state); }
@@ -88,6 +89,7 @@ final class MachineTest {
             tag.put("MachineItems", items.serializeNBT(r));
             tag.putInt("Energy", energy);
             tag.putInt("Scheduled", scheduled);
+            tag.put("Internal", internal); // A mod may re-use a mutable child tag.
         }
         @Override protected void loadAdditional(CompoundTag tag, HolderLookup.Provider r) {
             if (WRITE && tag.getInt("Energy") >= 431 && tag.getInt("Energy") <= 436) {
@@ -101,6 +103,7 @@ final class MachineTest {
             items.deserializeNBT(r, tag.getCompound("MachineItems"));
             energy = tag.getInt("Energy");
             scheduled = tag.getInt("Scheduled");
+            internal = tag.getCompound("Internal");
         }
         @Override public void onChunkUnloaded() {
             frozen = ticks;
@@ -243,6 +246,10 @@ final class MachineTest {
             machine.energy = 431 + i;
             machine.items.setStackInSlot(0, new ItemStack(Items.DIAMOND, i + 1));
             machine.setData(ProbeMod.TOKEN, 901 + i);
+            machine.internal.putInt("revision", 11);
+            var frozen = level.getChunk(X, Z).getBlockEntityNbtForSaving(pos, level.registryAccess());
+            machine.internal.putInt("revision", 12);
+            check(frozen != null && frozen.getCompound("Internal").getInt("revision") == 11, "aliased machine snapshot");
             machine.setChanged();
         }
     }
@@ -273,6 +280,25 @@ final class MachineTest {
             raw.putInt("Energy", -2);
         }
         check(rejections == 6, "repeated machine decoding " + rejections);
+        for (int i = 0; i < 2; ++i) {
+            BlockPos pos = fixture(i);
+            var snapshot = net.neoforged.neoforge.common.util.BlockSnapshot.create(level.dimension(), level, pos, 18);
+            check(snapshot.getTag() != null && snapshot.getTag().getInt("Energy") == 431 + i, "empty machine snapshot");
+            check(level.setBlock(pos, net.minecraft.world.level.block.Blocks.STONE.defaultBlockState(), 18), "placement");
+            boolean previous = level.restoringBlockSnapshots;
+            level.restoringBlockSnapshots = true;
+            try {
+                check(snapshot.restore(), "rollback");
+            } finally {
+                level.restoringBlockSnapshots = previous;
+            }
+            snapshot.getTag().getCompound("Internal").putInt("revision", -1);
+            var raw = chunk.getBlockEntityNbtForSaving(pos, level.registryAccess());
+            check(chunk.getBlockEntity(pos, immediate) == null && raw != null
+                    && raw.getCompound("Internal").getInt("revision") == 12 && rejections == 6,
+                    "rollback redecoded or exposed empty machine " + i);
+        }
+        System.out.println("CHUNK_PROBE MOD MACHINE_ROLLBACK");
         level.setBlock(fixture(0), level.getBlockState(fixture(0)).cycle(
                 net.minecraft.world.level.block.state.properties.BlockStateProperties.POWERED), 18);
         check(chunk.getBlockEntity(fixture(0), immediate) == null, "same-block change lost raw state");
@@ -292,6 +318,7 @@ final class MachineTest {
             var restored = (Machine) level.getBlockEntity(fixture(i));
             check(restored != null && restored.energy == 431 + i && restored.items.getStackInSlot(0).is(Items.DIAMOND)
                     && restored.items.getStackInSlot(0).getCount() == i + 1
+                    && restored.internal.getInt("revision") == 12
                     && Integer.valueOf(901 + i).equals(restored.getExistingDataOrNull(ProbeMod.TOKEN)),
                     "recovery failed " + i);
         }

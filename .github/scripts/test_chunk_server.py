@@ -136,6 +136,7 @@ def boot(root, phase, port, releases, migrate=False):
     if phase != "legacy" and (events.count("MACHINE") != 1 or events.count("HOPPER") != 1
                               or events.count("HANDLERS") != 1
                               or events.count("MACHINE_SHUTDOWN" if phase == "write" else "MACHINE_RESTART") != 1
+                              or phase == "write" and events.count("MACHINE_ROLLBACK") != 1
                               or events.count("MACHINE_REJECTED" if phase == "write" else "MACHINE_RECOVERED") != 1
                               or output.count(f"CHUNK_PROBE MACHINE {phase}") != 1):
         print(output[-3800:])

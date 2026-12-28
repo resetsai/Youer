@@ -36,7 +36,7 @@
  import org.slf4j.Logger;
  
  public class LevelChunk extends ChunkAccess implements net.neoforged.neoforge.attachment.IAttachmentHolder {
-@@ -82,6 +_,88 @@
+@@ -82,6 +_,107 @@
      private final Int2ObjectMap<GameEventListenerRegistry> gameEventListenerRegistrySections;
      private final LevelChunkTicks<Block> blockTicks;
      private final LevelChunkTicks<Fluid> fluidTicks;
@@ -73,6 +73,25 @@
 +            LOGGER.warn("Retaining unreadable block entity {} at {} for a future load", raw.getString("id"), pos);
 +        }
 +        return decoded;
++    }
++
++    @Nullable
++    public CompoundTag youer$copyUnreadBlockEntity(BlockPos pos) {
++        var saved = this.youer$unreadBlockEntities == null ? null : this.youer$unreadBlockEntities.get(pos);
++        return saved == null ? null : saved.copy();
++    }
++
++    public void youer$restoreUnreadBlockEntity(BlockPos pos, CompoundTag saved) {
++        // Restoring the block itself may already have constructed a fresh, empty machine.
++        this.removeBlockEntity(pos);
++        this.pendingBlockEntities.remove(pos);
++        CompoundTag copy = saved.copy();
++        copy.putInt("x", pos.getX());
++        copy.putInt("y", pos.getY());
++        copy.putInt("z", pos.getZ());
++        if (this.youer$unreadBlockEntities == null) this.youer$unreadBlockEntities = new java.util.HashMap<>();
++        this.youer$unreadBlockEntities.put(pos.immutable(), copy);
++        this.setUnsaved(true);
 +    }
 +
 +    private boolean youer$unread(BlockPos pos) {
@@ -304,14 +323,16 @@
          }
      }
  
-@@ -412,9 +_,17 @@
+@@ -412,9 +_,18 @@
      public CompoundTag getBlockEntityNbtForSaving(BlockPos p_62932_, HolderLookup.Provider p_323699_) {
          BlockEntity blockentity = this.getBlockEntity(p_62932_);
          if (blockentity != null && !blockentity.isRemoved()) {
 +            try {
              CompoundTag compoundtag1 = blockentity.saveWithFullMetadata(this.level.registryAccess());
              compoundtag1.putBoolean("keepPacked", false);
-             return compoundtag1;
+-            return compoundtag1;
++            // saveAdditional may have embedded mutable child tags still owned by the mod.
++            return compoundtag1.copy();
 +            } catch (Exception e) {
 +                throw new IllegalStateException("Cannot serialize " + blockentity.getClass().getName() + " at " + p_62932_, e);
 +            }
