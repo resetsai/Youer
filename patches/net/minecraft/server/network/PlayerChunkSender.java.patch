@@ -12,7 +12,7 @@
          }
      }
  
-@@ -74,9 +_,20 @@
+@@ -74,9 +_,23 @@
      }
  
      public static void sendChunk(ServerGamePacketListenerImpl p_295237_, ServerLevel p_294963_, LevelChunk p_295144_) {
@@ -23,8 +23,11 @@
 +        // Paper start - PlayerChunkLoadEvent
 +        if (io.papermc.paper.event.packet.PlayerChunkLoadEvent.getHandlerList().getRegisteredListeners().length > 0) {
 +            var receiver = p_295237_.player;
++            var owner = (ca.spottedleaf.moonrise.patches.chunk_system.player.ChunkSystemServerPlayer)(Object)receiver;
++            var loader = owner.moonrise$getChunkLoader();
 +            new io.papermc.paper.event.packet.PlayerChunkLoadEvent(p_295144_.youer$getBukkitChunk(), receiver.getBukkitEntity()).callEvent();
 +            if (p_295237_.player != receiver || receiver.serverLevel() != p_294963_ || receiver.isRemoved()
++                    || loader != owner.moonrise$getChunkLoader()
 +                    || !receiver.getBukkitEntity().isChunkSent(p_295144_.getPos().toLong())) return;
 +        }
 +        // Paper end - PlayerChunkLoadEvent

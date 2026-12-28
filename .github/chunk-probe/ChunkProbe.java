@@ -169,6 +169,11 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
         }
         if (!event.getPlayer().getName().equals("RespawnCI")) return;
         ++positions;
+        if (positions <= 3) {
+            checkView(event.getPlayer());
+            require(event.getPlayer().getSentChunkKeys().isEmpty() && event.getPlayer().getSentChunks().isEmpty(),
+                    "Respawning player still has sent chunks");
+        }
         require(positions == deaths && event.getPlayer() == sessionPlayer
                 && event.getRespawnReason().name().equals(positions == 2 ? "PLUGIN" : "DEATH"),
                 "Unexpected respawn " + positions + "/" + deaths + " reason=" + event.getRespawnReason());

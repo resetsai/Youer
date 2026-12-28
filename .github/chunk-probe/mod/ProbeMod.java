@@ -236,6 +236,11 @@ public final class ProbeMod {
         bus.addListener((net.neoforged.neoforge.event.entity.player.PlayerEvent.Clone event) -> {
             if (!(event.getEntity() instanceof net.minecraft.server.level.ServerPlayer player)
                     || !player.getGameProfile().getName().equals("RespawnCI")) return;
+            var api = player.getBukkitEntity();
+            if (api.getViewDistance() != 4 || api.getSimulationDistance() != 2 || api.getSendViewDistance() != 2
+                    || !api.getSentChunks().isEmpty() || !api.getSentChunkKeys().isEmpty()) {
+                throw new AssertionError("Wrong view while cloning player " + player.getGameProfile());
+            }
             pendingRespawn = player;
             ++clones;
             mark(event.isWasDeath() && event.getOriginal() != player && player.connection.player == player
@@ -691,6 +696,11 @@ public final class ProbeMod {
         } else if (event instanceof net.neoforged.neoforge.event.level.ChunkWatchEvent.Watch) {
             if (withdrawn != null) throw new AssertionError("Another source watch was admitted");
             withdrawn = event.getPos();
+            var world = event.getLevel().getWorld();
+            if (world.getPlayersSeeingChunk(withdrawn.x, withdrawn.z).contains(event.getPlayer().getBukkitEntity())
+                    || !world.refreshChunk(withdrawn.x, withdrawn.z)) {
+                throw new AssertionError("Pending watch escaped into Bukkit viewers");
+            }
             var player = event.getPlayer();
             if (!moveObserver(player) || !unwatchSeen) {
                 mark("FAIL Watch transfer did not withdraw " + withdrawn);

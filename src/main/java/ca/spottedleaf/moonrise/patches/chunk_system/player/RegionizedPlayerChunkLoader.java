@@ -153,32 +153,25 @@ public final class RegionizedPlayerChunkLoader {
         }
     }
 
-    public static int getAPITickViewDistance(final ServerPlayer player) {
-        final ServerLevel level = player.serverLevel();
+    private static PlayerChunkLoaderData activeData(final ServerPlayer player) {
         final PlayerChunkLoaderData data = ((ChunkSystemServerPlayer)player).moonrise$getChunkLoader();
-        if (data == null) {
-            return ((ChunkSystemServerLevel)level).moonrise$getPlayerChunkLoader().getAPITickDistance();
-        }
-        return data.lastTickDistance;
+        return data != null && !data.removed && data.world == player.serverLevel()
+                && data.lastLoadDistance != Integer.MIN_VALUE ? data : null;
+    }
+
+    public static int getAPITickViewDistance(final ServerPlayer player) {
+        final PlayerChunkLoaderData data = activeData(player);
+        return data == null ? PlayerChunkLoaderData.resolveDistances(player).tickViewDistance : data.lastTickDistance;
     }
 
     public static int getAPIViewDistance(final ServerPlayer player) {
-        final ServerLevel level = player.serverLevel();
-        final PlayerChunkLoaderData data = ((ChunkSystemServerPlayer)player).moonrise$getChunkLoader();
-        if (data == null) {
-            return ((ChunkSystemServerLevel)level).moonrise$getPlayerChunkLoader().getAPIViewDistance();
-        }
-        // view distance = load distance + 1
-        return data.lastLoadDistance - 1;
+        final PlayerChunkLoaderData data = activeData(player);
+        return (data == null ? PlayerChunkLoaderData.resolveDistances(player).loadViewDistance : data.lastLoadDistance) - 1;
     }
 
     public static int getAPISendViewDistance(final ServerPlayer player) {
-        final ServerLevel level = player.serverLevel();
-        final PlayerChunkLoaderData data = ((ChunkSystemServerPlayer)player).moonrise$getChunkLoader();
-        if (data == null) {
-            return ((ChunkSystemServerLevel)level).moonrise$getPlayerChunkLoader().getAPISendViewDistance();
-        }
-        return data.lastSendDistance;
+        final PlayerChunkLoaderData data = activeData(player);
+        return data == null ? PlayerChunkLoaderData.resolveDistances(player).sendViewDistance : data.lastSendDistance;
     }
 
     private final ServerLevel world;
@@ -584,6 +577,22 @@ public final class RegionizedPlayerChunkLoader {
             return ChunkTrackingView.isWithinDistance(centerX, centerZ, sendRadius, chunkX, chunkZ, true);
         }
 
+        // Also used during respawn while the new player has no live loader.
+        private static ViewDistances resolveDistances(final ServerPlayer player) {
+            final ViewDistances playerDistances = ((ChunkSystemServerPlayer)player).moonrise$getViewDistanceHolder().getViewDistances();
+            final ViewDistances worldDistances = ((ChunkSystemServerLevel)player.serverLevel()).moonrise$getViewDistanceHolder().getViewDistances();
+            final int tickViewDistance = getTickDistance(
+                    playerDistances.tickViewDistance, worldDistances.tickViewDistance,
+                    playerDistances.loadViewDistance, worldDistances.loadViewDistance
+            );
+            // load view cannot be less-than tick view + 1
+            final int loadViewDistance = getLoadViewDistance(tickViewDistance, playerDistances.loadViewDistance, worldDistances.loadViewDistance);
+            // send view cannot be greater-than load view
+            final int clientViewDistance = getClientViewDistance(player);
+            final int sendViewDistance = getSendViewDistance(loadViewDistance, clientViewDistance, playerDistances.sendViewDistance, worldDistances.sendViewDistance);
+            return new ViewDistances(tickViewDistance, loadViewDistance, sendViewDistance);
+        }
+
         private static int getClientViewDistance(final ServerPlayer player) {
             final Integer vd = player.requestedViewDistance();
             return vd == null ? -1 : Math.max(0, vd.intValue());
@@ -927,20 +936,12 @@ public final class RegionizedPlayerChunkLoader {
             if (this.removed) {
                 throw new IllegalStateException("Adding removed player chunk loader");
             }
-            final ViewDistances playerDistances = ((ChunkSystemServerPlayer)this.player).moonrise$getViewDistanceHolder().getViewDistances();
-            final ViewDistances worldDistances = ((ChunkSystemServerLevel)this.world).moonrise$getViewDistanceHolder().getViewDistances();
+            final ViewDistances effective = resolveDistances(this.player);
+            final int tickViewDistance = effective.tickViewDistance;
+            final int loadViewDistance = effective.loadViewDistance;
+            final int sendViewDistance = effective.sendViewDistance;
             final int chunkX = this.player.chunkPosition().x;
             final int chunkZ = this.player.chunkPosition().z;
-
-            final int tickViewDistance = getTickDistance(
-                    playerDistances.tickViewDistance, worldDistances.tickViewDistance,
-                    playerDistances.loadViewDistance, worldDistances.loadViewDistance
-            );
-            // load view cannot be less-than tick view + 1
-            final int loadViewDistance = getLoadViewDistance(tickViewDistance, playerDistances.loadViewDistance, worldDistances.loadViewDistance);
-            // send view cannot be greater-than load view
-            final int clientViewDistance = getClientViewDistance(this.player);
-            final int sendViewDistance = getSendViewDistance(loadViewDistance, clientViewDistance, playerDistances.sendViewDistance, worldDistances.sendViewDistance);
 
             // send view distances
             this.player.connection.send(this.updateClientChunkRadius(sendViewDistance));
