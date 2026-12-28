@@ -2512,19 +2512,98 @@ public final class ProbeMod {
     }
 
     private static final int COLD_LIGHT_X = 252;
+    private static final int VALID_COLD_X = 276;
     private volatile LevelChunk coldLightSource;
+
+    private void checkColdMutation(ServerLevel level, int x, LevelChunk owner, boolean promote) {
+        var lamp = coldLamp(x);
+        var engine = level.getChunkSource().getLightEngine();
+        var lighting = ((ca.spottedleaf.moonrise.patches.starlight.light.StarLightLightingProvider)(Object)engine)
+                .starlight$getLightEngine();
+        var scheduler = ((ca.spottedleaf.moonrise.patches.chunk_system.level.ChunkSystemServerLevel)(Object)level)
+                .moonrise$getChunkTaskScheduler();
+        var holders = scheduler.chunkHolderManager;
+        var pos = owner.getPos();
+        var priority = ca.spottedleaf.concurrentutil.util.Priority.NORMAL;
+        var timeout = java.util.concurrent.TimeUnit.SECONDS;
+        if (promote) {
+            // Complete the LIGHT prerequisites before the radius blocker.
+            scheduler.syncLoadNonFull(x, COLD_Z, ChunkStatus.INITIALIZE_LIGHT);
+            for (int dz = -1; dz <= 1; ++dz) {
+                for (int dx = -1; dx <= 1; ++dx) {
+                    if ((dx | dz) != 0) scheduler.syncLoadNonFull(x + dx, COLD_Z + dz, ChunkStatus.EMPTY);
+                }
+            }
+        }
+        var holder = holders.getChunkHolder(x, COLD_Z);
+        if (owner.isLightCorrect() == promote || holder.getChunkIfPresentUnchecked(ChunkStatus.LIGHT) != null
+                || level.getBrightness(LightLayer.BLOCK, lamp.east()) != (promote ? 5 : 10)) {
+            throw new AssertionError("Wrong saved light stage " + holder.getLastChunkCompletion());
+        }
+        var running = new java.util.concurrent.CountDownLatch(1);
+        var release = new java.util.concurrent.CountDownLatch(1);
+        var merged = new java.util.concurrent.CompletableFuture<Boolean>();
+        var loaded = new java.util.concurrent.CompletableFuture<net.minecraft.world.level.chunk.ChunkAccess>();
+        lighting.getServerLightQueue().queueChunkLightTask(pos, () -> {
+            running.countDown();
+            try {
+                if (!release.await(10, timeout)) mark("FAIL cold mutation timeout");
+            } catch (InterruptedException stopped) {
+                Thread.currentThread().interrupt();
+                mark("FAIL cold mutation interrupted");
+            }
+            return false;
+        }, priority);
+        try {
+            if (!running.await(10, timeout)) throw new AssertionError("No cold mutation blocker");
+            level.getAuxLightManager(lamp).setLightAt(lamp, 0);
+            holders.processTicketUpdates();
+            var tickets = holders.youer$getTicketsCopy(pos.toLong());
+            if (tickets == null || tickets.stream().noneMatch(t ->
+                    t.getType() == ca.spottedleaf.moonrise.patches.starlight.light.StarLightInterface.CHUNK_WORK_TICKET
+                    && t.getTicketLevel() > net.minecraft.server.level.ChunkLevel.byStatus(net.minecraft.server.level.FullChunkStatus.FULL))) {
+                throw new AssertionError("Auxiliary edit requested FULL " + tickets);
+            }
+            if (promote) {
+                var joint = lighting.getServerLightQueue().queueChunkLightTask(pos, () -> false, priority);
+                joint.queueOrRunTask(() -> merged.complete(owner.isLightCorrect()));
+                scheduler.scheduleChunkLoad(x, COLD_Z, ChunkStatus.LIGHT, true, priority, loaded::complete);
+            }
+        } catch (InterruptedException stopped) {
+            Thread.currentThread().interrupt();
+            throw new AssertionError(stopped);
+        } finally {
+            release.countDown();
+        }
+        engine.waitForPendingTasks(x, COLD_Z).orTimeout(10, timeout).join();
+        if (promote) {
+            if (!merged.orTimeout(10, timeout).join() || level.getChunk(x, COLD_Z) != owner
+                    || !loaded.isDone() || loaded.join() == null || !owner.isLightCorrect()
+                    || level.getBrightness(LightLayer.BLOCK, lamp) != 0) {
+                throw new AssertionError("Stale emitter at concurrent LIGHT " + holder.getLastChunkCompletion());
+            }
+        } else if (holder.isFullChunkReady() || holder.getChunkIfPresentUnchecked(ChunkStatus.LIGHT) != null
+                || !owner.isLightCorrect()) {
+            throw new AssertionError("Cold edit activated saved owner " + holder.getLastChunkCompletion());
+        }
+        if (level.getBrightness(LightLayer.BLOCK, lamp.east()) != 0) throw new AssertionError("Stale neighbour " + pos);
+        mark(promote ? "MERGED_EMITTER" : "VALID_EMITTER");
+    }
 
     private void checkColdLight(ServerLevel level) {
         final int x = COLD_LIGHT_X;
         var lamp = coldLamp(x);
         var engine = level.getChunkSource().getLightEngine();
         if (WRITE) {
-            level.getChunk(x, COLD_Z);
-            level.getChunk(x + 1, COLD_Z);
-            level.setBlockAndUpdate(lamp, LAMP.get().defaultBlockState());
-            level.getAuxLightManager(lamp).setLightAt(lamp, 11);
-            engine.waitForPendingTasks(x, COLD_Z).orTimeout(10, java.util.concurrent.TimeUnit.SECONDS).join();
-            if (level.getBrightness(LightLayer.BLOCK, lamp.east()) != 10) throw new AssertionError("Cold lamp setup");
+            for (int cx : new int[]{x, VALID_COLD_X}) {
+                var source = coldLamp(cx);
+                level.getChunk(cx, COLD_Z);
+                level.getChunk(cx + 1, COLD_Z);
+                level.setBlockAndUpdate(source, LAMP.get().defaultBlockState());
+                level.getAuxLightManager(source).setLightAt(source, 11);
+                engine.waitForPendingTasks(cx, COLD_Z).orTimeout(10, java.util.concurrent.TimeUnit.SECONDS).join();
+                if (level.getBrightness(LightLayer.BLOCK, source.east()) != 10) throw new AssertionError("Cold lamp setup");
+            }
             mark("COLD_EMITTER_SEEDED");
             return;
         }
@@ -2560,10 +2639,20 @@ public final class ProbeMod {
                 t.getType() == ca.spottedleaf.moonrise.patches.starlight.light.StarLightInterface.CHUNK_WORK_TICKET)) {
             throw new AssertionError("Cold light work ticket leaked");
         }
+        checkColdMutation(level, x, owner, true);
+        manager.setLightAt(lamp, 6);
+        engine.waitForPendingTasks(x, COLD_Z).orTimeout(10, java.util.concurrent.TimeUnit.SECONDS).join();
         if (level.getChunk(x, COLD_Z) != owner || !owner.isLightCorrect()
                 || level.getBrightness(LightLayer.BLOCK, lamp) != 6 || level.getBrightness(LightLayer.BLOCK, lamp.east()) != 5) {
             throw new AssertionError("Cold light lost on promotion");
         }
+        level.getChunk(VALID_COLD_X + 1, COLD_Z);
+        var valid = holders.getChunkHolder(VALID_COLD_X, COLD_Z);
+        if (valid == null || !(valid.getChunkIfPresentUnchecked(ChunkStatus.EMPTY)
+                instanceof net.minecraft.world.level.chunk.ImposterProtoChunk saved)) {
+            throw new AssertionError("Missing second saved lamp");
+        }
+        checkColdMutation(level, VALID_COLD_X, saved.getWrapped(), false);
         mark("COLD_EMITTER");
     }
 

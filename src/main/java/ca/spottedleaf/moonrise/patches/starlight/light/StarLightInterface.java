@@ -704,6 +704,13 @@ public final class StarLightInterface {
 
                 final ChunkSystemLevel level = (ChunkSystemLevel)this.lightEngine.world;
                 final Set<ChunkPos> targets = new java.util.LinkedHashSet<>();
+                // A LIGHT task queued on this same key runs before the edit.
+                // A stale neighbour may then have propagated its old light back
+                // into the newly lit source. Rebuild both sides from block state.
+                if (current.isLightCorrect()) {
+                    current.setUnsaved(true);
+                    targets.add(current.getPos());
+                }
                 for (int dz = -1; dz <= 1; ++dz) {
                     for (int dx = -1; dx <= 1; ++dx) {
                         if ((dx | dz) == 0) continue;
@@ -960,7 +967,9 @@ public final class StarLightInterface {
                 final ServerChunkTasks task = this.chunkTasks.compute(key, (position, previous) -> {
                     final ServerChunkTasks current = previous == null || previous.running
                             ? new ServerChunkTasks(position, this.lightInterface, this) : previous;
-                    if (coldOwner != null) current.coldOwner = coldOwner;
+                    // A valid persisted owner can take incremental changes in
+                    // place. It still needs the lower, non-activating ticket.
+                    if (coldOwner != null && !coldOwner.isLightCorrect()) current.coldOwner = coldOwner;
                     if (block != null) current.addChangedPosition(block);
                     else current.setChangedSection(section, Boolean.valueOf(empty));
                     return current;

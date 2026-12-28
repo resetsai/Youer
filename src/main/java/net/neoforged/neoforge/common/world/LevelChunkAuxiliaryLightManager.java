@@ -56,14 +56,17 @@ public final class LevelChunkAuxiliaryLightManager implements AuxiliaryLightMana
                 owner.youer$changeLightRevision();
                 var lighting = ((ca.spottedleaf.moonrise.patches.starlight.light.StarLightLightingProvider) (Object) engine)
                         .starlight$getLightEngine();
-                var current = lighting.getAnyChunkNow(owner.getPos().x, owner.getPos().z);
-                boolean cold = current instanceof net.minecraft.world.level.chunk.ImposterProtoChunk;
-                if (cold) current = ((net.minecraft.world.level.chunk.ImposterProtoChunk)current).getWrapped();
-                // Data load and unload events can run outside the visible holder's lifetime.
-                // Relight this owner on attach instead of sending work to a stale coordinate.
+                // Read the active stage and ownership together. Persisted FULL
+                // data may still be serving only as a neighbour's lighting halo.
+                var holder = ((ca.spottedleaf.moonrise.patches.chunk_system.level.ChunkSystemServerLevel) level)
+                        .moonrise$getChunkTaskScheduler().chunkHolderManager.getChunkHolder(owner.getPos().x, owner.getPos().z);
+                var ready = holder == null ? null : holder.getLastChunkCompletion();
+                var current = ready == null ? null : ready.chunk();
+                if (current instanceof net.minecraft.world.level.chunk.ImposterProtoChunk proxy) current = proxy.getWrapped();
                 if (current != owner) owner.setLightCorrect(false);
-                else if (cold && !owner.isLightCorrect()) lighting.getServerLightQueue().queueColdChange(owner, pos);
-                else engine.checkBlock(pos);
+                else if (!ready.genStatus().isOrAfter(net.minecraft.world.level.chunk.status.ChunkStatus.LIGHT) || !owner.isLightCorrect()) {
+                    lighting.getServerLightQueue().queueColdChange(owner, pos);
+                } else engine.checkBlock(pos);
             } else {
                 engine.checkBlock(pos);
             }

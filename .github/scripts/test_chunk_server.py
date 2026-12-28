@@ -167,7 +167,7 @@ def boot(root, phase, port, releases, migrate=False):
         required |= {"LOAD_STAGES", "COLD_RESTART", "DEFER_ENTITY_SAVE"}
         if events.count("DEFER_FULL_SAVE") != 3:
             failures.append("Expected three saves deferred until activation")
-        required |= {"READ", "DARK", "RELIT", "EDGE_RESTART", "COLD_EMITTER"}
+        required |= {"READ", "DARK", "RELIT", "EDGE_RESTART", "COLD_EMITTER", "MERGED_EMITTER", "VALID_EMITTER"}
     print(f"NeoForge {phase}: {events} missing={sorted(required.difference(events))}")
     # Only the two deliberately injected I/O errors on these exact coordinates are expected.
     errors = [line for line in output.splitlines() if "Failed to write chunk" in line or "Failed to read chunk" in line]
