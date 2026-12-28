@@ -1,0 +1,170 @@
+package ci.modprobe;
+
+import java.util.function.Supplier;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.core.HolderLookup;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.EntityBlock;
+import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.block.entity.BlockEntityTicker;
+import net.minecraft.world.level.block.entity.BlockEntityType;
+import net.minecraft.world.level.block.state.BlockBehaviour;
+import net.minecraft.world.level.block.state.BlockState;
+import net.neoforged.bus.api.IEventBus;
+import net.neoforged.neoforge.capabilities.BlockCapabilityCache;
+import net.neoforged.neoforge.capabilities.Capabilities;
+import net.neoforged.neoforge.capabilities.RegisterCapabilitiesEvent;
+import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.event.tick.LevelTickEvent;
+import net.neoforged.neoforge.items.IItemHandler;
+import net.neoforged.neoforge.items.ItemStackHandler;
+import net.neoforged.neoforge.registries.DeferredRegister;
+
+/** An inventory accessible only through a NeoForge capability, not a vanilla Container. */
+final class MachineTest {
+    private static final int X = 301, Z = -313;
+    private static final BlockPos POS = new BlockPos((X << 4) + 2, 100, (Z << 4) + 2);
+    private static final String STEP = "youer.probe.machine";
+    private static final boolean WRITE = "write".equals(System.getProperty("youer.probe.phase"));
+    private static final DeferredRegister<BlockEntityType<?>> TYPES =
+            DeferredRegister.create(Registries.BLOCK_ENTITY_TYPE, "youer_probe");
+    private static Supplier<MachineBlock> block;
+    private static final Supplier<BlockEntityType<Machine>> TYPE = TYPES.register("machine",
+            () -> BlockEntityType.Builder.of(Machine::new, block.get()).build(null));
+
+    static void register(IEventBus modBus, DeferredRegister.Blocks blocks) {
+        block = blocks.register("machine", MachineBlock::new);
+        TYPES.register(modBus);
+        modBus.addListener((RegisterCapabilitiesEvent e) -> e.registerBlockEntity(
+                Capabilities.ItemHandler.BLOCK, TYPE.get(), (machine, side) -> machine.items));
+        NeoForge.EVENT_BUS.addListener(new MachineTest()::tick);
+    }
+
+    private static final class MachineBlock extends Block implements EntityBlock {
+        MachineBlock() { super(BlockBehaviour.Properties.of()); }
+        @Override public Machine newBlockEntity(BlockPos pos, BlockState state) {
+            return new Machine(pos, state);
+        }
+        @Override public <T extends BlockEntity> BlockEntityTicker<T> getTicker(
+                Level level, BlockState state, BlockEntityType<T> type) {
+            if (level.isClientSide || type != TYPE.get()) return null;
+            return (world, pos, stateNow, entity) -> {
+                Machine machine = (Machine)entity;
+                check(machine.unloads == 0 && !machine.isRemoved(), "tick after unload");
+                ++machine.ticks;
+            };
+        }
+    }
+
+    private static final class Machine extends BlockEntity {
+        int ticks, unloads, frozen;
+        final ItemStackHandler items = new ItemStackHandler(2) {
+            @Override protected void onContentsChanged(int slot) { Machine.this.setChanged(); }
+        };
+
+        Machine(BlockPos pos, BlockState state) { super(TYPE.get(), pos, state); }
+
+        @Override protected void saveAdditional(CompoundTag tag, HolderLookup.Provider r) {
+            super.saveAdditional(tag, r);
+            tag.put("MachineItems", items.serializeNBT(r));
+        }
+        @Override protected void loadAdditional(CompoundTag tag, HolderLookup.Provider r) {
+            super.loadAdditional(tag, r);
+            items.deserializeNBT(r, tag.getCompound("MachineItems"));
+        }
+        @Override public void onChunkUnloaded() {
+            frozen = ticks;
+            ++unloads;
+            super.onChunkUnloaded();
+        }
+    }
+
+    private Machine old, machine;
+    private BlockCapabilityCache<IItemHandler, Direction> cache;
+    private int invalidations, baseline;
+
+    private static void check(boolean ok, String reason) {
+        if (!ok) throw new AssertionError("Machine " + reason);
+    }
+
+    private void verify() {
+        var a = machine.items.getStackInSlot(0);
+        var b = machine.items.getStackInSlot(1);
+        check(a.is(Items.EMERALD) && a.getCount() == 5 && b.is(Items.DIAMOND) && b.getCount() == 3,
+                "inventory " + a + "/" + b);
+        check(Integer.valueOf(84).equals(machine.getExistingDataOrNull(ProbeMod.TOKEN)), "missing attachment");
+        check(cache.getCapability() == machine.items, "stale capability");
+    }
+
+    private void tick(LevelTickEvent.Post event) {
+        if (!(event.getLevel() instanceof ServerLevel level) || !level.dimension().equals(Level.OVERWORLD)) return;
+        String step = System.getProperty(STEP);
+        if (step == null) return;
+        var world = level.getWorld();
+        switch (step) {
+            case "open" -> {
+                check(!world.isChunkLoaded(X, Z), "unexpected warm load");
+                check(world.loadChunk(X, Z, WRITE), "missing persisted chunk");
+                level.setChunkForced(X, Z, true);
+                if (WRITE) level.setBlockAndUpdate(POS, block.get().defaultBlockState());
+                machine = (Machine)level.getBlockEntity(POS);
+                check(machine != null, "missing block entity");
+                cache = BlockCapabilityCache.create(Capabilities.ItemHandler.BLOCK, level, POS, null,
+                        () -> true, () -> ++invalidations);
+                if (WRITE) {
+                    machine.items.setStackInSlot(0, new ItemStack(Items.EMERALD, 2));
+                    machine.setData(ProbeMod.TOKEN, 84);
+                } else verify();
+                System.setProperty(STEP, "warm");
+            }
+            case "warm" -> {
+                if (machine.ticks < 2) return;
+                check(cache.getCapability() == machine.items, "wrong initial handler");
+                System.setProperty(STEP, "plugin");
+            }
+            case "edited" -> {
+                verify();
+                old = machine;
+                baseline = invalidations;
+                level.setChunkForced(X, Z, false);
+                check(world.unloadChunkRequest(X, Z), "unload refused");
+                System.setProperty(STEP, "cool");
+            }
+            case "cool" -> {
+                var holders = ((ca.spottedleaf.moonrise.patches.chunk_system.level.ChunkSystemServerLevel)(Object)level)
+                        .moonrise$getChunkTaskScheduler().chunkHolderManager;
+                if (holders.getChunkHolder(X, Z) != null) return;
+                check(old.isRemoved() && old.unloads == 1 && invalidations == baseline + 1,
+                        "unload lifecycle " + old.isRemoved() + "/" + old.unloads + "/" + (invalidations - baseline));
+                check(cache.getCapability() == null && holders.getChunkHolder(X, Z) == null, "cold query loaded terrain");
+                baseline = invalidations;
+                check(world.loadChunk(X, Z, false), "cold load");
+                level.setChunkForced(X, Z, true);
+                machine = (Machine)level.getBlockEntity(POS);
+                check(machine != null && machine != old && machine.items != old.items
+                        && invalidations > baseline, "handler was not refreshed");
+                verify();
+                System.setProperty(STEP, "fresh");
+            }
+            case "fresh" -> {
+                if (machine.ticks < 3) return;
+                check(old.ticks == old.frozen && old.unloads == 1, "old instance resumed");
+                verify();
+                System.setProperty(STEP, "verify");
+            }
+            case "verified" -> {
+                level.setChunkForced(X, Z, false);
+                check(world.unloadChunkRequest(X, Z), "second unload refused");
+                System.out.println("CHUNK_PROBE MOD MACHINE");
+                System.setProperty(STEP, "done");
+            }
+        }
+    }
+}

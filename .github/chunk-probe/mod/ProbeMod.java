@@ -69,7 +69,7 @@ public final class ProbeMod {
     private net.minecraft.server.level.ServerPlayer pendingRespawn;
     private static final DeferredRegister<AttachmentType<?>> TYPES =
             DeferredRegister.create(NeoForgeRegistries.ATTACHMENT_TYPES, "youer_probe");
-    private static final Supplier<AttachmentType<Integer>> TOKEN = TYPES.register("token",
+    static final Supplier<AttachmentType<Integer>> TOKEN = TYPES.register("token",
             () -> AttachmentType.builder(() -> 0).serialize(Codec.INT).build());
     private static final DeferredRegister.Blocks BLOCKS = DeferredRegister.createBlocks("youer_probe");
     private static final Supplier<AttachmentType<CompoundTag>> MUTABLE = TYPES.register("mutable", () ->
@@ -162,6 +162,7 @@ public final class ProbeMod {
     public ProbeMod(IEventBus modBus) {
         TYPES.register(modBus);
         FLUIDS.register(modBus);
+        MachineTest.register(modBus, BLOCKS);
         BLOCKS.register(modBus);
         modBus.addListener((net.neoforged.neoforge.common.world.chunk.RegisterTicketControllersEvent event) ->
                 event.register(CONTROLLER));

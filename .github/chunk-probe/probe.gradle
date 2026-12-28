@@ -4,7 +4,7 @@ gradle.projectsEvaluated {
     if (server == null) return
     def fixture = gradle.rootProject.file('.github/chunk-probe')
     def compile = server.tasks.register('compileChunkProbe', JavaCompile) {
-        source = server.fileTree(fixture) { include 'ChunkProbe.java', 'mod/ProbeMod.java' }
+        source = server.fileTree(fixture) { include 'ChunkProbe.java', 'mod/*.java' }
         classpath = server.sourceSets.main.compileClasspath + server.sourceSets.main.output
         destinationDirectory.set(server.layout.buildDirectory.dir('probe/classes'))
         options.compilerArgs.add('-proc:none')

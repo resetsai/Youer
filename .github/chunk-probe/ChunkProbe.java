@@ -947,7 +947,52 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
         });
     }
 
+    private static final String MACHINE = "youer.probe.machine";
+
     private void runMain() {
+        System.setProperty(MACHINE, "open");
+        later(1, () -> machinePoll(0));
+    }
+
+    private void machinePoll(int n) {
+        String step = System.getProperty(MACHINE, "");
+        require(n < 400, "Machine timed out at " + step);
+        if ("done".equals(step)) {
+            System.clearProperty(MACHINE);
+            getLogger().info("CHUNK_PROBE MACHINE " + phase);
+            runAfterMachine();
+            return;
+        }
+        if ("plugin".equals(step) || "verify".equals(step)) {
+            Block block = world.getBlockAt(4818, 100, -5006);
+            var state = block.getState();
+            require(state instanceof org.bukkit.block.Container, "Mod capability missing from Bukkit " + state.getClass());
+            var container = (org.bukkit.block.Container) state;
+            var key = new NamespacedKey(this, "machine");
+            var inv = container.getInventory();
+            require(inv.getSize() == 2, "Wrong machine inventory size");
+            if (write && "plugin".equals(step)) {
+                require(inv.getItem(0).getType() == Material.EMERALD && inv.getItem(0).getAmount() == 2
+                        && inv.getItem(1) == null, "Wrong initial machine state");
+                inv.setItem(0, new org.bukkit.inventory.ItemStack(Material.EMERALD, 5));
+                container = (org.bukkit.block.Container) block.getState();
+                container.getSnapshotInventory().setItem(1, new org.bukkit.inventory.ItemStack(Material.DIAMOND, 3));
+                require(inv.getItem(1) == null, "Machine snapshot wrote through");
+                container.getPersistentDataContainer().set(key, PersistentDataType.INTEGER, 73);
+                require(container.update(false, false), "Machine snapshot refused");
+            }
+            container = (org.bukkit.block.Container) block.getState();
+            inv = container.getInventory();
+            require(inv.getItem(0).getType() == Material.EMERALD && inv.getItem(0).getAmount() == 5
+                    && inv.getItem(1).getType() == Material.DIAMOND && inv.getItem(1).getAmount() == 3
+                    && Integer.valueOf(73).equals(container.getPersistentDataContainer().get(key, PersistentDataType.INTEGER)),
+                    "Machine data lost");
+            System.setProperty(MACHINE, "plugin".equals(step) ? "edited" : "verified");
+        }
+        later(1, () -> machinePoll(n + 1));
+    }
+
+    private void runAfterMachine() {
         if (!write) {
             Chunk cold = world.getChunkAt(-1, 64, false);
             require(!cold.isEntitiesLoaded(), "Entity test position unexpectedly warm");
