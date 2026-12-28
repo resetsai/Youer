@@ -1,0 +1,75 @@
+--- a/net/minecraft/world/level/levelgen/Heightmap.java
++++ b/net/minecraft/world/level/levelgen/Heightmap.java
+@@ -3,7 +_,4 @@
+ import com.mojang.logging.LogUtils;
+ import com.mojang.serialization.Codec;
+-import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+-import it.unimi.dsi.fastutil.objects.ObjectList;
+-import it.unimi.dsi.fastutil.objects.ObjectListIterator;
+ import java.util.EnumSet;
+ import java.util.Set;
+@@ -37,36 +_,33 @@
+ 
+     public static void primeHeightmaps(ChunkAccess p_64257_, Set<Heightmap.Types> p_64258_) {
+-        int i = p_64258_.size();
+-        ObjectList<Heightmap> objectlist = new ObjectArrayList<>(i);
+-        ObjectListIterator<Heightmap> objectlistiterator = objectlist.iterator();
+-        int j = p_64257_.getHighestSectionPosition() + 16;
+-        BlockPos.MutableBlockPos blockpos$mutableblockpos = new BlockPos.MutableBlockPos();
+-
+-        for (int k = 0; k < 16; k++) {
+-            for (int l = 0; l < 16; l++) {
+-                for (Heightmap.Types heightmap$types : p_64258_) {
+-                    objectlist.add(p_64257_.getOrCreateHeightmapUnprimed(heightmap$types));
+-                }
+-
+-                for (int i1 = j - 1; i1 >= p_64257_.getMinBuildHeight(); i1--) {
+-                    blockpos$mutableblockpos.set(k, i1, l);
+-                    BlockState blockstate = p_64257_.getBlockState(blockpos$mutableblockpos);
+-                    if (!blockstate.is(Blocks.AIR)) {
+-                        while (objectlistiterator.hasNext()) {
+-                            Heightmap heightmap = objectlistiterator.next();
+-                            if (heightmap.isOpaque.test(blockstate)) {
+-                                heightmap.setHeight(k, l, i1 + 1);
+-                                objectlistiterator.remove();
+-                            }
+-                        }
+-
+-                        if (objectlist.isEmpty()) {
+-                            break;
+-                        }
+-
+-                        objectlistiterator.back(i);
+-                    }
+-                }
++        if (p_64258_.isEmpty()) return;
++        int top = p_64257_.getHighestSectionPosition() + 15;
++        int min = p_64257_.getMinBuildHeight();
++        var cursor = new BlockPos.MutableBlockPos();
++        // One bit per requested type, in iteration order. A column with no
++        // motion-blocking surface must not leave work in the next column.
++        Heightmap[] maps = new Heightmap[p_64258_.size()];
++        int count = 0;
++        for (Heightmap.Types type : p_64258_) maps[count++] = p_64257_.getOrCreateHeightmapUnprimed(type);
++        int requested = (1 << count) - 1;
++        for (int x = 0; x < 16; ++x) {
++            for (int z = 0; z < 16; ++z) {
++                int remaining = requested;
++                for (int y = top; y >= min && remaining != 0; --y) {
++                    BlockState state = p_64257_.getBlockState(cursor.set(x, y, z));
++                    if (state.is(Blocks.AIR)) continue;
++                    for (int active = remaining; active != 0; active &= active - 1) {
++                        int index = Integer.numberOfTrailingZeros(active);
++                        Heightmap map = maps[index];
++                        if (map.isOpaque.test(state)) {
++                            map.setHeight(x, z, y + 1);
++                            remaining ^= 1 << index;
++                        }
++                    }
++                }
++                for (; remaining != 0; remaining &= remaining - 1) {
++                    maps[Integer.numberOfTrailingZeros(remaining)].setHeight(x, z, min);
++                }
+             }
+         }
+     }

@@ -2889,6 +2889,8 @@ public final class ProbeMod {
             verifyStructureSeeds(level);
             verifySnapshot(level, chunk);
             TypedTags.verify();
+            HeightChecks.verify(level, VALVE.get().defaultBlockState());
+            mark("HEIGHTS");
             verifyPalette(level);
             tickSections(level);
             verifyNeighbourTransitions();

@@ -134,7 +134,7 @@ def boot(root, phase, port, releases, migrate=False):
                 "lithium" in line.lower() and any(word in line for word in ("Loaded", "WARN", "ERROR", "disabled"))):
             print(line[:300])
     events = [line.split("CHUNK_PROBE MOD ")[1].strip() for line in markers if "CHUNK_PROBE MOD " in line]
-    required = {"INIT", "LOAD", "LIGHT", "TICKET", "SAVE", "UNLOAD", "PREGEN", "EXPIRE", "EARLY", "IO", "PALETTE", "SEEDS", "CLOSED", "RECOVERY", "LIST", "FORCE", "OWNERS", "EQUIPMENT", "SNAPSHOT", "LIGHT_COPIES", "PENDING_LIGHT", "DETACHED", "REENTRANT_SAVE", "TICKET_RECOVER", "FLUID", "DYNAMIC_SHAPE", "DETECTOR", "TICK_DRAWS", "SQUARES", "ENTITY_LISTENERS", "BURST_RELEASED", "RECOVER_ATTACHMENTS", "DECODE_EDITS", "MULTIPART"}
+    required = {"INIT", "LOAD", "LIGHT", "TICKET", "SAVE", "UNLOAD", "PREGEN", "EXPIRE", "EARLY", "IO", "PALETTE", "SEEDS", "CLOSED", "RECOVERY", "LIST", "FORCE", "OWNERS", "EQUIPMENT", "SNAPSHOT", "LIGHT_COPIES", "PENDING_LIGHT", "DETACHED", "REENTRANT_SAVE", "TICKET_RECOVER", "FLUID", "DYNAMIC_SHAPE", "DETECTOR", "TICK_DRAWS", "SQUARES", "HEIGHTS", "ENTITY_LISTENERS", "BURST_RELEASED", "RECOVER_ATTACHMENTS", "DECODE_EDITS", "MULTIPART"}
     failures = []
     if phase != "legacy" and (events.count("MACHINE") != 1 or events.count("HOPPER") != 1
                               or events.count("HANDLERS") != 1
