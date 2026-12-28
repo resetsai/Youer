@@ -1,19 +1,14 @@
 --- a/net/minecraft/world/level/levelgen/Aquifer.java
 +++ b/net/minecraft/world/level/levelgen/Aquifer.java
-@@ -136,7 +_,46 @@
+@@ -136,7 +_,41 @@
              int k = p_158030_ - this.minGridZ;
              return (j * this.gridSizeZ + k) * this.gridSizeX + i;
          }
  
 +        // A custom barrier function may re-enter terrain sampling. Nested calls
 +        // must never read or reset the outer computation's cached noise value.
-+        private static final class PressureScratch {
-+            final MutableDouble value = new MutableDouble();
-+            boolean borrowed;
-+        }
-+
-+        private static final ThreadLocal<PressureScratch> youer$pressure =
-+                ThreadLocal.withInitial(PressureScratch::new);
++        private final MutableDouble youer$pressure = new MutableDouble();
++        private boolean youer$pressureInUse;
 +
 +        // One NoiseBasedAquifer belongs to one NoiseChunk. A 16 x 12 x 16 sampling cell
 +        // has the same twelve candidate centres for every block queried within it.
@@ -115,7 +110,7 @@
  
                      Aquifer.FluidStatus aquifer$fluidstatus1 = this.getAquiferStatus(j2);
                      double d1 = similarity(k1, l1);
-@@ -217,32 +_,40 @@
+@@ -217,32 +_,39 @@
                      } else {
 -                        MutableDouble mutabledouble = new MutableDouble(Double.NaN);
 -                        Aquifer.FluidStatus aquifer$fluidstatus2 = this.getAquiferStatus(k2);
@@ -146,10 +141,9 @@
 -                            this.shouldScheduleFluidUpdate = true;
 -                            return blockstate;
 -                        }
-+                        PressureScratch scratch = youer$pressure.get();
-+                        if (scratch.borrowed) scratch = new PressureScratch();
-+                        scratch.borrowed = true;
-+                        MutableDouble mutabledouble = scratch.value;
++                        boolean nested = this.youer$pressureInUse;
++                        MutableDouble mutabledouble = nested ? new MutableDouble() : this.youer$pressure;
++                        this.youer$pressureInUse = true;
 +                        mutabledouble.setValue(Double.NaN);
 +                        try {
 +                            Aquifer.FluidStatus aquifer$fluidstatus2 = this.getAquiferStatus(k2);
@@ -181,7 +175,7 @@
 +                                return blockstate;
 +                            }
 +                        } finally {
-+                            scratch.borrowed = false;
++                            this.youer$pressureInUse = nested;
 +                        }
                      }
                  }
