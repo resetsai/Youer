@@ -1,49 +1,35 @@
-# This workflow uses actions that are not certified by GitHub.
-# They are provided by a third-party and are governed by
-# separate terms of service, privacy policy, and support
-# documentation.
-# This workflow will build a Java project with Gradle and cache/restore any dependencies to improve the workflow execution time
-# For more information see: https://docs.github.com/en/actions/automating-builds-and-tests/building-and-testing-java-with-gradle
-
 name: Java CI with Gradle
 
 on:
   workflow_dispatch:
     inputs:
-      test_server:
-        description: "Run the temporary server test (requires accepting https://aka.ms/MinecraftEULA)"
+      suite:
+        description: "Choose an isolated check or run all acceptance suites"
+        type: choice
+        default: build
+        options:
+          - build
+          - acceptance
+          - compatibility
+          - benchmark
+          - benchmark-reverse
+          - players
+          - players-reverse
+          - terrain
+          - biomes
+          - client
+          - stream
+          - soak
+          - tickets
+          - wide-tickets
+          - profile
+          - tune
+      accept_eula:
+        description: "I accept https://aka.ms/MinecraftEULA for this disposable test run"
         type: boolean
         default: false
-      players:
-        description: "Compare local player workloads (requires accepting https://aka.ms/MinecraftEULA)"
-        type: boolean
-        default: false
-      terrain:
-        description: "Compare disposable terrain samples (requires accepting https://aka.ms/MinecraftEULA)"
-        type: boolean
-        default: false
-      profile:
-        description: "Profile disposable Youer JVMs (requires accepting https://aka.ms/MinecraftEULA)"
-        type: boolean
-        default: false
-      tune:
-        description: "Compare worker and population settings (requires accepting https://aka.ms/MinecraftEULA)"
-        type: boolean
-        default: false
-      stream:
-        description: "Compare sustained async reads on identical region files"
-        type: boolean
-        default: false
-      wide_tickets:
-        description: "Use 256 targets per batch in the ticket lifetime comparison"
-        type: boolean
-        default: false
-      hold_tickets:
-        description: "Compare Bukkit ticket lifetimes (requires accepting https://aka.ms/MinecraftEULA)"
-        type: boolean
-        default: false
-      benchmark:
-        description: "Benchmark disposable servers (requires accepting https://aka.ms/MinecraftEULA)"
+      rebuild_baselines:
+        description: "Build required baselines from pinned source instead of cached artifacts"
         type: boolean
         default: false
   push:
@@ -58,8 +44,37 @@ jobs:
     permissions:
       contents: read
       actions: read
+    outputs:
+      suites: ${{ steps.select.outputs.suites }}
 
     steps:
+    - name: Select disposable test suites
+      id: select
+      env:
+        SUITE: ${{ (github.event_name == 'push' && github.event.before == '21863e9b75c0208c9d5edb7795f828d3ae0c1083' && endsWith(github.event.head_commit.message, 'Verify-Server: ephemeral')) && 'acceptance' || inputs.suite || 'build' }}
+        ACCEPT_EULA: ${{ (github.event_name == 'push' && github.event.before == '21863e9b75c0208c9d5edb7795f828d3ae0c1083' && endsWith(github.event.head_commit.message, 'Verify-Server: ephemeral')) || inputs.accept_eula }}
+      run: |
+        python3 - <<'PY'
+        import json
+        import os
+
+        suite = os.environ["SUITE"]
+        acceptance = ["compatibility", "benchmark", "benchmark-reverse", "players", "players-reverse",
+                      "terrain", "biomes", "client", "stream", "soak"]
+        if suite != "build" and os.environ["ACCEPT_EULA"] != "true":
+            raise SystemExit("Server checks require explicit acceptance of https://aka.ms/MinecraftEULA")
+        if suite not in acceptance + ["build", "acceptance", "tickets", "wide-tickets", "profile", "tune"]:
+            raise SystemExit("Unknown test suite")
+        selected = acceptance if suite == "acceptance" else [] if suite == "build" else [suite]
+        jobs = [dict(suite=name,
+                     original=name in {"compatibility", "benchmark", "players", "terrain", "biomes",
+                                       "players-reverse", "benchmark-reverse"},
+                     fixed=name in {"benchmark", "benchmark-reverse", "tickets", "wide-tickets"})
+                for name in selected]
+        with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+            print("suites=" + json.dumps(jobs), file=out)
+        PY
+
     - uses: actions/checkout@v6
       with:
         persist-credentials: false
@@ -81,8 +96,6 @@ jobs:
         javac -d "$RUNNER_TEMP" src/main/java/com/mohistmc/youer/chunk/PaletteCounts.java .github/chunk-probe/PaletteCountsCheck.java
         java -cp "$RUNNER_TEMP" PaletteCountsCheck
 
-    # Configure Gradle for optimal use in GitHub Actions, including caching of downloaded dependencies.
-    # See: https://github.com/gradle/actions/blob/main/setup-gradle/README.md
     - name: Setup Gradle
       run: |
         chmod +x ./gradlew
@@ -94,24 +107,70 @@ jobs:
     - name: Check packaged server for reporting integrations
       run: python3 .github/scripts/check_server_reporting.py projects/youer/build/libs/*-server.jar
 
-    - name: Check a modded NeoForge desktop client and both servers on loopback
-      if: >-
-        github.event_name == 'push' && contains(github.event.head_commit.message, 'Client-Server: ephemeral')
-      timeout-minutes: 50
+    - name: Compile the server tests and benchmark drivers
+      run: ./gradlew --no-configuration-cache -I .github/chunk-probe/probe.gradle :youer:chunkBenchmarkJar :youer:chunkProbeJar
+
+    - name: Record the exact server and test binaries
+      working-directory: projects/youer/build
       run: |
-        work="$RUNNER_TEMP/neoclient"
-        python3 -u .github/scripts/check_modded_client.py --accept-eula --work "$work" --youer projects/youer/build/libs/*-server.jar
-        # The privileged part only creates the empty network and enables lo.
-        sudo -n unshare --net -- sh -ec 'ip link set lo up; exec runuser -u "$SUDO_USER" -- "$@"' sh \
-          env "PATH=$PATH" python3 -u .github/scripts/check_modded_client.py --accept-eula --work "$work"
+        sha256sum libs/*-server.jar probe/*.jar benchmark/*.jar | tee checksums.sha256
+        cat checksums.sha256 >> "$GITHUB_STEP_SUMMARY"
+
+    - name: Upload a Build Artifact
+      uses: actions/upload-artifact@v6
+      with:
+        name: Youer-1.21.1-server
+        if-no-files-found: error
+        path: projects/youer/build/libs/*-server.jar
+
+    - name: Share compiled test drivers
+      if: steps.select.outputs.suites != '[]'
+      uses: actions/upload-artifact@v6
+      with:
+        name: chunk-test-fixtures
+        if-no-files-found: error
+        path: |
+          projects/youer/build/checksums.sha256
+          projects/youer/build/probe/*.jar
+          projects/youer/build/benchmark/*.jar
+
+  verify:
+    needs: build
+    if: needs.build.outputs.suites != '[]'
+    name: Verify ${{ matrix.suite }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.build.outputs.suites) }}
+    steps:
+    - uses: actions/checkout@v6
+      with:
+        persist-credentials: false
+    - name: Set up JDK 21
+      uses: actions/setup-java@v5
+      with:
+        java-version: '21'
+        distribution: 'temurin'
+    - uses: actions/download-artifact@v5
+      with:
+        name: Youer-1.21.1-server
+        path: projects/youer/build/libs
+    - uses: actions/download-artifact@v5
+      with:
+        name: chunk-test-fixtures
+        path: projects/youer/build
+    - name: Verify server and test binaries
+      run: |
+        chmod +x ./gradlew
+        cd projects/youer/build
+        sha256sum --strict -c checksums.sha256
 
     - name: Fetch the unmodified Youer baseline (bd845b6c)
-      if: >-
-        inputs.players || (github.event_name == 'push' && contains(github.event.head_commit.message, 'Player-Server: ephemeral')) ||
-        (github.event_name == 'push' && contains(github.event.head_commit.message, 'Biome-Server: ephemeral')) ||
-        inputs.terrain || (github.event_name == 'push' && contains(github.event.head_commit.message, 'Terrain-Server: ephemeral')) ||
-        inputs.test_server || (github.event_name == 'push' && contains(github.event.head_commit.message, 'Test-Server: ephemeral')) ||
-        inputs.benchmark || (github.event_name == 'push' && contains(github.event.head_commit.message, 'Benchmark-Server: ephemeral'))
+      if: matrix.original && !inputs.rebuild_baselines
       id: fetch_original
       continue-on-error: true
       uses: actions/download-artifact@v5
@@ -122,7 +181,7 @@ jobs:
         path: ${{ runner.temp }}/original
 
     - name: Check out pinned original baseline if the artifact has expired
-      if: steps.fetch_original.outcome == 'failure'
+      if: matrix.original && (inputs.rebuild_baselines || steps.fetch_original.outcome == 'failure')
       uses: actions/checkout@v6
       with:
         persist-credentials: false
@@ -130,7 +189,7 @@ jobs:
         path: ci-original
 
     - name: Rebuild the original baseline from source
-      if: steps.fetch_original.outcome == 'failure'
+      if: matrix.original && (inputs.rebuild_baselines || steps.fetch_original.outcome == 'failure')
       working-directory: ci-original
       run: |
         chmod +x ./gradlew
@@ -139,20 +198,8 @@ jobs:
         mkdir -p "$RUNNER_TEMP/original"
         cp projects/youer/build/libs/*-server.jar "$RUNNER_TEMP/original/"
 
-    - name: Test async chunks and lighting on a disposable server
-      if: >-
-        inputs.test_server ||
-        (github.event_name == 'push' && contains(github.event.head_commit.message, 'Test-Server: ephemeral'))
-      timeout-minutes: 25
-      run: |
-        ./gradlew --no-configuration-cache -I .github/chunk-probe/probe.gradle :youer:chunkProbeJar
-        python3 .github/scripts/test_chunk_server.py --accept-eula --releases --legacy "$RUNNER_TEMP/original" projects/youer/build/libs/*-server.jar projects/youer/build/probe/ChunkProbe.jar
-
     - name: Fetch the corrected classic baseline (d1968c07)
-      if: >-
-        inputs.hold_tickets || (github.event_name == 'push' && contains(github.event.head_commit.message, 'Hold-Server: ephemeral')) ||
-        (github.event_name == 'push' && contains(github.event.head_commit.message, 'Wide-Server: ephemeral')) ||
-        inputs.benchmark || (github.event_name == 'push' && contains(github.event.head_commit.message, 'Benchmark-Server: ephemeral'))
+      if: matrix.fixed && !inputs.rebuild_baselines
       id: fetch_fixed
       continue-on-error: true
       uses: actions/download-artifact@v5
@@ -163,7 +210,7 @@ jobs:
         path: ${{ runner.temp }}/fixed
 
     - name: Check out pinned fixed baseline if the artifact has expired
-      if: steps.fetch_fixed.outcome == 'failure'
+      if: matrix.fixed && (inputs.rebuild_baselines || steps.fetch_fixed.outcome == 'failure')
       uses: actions/checkout@v6
       with:
         persist-credentials: false
@@ -171,7 +218,7 @@ jobs:
         path: ci-fixed
 
     - name: Rebuild the fixed baseline from source
-      if: steps.fetch_fixed.outcome == 'failure'
+      if: matrix.fixed && (inputs.rebuild_baselines || steps.fetch_fixed.outcome == 'failure')
       working-directory: ci-fixed
       run: |
         chmod +x ./gradlew
@@ -180,32 +227,35 @@ jobs:
         mkdir -p "$RUNNER_TEMP/fixed"
         cp projects/youer/build/libs/*-server.jar "$RUNNER_TEMP/fixed/"
 
+    - name: Test async chunks and lighting on a disposable server
+      if: matrix.suite == 'compatibility'
+      timeout-minutes: 25
+      run: |
+        python3 .github/scripts/test_chunk_server.py --accept-eula --releases --legacy "$RUNNER_TEMP/original" projects/youer/build/libs/*-server.jar projects/youer/build/probe/ChunkProbe.jar
+
+    - name: Check a modded NeoForge desktop client and both servers on loopback
+      if: matrix.suite == 'client'
+      timeout-minutes: 50
+      run: |
+        work="$RUNNER_TEMP/neoclient"
+        python3 -u .github/scripts/check_modded_client.py --accept-eula --work "$work" --youer projects/youer/build/libs/*-server.jar
+        # The privileged part only creates the empty network and enables lo.
+        sudo -n unshare --net -- sh -ec 'ip link set lo up; exec runuser -u "$SUDO_USER" -- "$@"' sh \
+          env "PATH=$PATH" python3 -u .github/scripts/check_modded_client.py --accept-eula --work "$work"
+
     - name: Compare sustained Bukkit reads on the same runner
-      if: >-
-        inputs.stream || (github.event_name == 'push' && contains(github.event.head_commit.message, 'Stream-Server: ephemeral'))
+      if: matrix.suite == 'stream'
       timeout-minutes: 140
       run: |
-        ./gradlew --no-configuration-cache -I .github/chunk-probe/probe.gradle :youer:chunkBenchmarkJar
         python3 -u .github/scripts/stream_chunks.py --accept-eula --window 64 --pairs 6 \
           --youer projects/youer/build/libs/*-server.jar --fixtures projects/youer/build/benchmark
 
-    - name: Preserve continuous read samples
-      if: always() && hashFiles('stream-results.json') != ''
-      uses: actions/upload-artifact@v6
-      with:
-        name: chunk-stream
-        path: stream-results.json
-
     - name: Compare fixed Bukkit ticket lifetimes on the same runner
-      if: >-
-        inputs.hold_tickets || (github.event_name == 'push' && contains(github.event.head_commit.message, 'Hold-Server: ephemeral')) ||
-        (github.event_name == 'push' && contains(github.event.head_commit.message, 'Wide-Server: ephemeral'))
+      if: matrix.suite == 'tickets' || matrix.suite == 'wide-tickets'
       timeout-minutes: 90
       env:
-        LARGE_BATCH: >-
-          ${{ inputs.wide_tickets || (github.event_name == 'push' && contains(github.event.head_commit.message, 'Wide-Server: ephemeral')) }}
+        LARGE_BATCH: ${{ matrix.suite == 'wide-tickets' }}
       run: |
-        ./gradlew --no-configuration-cache -I .github/chunk-probe/probe.gradle :youer:chunkBenchmarkJar
         shape=(--side 10 --rounds 7)
         if [[ "$LARGE_BATCH" == true ]]; then shape=(--side 16 --rounds 5 --reverse); fi
         python3 -u .github/scripts/benchmark_chunks.py --accept-eula \
@@ -213,91 +263,55 @@ jobs:
           --fixed "$RUNNER_TEMP/fixed" --drivers bukkit --servers youer paper purpur fixed \
           --matched --matched-only --support --hold-ticks 1 5 20 "${shape[@]}"
 
-    - name: Preserve ticket lifetime samples
-      if: always() && hashFiles('ticket-results.json') != ''
-      uses: actions/upload-artifact@v6
-      with:
-        name: chunk-tickets
-        path: ticket-results.json
-
     - name: Compare chunk workloads on the same runner
-      if: >-
-        inputs.benchmark || (github.event_name == 'push' && contains(github.event.head_commit.message, 'Benchmark-Server: ephemeral'))
+      if: matrix.suite == 'benchmark' || matrix.suite == 'benchmark-reverse'
       timeout-minutes: 90
+      env:
+        ORDER: ${{ matrix.suite == 'benchmark-reverse' && '--reverse' || '' }}
       run: |
-        ./gradlew --no-configuration-cache -I .github/chunk-probe/probe.gradle :youer:chunkBenchmarkJar
         python3 -u .github/scripts/benchmark_chunks.py --accept-eula \
           --youer projects/youer/build/libs/*-server.jar --fixtures projects/youer/build/benchmark \
           --original "$RUNNER_TEMP/original" --fixed "$RUNNER_TEMP/fixed" \
-          --servers youer paper purpur neoforge fixed original --original-neo-only --rounds 7 --side 10 --matched --direct --support --resident
+          --servers youer paper purpur neoforge fixed original --original-neo-only --rounds 7 --side 10 --matched --direct --support --resident $ORDER
 
     - name: Check entity tracking and tick cost with six loopback players
-      if: >-
-        inputs.players || (github.event_name == 'push' && contains(github.event.head_commit.message, 'Player-Server: ephemeral'))
+      if: matrix.suite == 'players' || matrix.suite == 'players-reverse'
       timeout-minutes: 60
+      env:
+        ORDER: ${{ matrix.suite == 'players-reverse' && '--reverse' || '' }}
       run: |
-        ./gradlew --no-configuration-cache -I .github/chunk-probe/probe.gradle :youer:chunkBenchmarkJar
         python3 -u .github/scripts/check_players.py --accept-eula \
           --youer projects/youer/build/libs/*-server.jar --fixtures projects/youer/build/benchmark \
-          --original "$RUNNER_TEMP/original" --reverse
+          --original "$RUNNER_TEMP/original" $ORDER
 
     - name: Exercise repeated mixed-server unloads and verify persisted chunks after restart
-      if: >-
-        github.event_name == 'push' && contains(github.event.head_commit.message, 'Soak-Server: ephemeral')
+      if: matrix.suite == 'soak'
       timeout-minutes: 105
       run: |
-        ./gradlew --no-configuration-cache -I .github/chunk-probe/probe.gradle :youer:chunkBenchmarkJar
         python3 -u .github/scripts/check_players.py --accept-eula --soak-minutes 60 \
           --youer projects/youer/build/libs/*-server.jar --fixtures projects/youer/build/benchmark \
           --layout spread --servers youer --drivers bukkit
 
-    - name: Preserve player samples
-      if: always() && hashFiles('players-results.json') != ''
-      uses: actions/upload-artifact@v6
-      with:
-        name: chunk-players
-        path: players-results.json
-
     - name: Check terrain from surface generation through restart
-      if: >-
-        inputs.terrain || (github.event_name == 'push' && contains(github.event.head_commit.message, 'Terrain-Server: ephemeral'))
+      if: matrix.suite == 'terrain'
       timeout-minutes: 50
       run: |
-        ./gradlew --no-configuration-cache -I .github/chunk-probe/probe.gradle :youer:chunkBenchmarkJar
         python3 -u .github/scripts/check_terrain.py --accept-eula \
           --youer projects/youer/build/libs/*-server.jar --fixtures projects/youer/build/benchmark \
           --original "$RUNNER_TEMP/original"
 
-    - name: Preserve per-coordinate terrain digests
-      if: always() && hashFiles('terrain-results/summary.json') != ''
-      uses: actions/upload-artifact@v6
-      with:
-        name: chunk-terrain
-        path: terrain-results
-
     - name: Check TerraBlender and Biomes O' Plenty over two restarts
-      if: >-
-        inputs.terrain || (github.event_name == 'push' && contains(github.event.head_commit.message, 'Biome-Server: ephemeral'))
+      if: matrix.suite == 'biomes'
       timeout-minutes: 45
       run: |
-        ./gradlew --no-configuration-cache -I .github/chunk-probe/probe.gradle :youer:chunkBenchmarkJar
         python3 -u .github/scripts/check_modded_terrain.py --accept-eula \
           --youer projects/youer/build/libs/*-server.jar --fixtures projects/youer/build/benchmark \
           --original "$RUNNER_TEMP/original"
 
-    - name: Preserve modded terrain samples
-      if: always() && hashFiles('biome-results/*.tsv') != ''
-      uses: actions/upload-artifact@v6
-      with:
-        name: chunk-biomes
-        path: biome-results
-
     - name: Profile six-player tracking and chunk workloads with JFR
-      if: >-
-        inputs.profile || (github.event_name == 'push' && contains(github.event.head_commit.message, 'Profile-Server: ephemeral'))
+      if: matrix.suite == 'profile'
       timeout-minutes: 30
       run: |
-        ./gradlew --no-configuration-cache -I .github/chunk-probe/probe.gradle :youer:chunkBenchmarkJar
         python3 -u .github/scripts/check_players.py --accept-eula \
           --youer projects/youer/build/libs/*-server.jar --fixtures projects/youer/build/benchmark \
           --profile --drivers bukkit --servers youer
@@ -305,42 +319,27 @@ jobs:
           --youer projects/youer/build/libs/*-server.jar --fixtures projects/youer/build/benchmark \
           --profile --servers youer --rounds 5 --side 10 --support --direct --resident
 
-    - name: Preserve aggregated method and allocation samples
-      if: always() && (hashFiles('profile-results.json') != '' || hashFiles('players-profile.json') != '')
-      uses: actions/upload-artifact@v6
-      with:
-        name: chunk-profile
-        path: |
-          profile-results.json
-          players-profile.json
-
     - name: Compare worker and population settings
-      if: >-
-        inputs.tune || (github.event_name == 'push' && contains(github.event.head_commit.message, 'Tune-Server: ephemeral'))
+      if: matrix.suite == 'tune'
       timeout-minutes: 90
       run: |
-        ./gradlew --no-configuration-cache -I .github/chunk-probe/probe.gradle :youer:chunkBenchmarkJar
         python3 -u .github/scripts/benchmark_chunks.py --accept-eula \
           --youer projects/youer/build/libs/*-server.jar --fixtures projects/youer/build/benchmark \
           --tune --drivers bukkit neo --support --rounds 5 --side 10
 
-    - name: Preserve worker comparison
-      if: always() && hashFiles('tuning-results.json') != ''
+    - name: Preserve workload measurements
+      if: always() && matrix.suite != 'compatibility' && matrix.suite != 'client'
       uses: actions/upload-artifact@v6
       with:
-        name: chunk-tuning
-        path: tuning-results.json
-
-    - name: Preserve benchmark samples
-      if: always() && hashFiles('benchmark-results.json') != ''
-      uses: actions/upload-artifact@v6
-      with:
-        name: chunk-benchmark
-        path: benchmark-results.json
-
-    - name: Upload a Build Artifact
-      uses: actions/upload-artifact@v6
-      with:
-        name: Youer-1.21.1-server
+        name: chunk-${{ matrix.suite }}
         if-no-files-found: error
-        path: projects/youer/build/libs/*-server.jar
+        path: |
+          benchmark-results.json
+          players-results.json
+          stream-results.json
+          ticket-results.json
+          terrain-results
+          biome-results
+          profile-results.json
+          players-profile.json
+          tuning-results.json
