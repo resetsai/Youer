@@ -2445,12 +2445,34 @@ public final class ProbeMod {
         var sample = new LevelChunk(level, new ChunkPos(-930, 201));
         var view = (ca.spottedleaf.moonrise.patches.starlight.chunk.StarlightChunk)(Object)sample;
         var empty = view.starlight$getBlockNibbles();
-        ca.spottedleaf.moonrise.patches.starlight.util.SaveUtil.loadLightHook(level, sample.getPos(), tag, sample);
         int y = -ca.spottedleaf.moonrise.common.util.WorldUtil.getMinLightSection(level);
-        if (sample.isLightCorrect() || empty != view.starlight$getBlockNibbles() || empty[y].getVisible(42) != 0) {
-            throw new AssertionError("Malformed tail exposed partial light");
+        var emptySky = view.starlight$getSkyNibbles();
+        for (int malformed = 0; malformed < 11; ++malformed) {
+            tail.putByte("Y", (byte)1);
+            switch (malformed) {
+                case 0 -> tail.putByte("Y", (byte)127);
+                case 1 -> tail.remove("Y");
+                case 2 -> tail.putInt("Y", 1);
+                case 3 -> tail.putByte("Y", (byte)0);
+                case 4 -> tail.putString("BlockLight", "invalid");
+                case 5 -> tail.putString("starlight.blocklight_state", "invalid");
+                case 6 -> tail.putString("SkyLight", "invalid");
+                case 7 -> tail.putLong("starlight.skylight_state", 0);
+                case 8 -> tail.putByteArray("SkyLight", new byte[2047]);
+                case 9 -> tag.putInt("isLightOn", 1);
+                case 10 -> tag.putByte("starlight.light_version", (byte)9);
+            }
+            ca.spottedleaf.moonrise.patches.starlight.util.SaveUtil.loadLightHook(level, sample.getPos(), tag, sample);
+            if (sample.isLightCorrect() || empty != view.starlight$getBlockNibbles()
+                    || emptySky != view.starlight$getSkyNibbles() || empty[y].getVisible(42) != 0) {
+                throw new AssertionError("Malformed tail exposed partial light " + malformed);
+            }
+            for (String key : java.util.List.of("BlockLight", "SkyLight", "starlight.blocklight_state", "starlight.skylight_state")) {
+                tail.remove(key);
+            }
+            tag.putBoolean("isLightOn", false);
+            tag.putInt("starlight.light_version", 9);
         }
-        tail.putByte("Y", (byte)1);
         ca.spottedleaf.moonrise.patches.starlight.util.SaveUtil.loadLightHook(level, sample.getPos(), tag, sample);
         stable.data[21] = 0;
         var restored = view.starlight$getBlockNibbles();

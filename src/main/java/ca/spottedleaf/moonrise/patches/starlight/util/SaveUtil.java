@@ -5,7 +5,11 @@ import ca.spottedleaf.moonrise.common.util.WorldUtil;
 import ca.spottedleaf.moonrise.patches.starlight.chunk.StarlightChunk;
 import ca.spottedleaf.moonrise.patches.starlight.light.SWMRNibbleArray;
 import com.mojang.logging.LogUtils;
+import net.minecraft.nbt.ByteArrayTag;
+import net.minecraft.nbt.ByteTag;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.IntTag;
+import net.minecraft.nbt.Tag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
@@ -81,7 +85,9 @@ public final class SaveUtil {
             into.youer$changeLightRevision();
             return;
         }
-        if (!tag.contains("isLightOn") || tag.getInt(STARLIGHT_VERSION_TAG) != STARLIGHT_LIGHT_VERSION) return;
+        if (!tag.contains("isLightOn", Tag.TAG_BYTE)
+                || !(tag.get(STARLIGHT_VERSION_TAG) instanceof IntTag version) || version.getAsInt() != STARLIGHT_LIGHT_VERSION
+                || !(tag.get("sections") instanceof ListTag sections) || sections.isEmpty()) return;
         final ChunkStatus status = ChunkStatus.byName(tag.getString("Status"));
         if (status == null || !status.isOrAfter(ChunkStatus.LIGHT)) return;
         final long[] seen = tag.contains(OBSERVED) ? tag.getLongArray(OBSERVED) : null;
@@ -94,31 +100,48 @@ public final class SaveUtil {
         // so a malformed final section cannot expose a partially restored chunk.
         final SWMRNibbleArray[] block = target.starlight$getBlockNibbles().clone();
         final SWMRNibbleArray[] sky = canReadSky ? target.starlight$getSkyNibbles().clone() : null;
-        final ListTag sections = tag.getList("sections", 10);
+        // Use a single register for ordinary dimensions. Modded dimensions
+        // wider than 64 sections still need exact duplicate detection.
+        long visited = 0L;
+        final java.util.BitSet extra = block.length > 64 ? new java.util.BitSet(block.length - 64) : null;
         for (int i = 0; i < sections.size(); ++i) {
-            final CompoundTag section = sections.getCompound(i);
-            final int index = section.getByte("Y") - minSection;
+            if (!(sections.get(i) instanceof CompoundTag section) || !(section.get("Y") instanceof ByteTag height)) return;
+            final int index = height.getAsByte() - minSection;
             if (index < 0 || index >= block.length) return;
-            final int blockState = section.getInt(BLOCKLIGHT_STATE_TAG);
-            if (section.contains("BlockLight", 7)) {
-                block[index] = new SWMRNibbleArray(section.getByteArray("BlockLight").clone(), blockState);
-            } else if (blockState != 0) {
-                block[index] = new SWMRNibbleArray(null, blockState);
+            if (index < 64) {
+                final long bit = 1L << index;
+                if ((visited & bit) != 0L) return;
+                visited |= bit;
+            } else {
+                if (extra.get(index - 64)) return;
+                extra.set(index - 64);
             }
-            if (canReadSky) {
-                final int skyState = section.getInt(SKYLIGHT_STATE_TAG);
-                if (section.contains("SkyLight", 7)) {
-                    sky[index] = new SWMRNibbleArray(section.getByteArray("SkyLight").clone(), skyState);
-                } else if (skyState != 0) {
-                    sky[index] = new SWMRNibbleArray(null, skyState);
-                }
-            }
+            if (!loadLayer(section, BLOCKLIGHT_STATE_TAG, "BlockLight", block, index)
+                    || (canReadSky && !loadLayer(section, SKYLIGHT_STATE_TAG, "SkyLight", sky, index))) return;
         }
 
         target.starlight$setBlockNibbles(block);
         if (canReadSky) target.starlight$setSkyNibbles(sky);
         if (seen != null) into.youer$seenLight = seen.clone();
         into.setLightCorrect(true);
+    }
+
+    private static boolean loadLayer(final CompoundTag section, final String stateKey, final String dataKey,
+                                     final SWMRNibbleArray[] layers, final int index) {
+        final Tag state = section.get(stateKey);
+        final Tag data = section.get(dataKey);
+        if (state == null && data == null) return true;
+        if (!(state instanceof IntTag number)) return false;
+        final int value = number.getAsInt();
+        if (data instanceof ByteArrayTag bytes) {
+            if (bytes.size() != 2048) return false;
+            layers[index] = new SWMRNibbleArray(bytes.getAsByteArray().clone(), value);
+        } else if (data != null) {
+            return false;
+        } else if (value != 0) {
+            layers[index] = new SWMRNibbleArray(null, value);
+        }
+        return true;
     }
 
     private SaveUtil() {}
