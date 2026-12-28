@@ -1186,10 +1186,12 @@ public final class ProbeMod {
             throw new AssertionError("Wrong mailbox priority supplier");
         }
         var chunk = level.getChunk(TARGET.x, TARGET.z);
+        SkyLightTest.sources(level, chunk);
+        mark("SKY_SOURCES");
         ProxySectionTest.verify(chunk);
         mark("PROXY");
-        if (holder.getFullChunkNow() != chunk || holder.currentlyLoading != null || chunk.getSkyLightSources() != null) {
-            throw new AssertionError("Wrong published holder or light owner");
+        if (holder.getFullChunkNow() != chunk || holder.currentlyLoading != null) {
+            throw new AssertionError("Wrong published holder");
         }
         try {
             for (String name : new String[] {"startedWork", "futures", "task", "generationRefCount",

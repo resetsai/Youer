@@ -9,6 +9,7 @@ import net.minecraft.world.level.chunk.ChunkAccess;
 import net.minecraft.world.level.lighting.ChunkSkyLightSources;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Overwrite;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
@@ -20,6 +21,9 @@ abstract class ChunkAccessMixin implements StarlightChunk {
     @Shadow
     @Final
     protected LevelHeightAccessor levelHeightAccessor;
+
+    @Shadow
+    protected ChunkSkyLightSources skyLightSources;
 
     // A promoted chunk or a restored layer normally receives its final array before
     // the first read. Do not populate a throwaway array in the base constructor.
@@ -104,7 +108,28 @@ abstract class ChunkAccessMixin implements StarlightChunk {
     }
 
     /**
-     * @reason Remove unused skylight sources
+     * @author Youer
+     * @reason Preserve the public vanilla height view without allocating it for Starlight itself.
+     */
+    @Overwrite
+    public ChunkSkyLightSources getSkyLightSources() {
+        synchronized (this.youer$lightInit) {
+            if (this.skyLightSources == null) {
+                final ChunkSkyLightSources sources = new ChunkSkyLightSources(this.levelHeightAccessor);
+                this.skyLightSources = sources;
+                try {
+                    sources.fillFrom((ChunkAccess)(Object)this);
+                } catch (final RuntimeException | Error failure) {
+                    this.skyLightSources = null;
+                    throw failure;
+                }
+            }
+            return this.skyLightSources;
+        }
+    }
+
+    /**
+     * @reason Refill the compatibility view only if a caller requested it
      * @author Spottedleaf
      */
     @Redirect(
@@ -114,5 +139,7 @@ abstract class ChunkAccessMixin implements StarlightChunk {
                     target = "Lnet/minecraft/world/level/lighting/ChunkSkyLightSources;fillFrom(Lnet/minecraft/world/level/chunk/ChunkAccess;)V"
             )
     )
-    private void skipInit(final ChunkSkyLightSources instance, final ChunkAccess chunkAccess) {}
+    private void fillExistingSources(final ChunkSkyLightSources instance, final ChunkAccess chunkAccess) {
+        if (instance != null) instance.fillFrom(chunkAccess);
+    }
 }
