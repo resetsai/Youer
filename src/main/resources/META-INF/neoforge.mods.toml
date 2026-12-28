@@ -101,6 +101,9 @@ reason="Youer already includes the Moonrise chunk system and Starlight. Remove t
 "mixin.entity.collisions.intersection" = false
 "mixin.entity.collisions.movement" = false
 "mixin.entity.collisions.unpushable_cramming" = false
+# The three-argument equip hook misses silent Bukkit changes, and raw enchantment
+# components cannot account for NeoForge's dynamic getAllEnchantments hook.
+"mixin.entity.equipment_tracking" = false
 "mixin.minimal_nonvanilla.collisions.empty_space" = false
 "mixin.minimal_nonvanilla.spawning" = false
 "mixin.minimal_nonvanilla.world.expiring_chunk_tickets" = false

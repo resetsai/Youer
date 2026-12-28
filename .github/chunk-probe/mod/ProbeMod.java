@@ -1638,6 +1638,16 @@ public final class ProbeMod {
         java.util.concurrent.CompletableFuture.runAsync(() -> distance.removeRegionTicketAtDistance(type, pos, 2, -291, true))
                 .orTimeout(5, java.util.concurrent.TimeUnit.SECONDS).join();
         if (distance.shouldForceTicks(pos.toLong())) mark("FAIL stale off-thread removal");
+        for (boolean ticking : new boolean[] {false, true}) {
+            BlockPos original = new BlockPos(-501, 51, 713);
+            var cursor = original.mutable();
+            if (!CONTROLLER.forceChunk(level, cursor, pos.x, pos.z, true, ticking)) throw new AssertionError("Owner admission");
+            cursor.set(33, 71, -904);
+            if (CONTROLLER.forceChunk(level, original, pos.x, pos.z, true, ticking)
+                    || !CONTROLLER.forceChunk(level, original, pos.x, pos.z, false, ticking)
+                    || CONTROLLER.forceChunk(level, cursor, pos.x, pos.z, false, ticking)
+                    || distance.shouldForceTicks(pos.toLong())) throw new AssertionError("Mutable owner changed a held ticket");
+        }
         if (CONTROLLER.forceChunk(level, POS, REENTRANT.x, REENTRANT.z, true, true)
                 || !controllerReleased || distance.shouldForceTicks(REENTRANT.toLong())) {
             mark("FAIL forced chunk survived withdrawal in load event");
@@ -1846,6 +1856,33 @@ public final class ProbeMod {
                 order = null;
                 probe.onLookup = null;
             }
+            TickActor actor = new TickActor(level);
+            int[] seen = new int[2];
+            java.util.function.Consumer<net.neoforged.neoforge.event.entity.living.LivingEquipmentChangeEvent> changed = event -> {
+                if (event.getEntity() == actor && event.getSlot() == EquipmentSlot.HEAD) ++seen[0];
+            };
+            NeoForge.EVENT_BUS.addListener(changed);
+            try {
+                actor.setItemSlot(EquipmentSlot.HEAD, new ItemStack(net.minecraft.world.item.Items.GOLDEN_HELMET));
+                actor.detectEquipmentUpdates();
+                actor.setItemSlot(EquipmentSlot.HEAD, new ItemStack(net.minecraft.world.item.Items.DIAMOND_HELMET), true);
+                actor.detectEquipmentUpdates();
+                actor.detectEquipmentUpdates();
+                actor.setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(probe));
+                probe.onLookup = () -> {
+                    if (StackWalker.getInstance().walk(frames -> frames.anyMatch(frame ->
+                            frame.getClassName().equals(EnchantmentHelper.class.getName()) && frame.getMethodName().equals("tickEffects")))) {
+                        ++seen[1];
+                    }
+                };
+                actor.baseTick();
+            } finally {
+                probe.onLookup = null;
+                NeoForge.EVENT_BUS.unregister(changed);
+            }
+            if (seen[0] != 2 || seen[1] != 1) throw new AssertionError("Equipment changes / dynamic enchantment ticks "
+                    + java.util.Arrays.toString(seen));
+            mark("EQUIPMENT");
         }
 
 
