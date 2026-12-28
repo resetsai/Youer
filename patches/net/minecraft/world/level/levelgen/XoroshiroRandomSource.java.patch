@@ -1,0 +1,23 @@
+--- a/net/minecraft/world/level/levelgen/XoroshiroRandomSource.java
++++ b/net/minecraft/world/level/levelgen/XoroshiroRandomSource.java
+@@ -13,4 +_,5 @@
+     private Xoroshiro128PlusPlus randomNumberGenerator;
+-    private final MarsagliaPolarGaussian gaussianSource = new MarsagliaPolarGaussian(this);
++    // Most positional sources are sampled only for uniform draws.
++    private MarsagliaPolarGaussian gaussianSource;
+ 
+     public XoroshiroRandomSource(long p_190102_) {
+@@ -43,4 +_,4 @@
+     public void setSeed(long p_190121_) {
+         this.randomNumberGenerator = new Xoroshiro128PlusPlus(RandomSupport.upgradeSeedTo128bit(p_190121_));
+-        this.gaussianSource.reset();
++        if (this.gaussianSource != null) this.gaussianSource.reset();
+     }
+@@ -93,4 +_,6 @@
+     @Override
+     public double nextGaussian() {
+-        return this.gaussianSource.nextGaussian();
++        MarsagliaPolarGaussian gaussian = this.gaussianSource;
++        if (gaussian == null) this.gaussianSource = gaussian = new MarsagliaPolarGaussian(this);
++        return gaussian.nextGaussian();
+     }

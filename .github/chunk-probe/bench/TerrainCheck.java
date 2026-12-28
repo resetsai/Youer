@@ -66,6 +66,8 @@ final class TerrainCheck {
             checkWrap();
             checkNoise();
             checkTraversal();
+            checkGaussian();
+            checkExternalVisitor();
             checkClimate();
         }
         NeoForge.EVENT_BUS.addListener(this::loaded);
@@ -78,6 +80,42 @@ final class TerrainCheck {
 
     // The brute-force minimum may choose a different equal-distance leaf.
     // Compare the entire sequence, including the previous winner, with the original JVM.
+    private static void checkGaussian() {
+        for (long seed = 0; seed < 32; ++seed) {
+            var tested = new net.minecraft.world.level.levelgen.XoroshiroRandomSource(seed);
+            var uniform = new net.minecraft.world.level.levelgen.XoroshiroRandomSource(seed);
+            var reference = new net.minecraft.world.level.levelgen.MarsagliaPolarGaussian(uniform);
+            for (int i = 0; i < 8192; ++i) {
+                if (i % 37 == 0) {
+                    long next = (seed << 32) ^ (i * -634893097981L);
+                    tested.setSeed(next);
+                    uniform.setSeed(next);
+                    reference.reset();
+                }
+                if ((i & 3) == 1 && tested.nextLong() != uniform.nextLong()) throw new AssertionError("Uniform draw");
+                if (Double.doubleToRawLongBits(tested.nextGaussian()) != Double.doubleToRawLongBits(reference.nextGaussian())) {
+                    throw new AssertionError("Gaussian mismatch after reseeding at " + seed + "/" + i);
+                }
+            }
+        }
+        System.out.println("TERRAIN GAUSSIAN 262144 exact draws");
+    }
+
+    private static void checkExternalVisitor() {
+        var input = new DensityFunctions.HolderHolder(new net.minecraft.core.Holder.Direct<>(DensityFunctions.constant(1.0)));
+        var observed = new ArrayList<DensityFunction>();
+        DensityFunction.Visitor visitor = value -> {
+            observed.add(value);
+            return value;
+        };
+        var first = input.mapAll(visitor);
+        var second = input.mapAll(visitor);
+        if (first == second || observed.size() != 4 || observed.get(0) != observed.get(2)
+                || observed.get(1) != first || observed.get(3) != second) {
+            throw new AssertionError("External density visitor identity or order changed");
+        }
+    }
+
     private static void checkShipwreck(ServerLevel level) {
         for (BlockPos pos : java.util.List.of(new BlockPos(-4091, 52, -4072),
                 new BlockPos(-4093, 51, -4056), new BlockPos(-4090, 52, -4061))) {
