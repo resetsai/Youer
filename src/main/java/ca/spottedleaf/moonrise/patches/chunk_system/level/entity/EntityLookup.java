@@ -603,6 +603,7 @@ public abstract class EntityLookup implements LevelEntityGetter<Entity> {
         // ensure the old section is owned by this tick thread
         this.checkThread(sectionX, sectionZ, "Cannot move entity off-main");
 
+        final Visibility oldVisibility = getEntityStatus(entity);
         final ChunkEntitySlices old = this.getChunk(sectionX, sectionZ);
         final ChunkEntitySlices slices = this.getOrCreateChunk(newSectionX, newSectionZ);
 
@@ -622,11 +623,18 @@ public abstract class EntityLookup implements LevelEntityGetter<Entity> {
             this.onEmptySlices(sectionX, sectionZ);
         }
 
-        this.entitySectionChangeCallback(
-                entity,
-                sectionX, sectionY, sectionZ,
-                newSectionX, newSectionY, newSectionZ
-        );
+        // NeoForge notifies EnteringSection after updating visibility. A listener
+        // may discard the entity or move it again, including into another world.
+        this.entityStatusChange(entity, slices, oldVisibility, getEntityStatus(entity), true, false, false);
+        final ChunkSystemEntity current = (ChunkSystemEntity)entity;
+        if (!entity.isRemoved() && entity.level() == this.world && current.moonrise$getSectionX() == newSectionX
+                && current.moonrise$getSectionY() == newSectionY && current.moonrise$getSectionZ() == newSectionZ) {
+            this.entitySectionChangeCallback(
+                    entity,
+                    sectionX, sectionY, sectionZ,
+                    newSectionX, newSectionY, newSectionZ
+            );
+        }
 
         return slices;
     }
@@ -1112,17 +1120,7 @@ public abstract class EntityLookup implements LevelEntityGetter<Entity> {
 
         @Override
         public void onMove() {
-            final Entity entity = this.entity;
-            final Visibility oldVisibility = getEntityStatus(entity);
-            final ChunkEntitySlices newSlices = EntityLookup.this.moveEntity(this.entity);
-            if (newSlices == null) {
-                // no new section, so didn't change sections
-                return;
-            }
-
-            final Visibility newVisibility = getEntityStatus(entity);
-
-            EntityLookup.this.entityStatusChange(entity, newSlices, oldVisibility, newVisibility, true, false, false);
+            EntityLookup.this.moveEntity(this.entity);
         }
 
         @Override

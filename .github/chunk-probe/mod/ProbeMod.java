@@ -3324,7 +3324,7 @@ public final class ProbeMod {
             verifyMailbox(level);
             StatusViewTest.verify(level);
             mark("STATUS_VIEWS");
-            IndexTest.verify(level);
+            IndexTest.verify(level, TARGET);
             mark("INDEX");
             verifyDiagnostics(level);
             checkWorldBorder(level);

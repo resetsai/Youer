@@ -4,10 +4,13 @@ import ca.spottedleaf.moonrise.patches.chunk_system.level.ChunkSystemServerLevel
 import ca.spottedleaf.moonrise.patches.chunk_system.level.chunk.ChunkData;
 import ca.spottedleaf.moonrise.patches.chunk_system.level.entity.ChunkEntitySlices;
 import ca.spottedleaf.moonrise.patches.chunk_system.scheduling.NewChunkHolder;
+import com.destroystokyo.paper.event.entity.EntityRemoveFromWorldEvent;
 import com.sun.management.ThreadMXBean;
 import java.lang.management.ManagementFactory;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Consumer;
+import net.minecraft.core.SectionPos;
 import net.minecraft.server.level.FullChunkStatus;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
@@ -15,6 +18,12 @@ import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.decoration.ArmorStand;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.phys.AABB;
+import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.event.entity.EntityEvent;
+import net.neoforged.neoforge.event.entity.EntityLeaveLevelEvent;
+import org.bukkit.event.EventPriority;
+import org.bukkit.event.HandlerList;
+import org.bukkit.event.Listener;
 
 final class IndexTest {
     private static ChunkEntitySlices empty(ServerLevel level) {
@@ -99,7 +108,49 @@ final class IndexTest {
         if (!candidates.equals(List.of(right, overlap))) throw new AssertionError("Limited entity lookup");
     }
 
-    static void verify(ServerLevel level) {
+    private static void removeOnMove(ServerLevel level, ChunkPos source) {
+        var stand = new ArmorStand(level, source.getMinBlockX() + 3.5, 65, source.getMinBlockZ() + 5.5);
+        if (!level.addFreshEntity(stand)) throw new AssertionError("Missing section move fixture");
+        long oldKey = SectionPos.asLong(source.x, 4, source.z);
+        long newKey = SectionPos.asLong(source.x, 5, source.z);
+        int[] counts = new int[3];
+        Consumer<EntityEvent.EnteringSection> entered = event -> {
+            if (event.getEntity() != stand) return;
+            if (event.getPackedOldPos() != oldKey || event.getPackedNewPos() != newKey) {
+                throw new AssertionError("Wrong movement keys");
+            }
+            ++counts[0];
+            stand.discard();
+        };
+        Consumer<EntityLeaveLevelEvent> left = event -> {
+            if (event.getEntity() == stand) ++counts[1];
+        };
+        Listener listener = new Listener() {};
+        var plugins = org.bukkit.Bukkit.getPluginManager();
+        plugins.registerEvent(EntityRemoveFromWorldEvent.class, listener, EventPriority.MONITOR, (ignored, raw) -> {
+            if (((EntityRemoveFromWorldEvent)raw).getEntity().getUniqueId().equals(stand.getUUID())) ++counts[2];
+        }, plugins.getPlugin("ChunkProbe"));
+        NeoForge.EVENT_BUS.addListener(entered);
+        NeoForge.EVENT_BUS.addListener(left);
+        try {
+            stand.setPos(stand.getX(), 66, stand.getZ());
+            if (counts[0] != 0) throw new AssertionError("Spurious same-section movement");
+            stand.setPos(stand.getX(), 81, stand.getZ());
+            System.out.println("CHUNK_PROBE SECTION_ORDER entered=" + counts[0] + " neo=" + counts[1] + " bukkit=" + counts[2]);
+            if (counts[0] != 1 || counts[1] != 1 || counts[2] != 1 || !stand.isRemoved()
+                    || level.getEntity(stand.getId()) != null || level.getEntity(stand.getUUID()) != null) {
+                throw new AssertionError("Wrong section removal lifecycle");
+            }
+        } finally {
+            NeoForge.EVENT_BUS.unregister(left);
+            NeoForge.EVENT_BUS.unregister(entered);
+            HandlerList.unregisterAll(listener);
+            if (!stand.isRemoved()) stand.discard();
+        }
+    }
+
+    static void verify(ServerLevel level, ChunkPos source) {
+        removeOnMove(level, source);
         activation(level);
         var slices = empty(level);
         var stand = new ArmorStand(level, 5.5, 65.0, 3.5);
