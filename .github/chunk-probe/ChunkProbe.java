@@ -1042,6 +1042,83 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
         later(1, () -> machinePoll(n + 1));
     }
 
+    // Exercise the plugin's own class loader. The probe must still boot on the
+    // migration server, where WorldEdit and the other releases are absent.
+    private void checkWorldEdit() {
+        var plugin = Bukkit.getPluginManager().getPlugin("WorldEdit");
+        require(plugin != null && plugin.isEnabled(), "WorldEdit missing");
+        var key = new NamespacedKey(this, "worldedit");
+        Chunk[] corners = new Chunk[4];
+        for (int i = 0; i < 4; ++i) {
+            var chunk = world.getChunkAt(-33 + (i & 1), -33 + (i >> 1), write);
+            require(chunk != null && chunk.isLoaded(), "Missing WorldEdit chunk " + i);
+            require(chunk.addPluginChunkTicket(this), "Cannot pin WorldEdit chunk " + i);
+            if (write) chunk.getPersistentDataContainer().set(key, PersistentDataType.INTEGER, 41 + i);
+            corners[i] = chunk;
+        }
+        if (write) {
+            var loader = plugin.getClass().getClassLoader();
+            try {
+                var api = loader.loadClass("com.sk89q.worldedit.WorldEdit");
+                var singleton = api.getMethod("getInstance").invoke(null);
+                var target = loader.loadClass("com.sk89q.worldedit.bukkit.BukkitAdapter")
+                        .getMethod("adapt", World.class).invoke(null, world);
+                var session = api.getMethod("newEditSession", loader.loadClass("com.sk89q.worldedit.world.World"));
+                var edit = loader.loadClass("com.sk89q.worldedit.EditSession");
+                var vec = loader.loadClass("com.sk89q.worldedit.math.BlockVector3");
+                var at = vec.getMethod("at", int.class, int.class, int.class);
+                var set = edit.getMethod("setBlock", vec, loader.loadClass("com.sk89q.worldedit.world.block.BlockStateHolder"));
+                var type = loader.loadClass("com.sk89q.worldedit.world.block.BlockTypes").getField("SEA_LANTERN").get(null);
+                var lamp = type.getClass().getMethod("getDefaultState").invoke(type);
+                for (int pass = 0; pass < 2; ++pass) {
+                    var history = (AutoCloseable)session.invoke(singleton, target);
+                    try (history) {
+                        for (int i = 0; i < 4; ++i) {
+                            var atCorner = at.invoke(null, -513 + (i & 1), 126, -513 + (i >> 1));
+                            require(Boolean.TRUE.equals(set.invoke(history, atCorner, lamp)), "WorldEdit did not change " + i);
+                        }
+                    }
+                    verifyCorners(Material.SEA_LANTERN);
+                    if (pass == 0) {
+                        try (var undo = (AutoCloseable)session.invoke(singleton, target)) {
+                            edit.getMethod("undo", edit).invoke(history, undo);
+                        }
+                        verifyCorners(Material.AIR);
+                    }
+                }
+            } catch (Exception failure) {
+                throw new AssertionError("WorldEdit API failed", failure);
+            }
+        }
+        verifyCorners(Material.SEA_LANTERN);
+        awaitCornerLight(corners, key, 0);
+    }
+
+    private void verifyCorners(Material expected) {
+        for (int i = 0; i < 4; ++i) {
+            require(world.getBlockAt(-513 + (i & 1), 126, -513 + (i >> 1)).getType() == expected,
+                    "Unexpected WorldEdit corner " + i + " expected " + expected);
+        }
+    }
+
+    private void awaitCornerLight(Chunk[] corners, NamespacedKey key, int attempts) {
+        for (int i = 0; i < 4; ++i) {
+            int light = world.getBlockAt(-513 + (i & 1), 127, -513 + (i >> 1)).getLightFromBlocks();
+            if (light != 14) {
+                require(attempts < 120, "WorldEdit light " + i + " = " + light);
+                later(1, () -> awaitCornerLight(corners, key, attempts + 1));
+                return;
+            }
+        }
+        for (int i = 0; i < 4; ++i) {
+            require(Integer.valueOf(41 + i).equals(corners[i].getPersistentDataContainer().get(key, PersistentDataType.INTEGER)),
+                    "WorldEdit lost PDC " + i);
+            require(corners[i].removePluginChunkTicket(this), "WorldEdit ticket lost " + i);
+        }
+        getLogger().info("CHUNK_PROBE WORLDEDIT " + phase);
+        checkReleases();
+    }
+
     private void runAfterMachine() {
         if (!write) {
             Chunk cold = world.getChunkAt(-1, 64, false);
@@ -1054,6 +1131,10 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
             checkQueue();
             return;
         }
+        checkWorldEdit();
+    }
+
+    private void checkReleases() {
         extraWorld();
         require(Bukkit.getPluginManager().isPluginEnabled("Chunky"), "Chunky missing");
         if (write) {

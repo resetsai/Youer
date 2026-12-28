@@ -130,7 +130,7 @@ def boot(root, phase, port, releases, migrate=False):
     markers = [line for line in output.splitlines() if "CHUNK_PROBE" in line]
     print(*markers, sep="\n", flush=True)
     for line in output.splitlines():
-        if ("Multiverse-Core" in line or "lithium.jar" in line.lower() or "Chunky" in line or "Loaded configuration file for ModernFix" in line or
+        if ("WorldEdit" in line or "FerriteCore" in line or "Multiverse-Core" in line or "lithium.jar" in line.lower() or "Chunky" in line or "Loaded configuration file for ModernFix" in line or
                 "lithium" in line.lower() and any(word in line for word in ("Loaded", "WARN", "ERROR", "disabled"))):
             print(line[:300])
     events = [line.split("CHUNK_PROBE MOD ")[1].strip() for line in markers if "CHUNK_PROBE MOD " in line]
@@ -150,7 +150,7 @@ def boot(root, phase, port, releases, migrate=False):
     elif migrate:
         required.add("MIGRATE")
     if releases:
-        required |= {"MODERNFIX", "LITHIUM", "DENY_TRAVEL", "DENY_JOIN", "DISCARD_JOIN"}
+        required |= {"MODERNFIX", "LITHIUM", "FERRITECORE", "DENY_TRAVEL", "DENY_JOIN", "DISCARD_JOIN"}
     if phase == "write":
         required |= {"WATCH", "UNLIT", "CLOSED_LOADS", "REPAIR", "CANCEL", "NATIVE_LIGHT", "REPAIR_GAP", "DRAIN_REPAIRS", "EDITED", "LOGIN_DENY", "LOGIN_ALLOW", "PLAYER_DENY", "PLAYER_ALLOW", "PLAYER_CHANGED"}
         required |= {"EDGE_SEEDED", "EDGE_VALUES", "COLD_PARTIAL", "LIGHT_ATTACH", "EMPTY_FORCE", "ACTIVATION_DISTANCE"}
@@ -239,6 +239,7 @@ def boot(root, phase, port, releases, migrate=False):
     if (process.returncode != 0 or errors or f"CHUNK_PROBE PASS {phase}" not in output
             or client_error is not None or (phase == "write" and "CHUNK_PROBE PLAYER" not in output)
             or (releases and f"CHUNK_PROBE CHUNKY {phase} 25" not in output)
+            or (releases and output.count(f"CHUNK_PROBE WORLDEDIT {phase}") != 1)
             or (releases and "CHUNK_PROBE COMPOSE" not in output)
             or (releases and "CHUNK_PROBE ENTITY_TASKS" not in output)
             or (releases and "CHUNK_PROBE STALE_TRANSFER" not in output)
@@ -332,7 +333,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--accept-eula", required=True, action="store_true",
                         help="You must have agreed to https://aka.ms/MinecraftEULA")
-    parser.add_argument("--releases", action="store_true", help="Include pinned Chunky, Multiverse-Core, ModernFix and Lithium distributions")
+    parser.add_argument("--releases", action="store_true", help="Include pinned WorldEdit, Chunky, Multiverse-Core, FerriteCore, ModernFix and Lithium distributions")
     parser.add_argument("--legacy", type=Path, help="Original server jar or extracted artifact for a save migration test")
     parser.add_argument("server", type=Path)
     parser.add_argument("plugin", type=Path)

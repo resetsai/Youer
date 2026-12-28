@@ -31,6 +31,12 @@ def download(url, path, digest):
 
 
 def install_releases(root):
+    download("https://cdn.modrinth.com/data/1u6JkXh5/versions/ecqqLKUO/worldedit-bukkit-7.3.8.jar",
+             root / "plugins/WorldEdit.jar",
+             "b11e40546987c1c9c5f8af216bba89a265a5ffac8dccd92273f61ebb86040556")
+    download("https://cdn.modrinth.com/data/uXXizFIs/versions/x7kQWVju/ferritecore-7.0.3-neoforge.jar",
+             root / "mods/ferritecore.jar",
+             "d87ea28262715ebff45b8a82d493e6b468e7a4521bc021df5d88302196d030a8")
     download("https://github.com/Multiverse/Multiverse-Core/releases/download/5.9.0/multiverse-core-5.9.0.jar",
              root / "plugins/Multiverse-Core.jar",
              "5eef63454113aa9a0fe1b2e7a624c24b6020b0cbd16f9b2575b102a8f719de1c")
