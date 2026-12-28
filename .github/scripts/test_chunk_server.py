@@ -151,6 +151,10 @@ def boot(root, phase, port, releases, migrate=False):
         required.add("MIGRATE")
     if releases:
         required |= {"MODERNFIX", "LITHIUM", "FERRITECORE", "DENY_TRAVEL", "DENY_JOIN", "DISCARD_JOIN"}
+        adapter = "com.sk89q.worldedit.bukkit.adapter.impl.v1_21.PaperweightAdapter"
+        if (f"Using {adapter} as the Bukkit adapter" not in output
+                or "Failed to set block via adapter" in output or "This WorldEdit version does not fully support" in output):
+            failures.append("WorldEdit failed to use the 1.21 native adapter")
     if phase == "write":
         required |= {"WATCH", "UNLIT", "CLOSED_LOADS", "REPAIR", "CANCEL", "NATIVE_LIGHT", "REPAIR_GAP", "DRAIN_REPAIRS", "EDITED", "LOGIN_DENY", "LOGIN_ALLOW", "PLAYER_DENY", "PLAYER_ALLOW", "PLAYER_CHANGED"}
         required |= {"EDGE_SEEDED", "EDGE_VALUES", "COLD_PARTIAL", "LIGHT_ATTACH", "EMPTY_FORCE", "ACTIVATION_DISTANCE"}
@@ -257,7 +261,7 @@ def boot(root, phase, port, releases, migrate=False):
                 "Could not save data", "Mixin apply failed", "Exception when flushing regions", "Incomplete region flush", "Failed to save entity data", "Failed to save poi data",
             ))):
         print(output[:1500], output[-12000:])
-        for marker in ('"Server thread"', 'CHUNK_PROBE FAIL', 'Failed to start the minecraft server', 'Exception in server tick loop'):
+        for marker in ('VerifyError:', 'Failed to set block via adapter', 'BukkitImplAdapter', '"Server thread"', 'CHUNK_PROBE FAIL', 'Failed to start the minecraft server', 'Exception in server tick loop'):
             section = output.find(marker)
             if section >= 0:
                 print(output[section:section+3900])

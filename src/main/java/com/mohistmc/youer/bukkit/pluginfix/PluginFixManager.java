@@ -79,11 +79,6 @@ public class PluginFixManager {
             case "net.Zrips.CMILib.Reflections" -> node -> helloWorld(node, "bR", "f_36096_");
             case "net.Zrips.CMILib.RawMessages.RawMessageManager" ->
                     node -> helloWorld(node, "net.minecraft.server.network.PlayerConnection", "net.minecraft.server.network.ServerGamePacketListenerImpl");
-            case "com.sk89q.worldedit.bukkit.BukkitConfiguration" -> node -> {
-                helloWorld(node, "I accept that I will receive no support with this flag enabled.", Youer.modid);
-                helloWorld(node, "allow-editing-on-unsupported-versions", Youer.modid);
-                helloWorld(node, "false", Youer.modid);
-            };
             case "cn.lunadeer.dominion.utils.Misc" ->
                     node -> helloWorld(node, "io.papermc.paper.threadedregions.scheduler.ScheduledTask", Youer.modid);
             case "com.sk89q.worldedit.bukkit.paperlib.PaperLib" -> node -> {
@@ -214,8 +209,14 @@ public class PluginFixManager {
             if (n == j.label) { labelNode = n; break; }
         }
         if (labelNode == null) return;
+        // The JVM verifies the frame at this branch target. Keep its label,
+        // line number and stack map, and replace only the throw instructions.
         AbstractInsnNode start = labelNode.getNext();
+        while (start != null && start.getOpcode() < 0) start = start.getNext();
         if (start == null) return;
+        for (AbstractInsnNode n = start; n != athrow; n = n.getNext()) {
+            if (n == null || n instanceof JumpInsnNode || n instanceof LabelNode) return;
+        }
         InsnList inject = new InsnList();
         inject.add(new VarInsnNode(Opcodes.ALOAD, 1));
         inject.add(new MethodInsnNode(Opcodes.INVOKESTATIC,
