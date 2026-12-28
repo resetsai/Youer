@@ -12,7 +12,33 @@ final class TypedTags {
         @Override public byte getTagType(String key) { return 0; }
     }
 
+    private static void packedOffsets() {
+        var entries = new it.unimi.dsi.fastutil.shorts.ShortArrayList();
+        for (short i = 0; i < 4096; ++i) entries.add(i);
+        entries.add((short)-1);
+        entries.add((short)4096);
+        entries.add(Short.MIN_VALUE);
+        entries.add(Short.MAX_VALUE);
+        entries.add((short)3001);
+        var source = new it.unimi.dsi.fastutil.shorts.ShortList[] { null, entries, entries };
+        var first = net.minecraft.world.level.chunk.storage.ChunkSerializer.packOffsets(source);
+        var second = net.minecraft.world.level.chunk.storage.ChunkSerializer.packOffsets(source);
+        first.getList(1).clear();
+        entries.clear();
+        if (first.size() != 3 || !first.getList(0).isEmpty() || first.getList(2).size() != 4101
+                || !first.getList(2).equals(second.getList(1))) throw new AssertionError("Shared offset list");
+        var restored = second.getList(1);
+        for (short i = 0; i < 4096; ++i) {
+            if (!(restored.get(i) instanceof ShortTag) || restored.getShort(i) != i) throw new AssertionError("Wrong packed position");
+        }
+        if (restored.getShort(4096) != -1 || restored.getShort(4097) != 4096 || restored.getShort(4098) != Short.MIN_VALUE
+                || restored.getShort(4099) != Short.MAX_VALUE || restored.getShort(4100) != 3001) {
+            throw new AssertionError("Nonstandard or duplicate offset lost");
+        }
+    }
+
     static void verify() {
+        packedOffsets();
         var tag = new CompoundTag();
         var reference = new CompoundTag() {};
         var hidden = new Virtual();

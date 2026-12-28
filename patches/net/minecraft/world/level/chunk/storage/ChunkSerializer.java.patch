@@ -179,6 +179,20 @@
 +                Heightmap.primeHeightmaps(chunkaccess, enumset);
 +            }
 +        }
+@@ -235,5 +_,13 @@
+         for (int l1 = 0; l1 < listtag2.size(); l1++) {
+             ListTag listtag1 = listtag2.getList(l1);
++            // The tag records its final length. Reserve space up front and retain
++            // existing offsets and calls to addPackedPostProcess.
++            if (!listtag1.isEmpty()) {
++                ShortList[] offsets = chunkaccess.getPostProcessing();
++                if (l1 < offsets.length && offsets[l1] == null) {
++                    offsets[l1] = new it.unimi.dsi.fastutil.shorts.ShortArrayList(Math.min(listtag1.size(), 4096));
++                }
++            }
+ 
+             for (int i1 = 0; i1 < listtag1.size(); i1++) {
+                 chunkaccess.addPackedPostProcess(listtag1.getShort(i1), l1);
 @@ -241,6 +_,10 @@
          }
  
@@ -488,3 +502,41 @@
                      map.put(structure, structurestart);
                  }
              }
+@@ -511,15 +_,27 @@
+     }
+ 
+-    public static ListTag packOffsets(ShortList[] p_63491_) {
+-        ListTag listtag = new ListTag();
+-
+-        for (ShortList shortlist : p_63491_) {
+-            ListTag listtag1 = new ListTag();
+-            if (shortlist != null) {
+-                for (Short oshort : shortlist) {
+-                    listtag1.add(ShortTag.valueOf(oshort));
+-                }
+-            }
++    // Each packed in-section position is a 12-bit value. ShortTag is
++    // immutable, but list tags are mutable and must never be shared.
++    private static final class PackedOffsets {
++        private static final ShortTag[] TAGS = new ShortTag[4096];
++
++        static {
++            for (short i = 0; i < TAGS.length; ++i) TAGS[i] = ShortTag.valueOf(i);
++        }
++    }
++
++    public static ListTag packOffsets(ShortList[] p_63491_) {
++        ListTag listtag = new ListTag(p_63491_.length);
++
++        for (ShortList shortlist : p_63491_) {
++            ListTag listtag1 = new ListTag(shortlist == null ? 0 : shortlist.size());
++            if (shortlist != null) {
++                var entries = shortlist.iterator();
++                while (entries.hasNext()) {
++                    short offset = entries.nextShort();
++                    listtag1.add(offset >= 0 && offset < 4096 ? PackedOffsets.TAGS[offset] : ShortTag.valueOf(offset));
++                }
++            }
+ 
+             listtag.add(listtag1);
+         }
