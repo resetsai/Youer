@@ -308,15 +308,15 @@ public final class ProbeMod {
         bus.addListener((net.neoforged.neoforge.event.entity.player.PlayerEvent.StartTracking event) -> {
             if (!event.getTarget().getTags().contains("probe-tracker-switch")) return;
             var player = (net.minecraft.server.level.ServerPlayer)event.getEntity();
-            if (!tracking.add(player.getUUID()) || ++trackingStarts > 3) mark("FAIL duplicate initial pairing");
-            if (trackingStarts == 1) {
+            if (!tracking.add(player.getUUID()) || ++trackingStarts > 6) mark("FAIL duplicate initial pairing");
+            if (trackingStarts % 3 == 1) {
                 if (!moveObserver(player)) mark("FAIL tracker transfer");
             }
         });
         bus.addListener((net.neoforged.neoforge.event.entity.player.PlayerEvent.StopTracking event) -> {
             if (!event.getTarget().getTags().contains("probe-tracker-switch")) return;
             if (!tracking.remove(event.getEntity().getUUID())) mark("FAIL unmatched unpairing");
-            if (++trackingStops == 3 && trackingStarts == 3 && tracking.isEmpty()) mark("TRACKER_TRANSFER");
+            if (++trackingStops % 3 == 0 && trackingStarts == trackingStops && tracking.isEmpty()) mark("TRACKER_TRANSFER");
         });
         bus.addListener((net.neoforged.neoforge.event.level.ChunkWatchEvent.Watch event) -> watch(event));
         bus.addListener((net.neoforged.neoforge.event.level.ChunkWatchEvent.Sent event) -> watch(event));

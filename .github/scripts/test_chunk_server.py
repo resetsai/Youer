@@ -70,6 +70,12 @@ def boot(root, phase, port, releases, migrate=False):
                                             raise AssertionError("Missing Watch cleanup")
                                         time.sleep(0.05)
                                     tracking_transfer(port, match[1].decode("ascii"))
+                                    ready = time.monotonic() + 15
+                                    while b"CHUNK_PROBE TRACKER_NEXT" not in log.read_bytes():
+                                        if process.poll() is not None or time.monotonic() > ready:
+                                            raise AssertionError("Missing between-slice cleanup")
+                                        time.sleep(0.05)
+                                    tracking_transfer(port, match[1].decode("ascii"), same_slice=True)
                                     for session_id in (1, 2, 3):
                                         barrier = b"CHUNK_PROBE TRACKER_CLEAN" if session_id == 1 else (
                                             f"CHUNK_PROBE RESPAWN_CLEAN {session_id - 1}".encode())
@@ -154,7 +160,7 @@ def boot(root, phase, port, releases, migrate=False):
             errors.append("Unexpected player respawn callbacks")
         if events.count("COMMAND_DENY") != 1 or events.count("COMMAND_EDIT") != 1:
             errors.append("Unexpected teleport command callbacks")
-        if events.count("TRACKER_TRANSFER") != 1 or "CHUNK_PROBE TRACKER_CLEAN" not in output:
+        if events.count("TRACKER_TRANSFER") != 2 or "CHUNK_PROBE TRACKER_CLEAN" not in output:
             errors.append("Unexpected observer callbacks")
         if events.count("WATCH_TRANSFER") != 1 or "CHUNK_PROBE WATCH_CLEAN" not in output:
             errors.append("Unexpected Watch transfer callbacks")

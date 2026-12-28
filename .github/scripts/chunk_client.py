@@ -352,12 +352,12 @@ def watch_transfer(port, target):
         raise TimeoutError("Watch transfer did not publish the new world")
 
 
-def tracking_transfer(port, target):
+def tracking_transfer(port, target, same_slice=False):
     """The first of three observers changes worlds from inside StartTracking."""
     from concurrent.futures import ThreadPoolExecutor
 
     def observe(index):
-        name = f"TrackCI{index}"
+        name = f"TrackCI{index + (3 if same_slice else 0)}"
         with session(port, name, uuid.uuid5(uuid.NAMESPACE_DNS, name), 3) as (_, send, receive):
             until = time.monotonic() + 40
             actor = None
@@ -366,14 +366,14 @@ def tracking_transfer(port, target):
                 kind, payload = receive()
                 if kind == 0x40:
                     send(0, payload[33:])
-                elif kind == 0x27 and struct.unpack_from(">ii", payload) == (9, 8):
+                elif kind == 0x27 and struct.unpack_from(">ii", payload) == (8 if same_slice else 9, 8):
                     loaded = True
                 elif kind == 0x01:
                     data = BytesIO(payload)
                     entity = read_int(data)
                     data.read(16)
                     read_int(data)
-                    if struct.unpack(">ddd", data.read(24)) == (146.5, -60.0, 138.5):
+                    if struct.unpack(">ddd", data.read(24)) == (142.5 if same_slice else 146.5, -60.0, 138.5):
                         if actor is not None or not loaded or changed:
                             raise AssertionError(f"Duplicate or premature pairing for {name}")
                         actor = entity

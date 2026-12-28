@@ -53,6 +53,37 @@ public abstract class EntityLookup implements LevelEntityGetter<Entity> {
     protected final ConcurrentHashMap<UUID, Entity> entityByUUID = new ConcurrentHashMap<>();
     protected final EntityList accessibleEntities = new EntityList();
 
+    // Tracking callbacks can move observers, including observers in the very
+    // slice whose entity array is being walked. Queue the existing tracker
+    // (no per-entity closure), and publish only after the outer mutation.
+    private final java.util.ArrayDeque<net.minecraft.server.level.ChunkMap.TrackedEntity> youer$pairings =
+            new java.util.ArrayDeque<>();
+    private int youer$mutationDepth;
+
+    public final void youer$pairWhenReady(final net.minecraft.server.level.ChunkMap.TrackedEntity tracker) {
+        this.youer$pairings.addLast(tracker);
+        if (this.youer$mutationDepth == 0) this.youer$drainPairings();
+    }
+
+    private void youer$endMutation() {
+        if (--this.youer$mutationDepth == 0 && !this.youer$pairings.isEmpty()) this.youer$drainPairings();
+    }
+
+    private void youer$drainPairings() {
+        ++this.youer$mutationDepth;
+        try {
+            net.minecraft.server.level.ChunkMap.TrackedEntity tracker;
+            while ((tracker = this.youer$pairings.pollFirst()) != null) {
+                tracker.youer$pairInitial();
+            }
+        } finally {
+            --this.youer$mutationDepth;
+            // A throwing listener must not retain an entire batch or its worlds.
+            // Registered trackers are still reconciled by the next tracker tick.
+            this.youer$pairings.clear();
+        }
+    }
+
     public EntityLookup(final Level world, final LevelCallback<Entity> worldCallback) {
         this.world = world;
         this.worldCallback = worldCallback;
@@ -245,6 +276,7 @@ public abstract class EntityLookup implements LevelEntityGetter<Entity> {
             return;
         }
 
+        ++this.youer$mutationDepth;
         try {
             final Boolean ticketBlockBefore = this.blockTicketUpdates();
             try {
@@ -324,11 +356,17 @@ public abstract class EntityLookup implements LevelEntityGetter<Entity> {
             if (slices != null) {
                 slices.stopPreventingStatusUpdates(false);
             }
+            this.youer$endMutation();
         }
     }
 
     public void chunkStatusChange(final int x, final int z, final FullChunkStatus newStatus) {
-        this.getChunk(x, z).updateStatus(newStatus, this);
+        ++this.youer$mutationDepth;
+        try {
+            this.getChunk(x, z).updateStatus(newStatus, this);
+        } finally {
+            this.youer$endMutation();
+        }
     }
 
     public void addLegacyChunkEntities(final List<Entity> entities, final ChunkPos forChunk) {
@@ -427,8 +465,8 @@ public abstract class EntityLookup implements LevelEntityGetter<Entity> {
         if (pos != before) this.checkThread(sectionX, sectionZ, "Cannot move entity off-main thread during join");
 
         // Resolve the target while the source can still be kept alive on failure.
-        final ChunkEntitySlices destination = transfer == null ? null : this.getOrCreateChunk(sectionX, sectionZ);
-        if (destination != null && destination.isPreventingStatusUpdates()) return false;
+        final ChunkEntitySlices destination = this.getOrCreateChunk(sectionX, sectionZ);
+        if (destination.isPreventingStatusUpdates()) return false;
         Entity currentlyMapped = this.entityById.putIfAbsent((long)entity.getId(), entity);
         if (currentlyMapped != null) {
             LOGGER.warn("Entity id already exists: " + entity.getId() + ", mapped to " + currentlyMapped + ", can't add " + entity);
@@ -459,7 +497,7 @@ public abstract class EntityLookup implements LevelEntityGetter<Entity> {
         ((ChunkSystemEntity)entity).moonrise$setSectionX(sectionX);
         ((ChunkSystemEntity)entity).moonrise$setSectionY(sectionY);
         ((ChunkSystemEntity)entity).moonrise$setSectionZ(sectionZ);
-        final ChunkEntitySlices slices = destination != null ? destination : this.getOrCreateChunk(sectionX, sectionZ);
+        final ChunkEntitySlices slices = destination;
         if (!slices.addEntity(entity, sectionY)) {
             LOGGER.warn("Entity " + entity + " added to world '" + WorldUtil.getWorldName(this.world) + "', but was already contained in entity chunk (" + sectionX + "," + sectionZ + ")");
         }

@@ -262,38 +262,22 @@
              EntityType<?> entitytype = p_140200_.getType();
              int i = entitytype.clientTrackingRange() * 16;
              if (i != 0) {
-@@ -1079,16 +_,31 @@
+@@ -1079,16 +_,11 @@
                  } else {
                      ChunkMap.TrackedEntity chunkmap$trackedentity = new ChunkMap.TrackedEntity(p_140200_, i, j, entitytype.trackDeltas());
                      this.entityMap.put(p_140200_.getId(), chunkmap$trackedentity);
 +                    p_140200_.moonrise$setTrackedEntity(chunkmap$trackedentity);
 -                    chunkmap$trackedentity.updatePlayers(this.level.players());
-+                    var nearby = ((ChunkSystemServerLevel)(Object)this.level).moonrise$getNearbyPlayers();
-+                    var candidates = nearby.getChunk(p_140200_.chunkPosition());
-+                    chunkmap$trackedentity.youer$updateNearby(candidates);
-+                    // A tracking callback can move a player out of this candidate list.
-+                    // Retry once from the current position. Further churn is handled next tick.
-+                    if (candidates != null && chunkmap$trackedentity.youer$previousVersion == -1
-+                            && this.isCurrentlyTracked(chunkmap$trackedentity)) {
-+                        chunkmap$trackedentity.youer$updateNearby(nearby.getChunk(p_140200_.chunkPosition()));
-+                    }
--                    if (p_140200_ instanceof ServerPlayer serverplayer) {
-+                    if (p_140200_ instanceof ServerPlayer serverplayer && this.isCurrentlyTracked(chunkmap$trackedentity)) {
+                     if (p_140200_ instanceof ServerPlayer serverplayer) {
                          this.updatePlayerStatus(serverplayer, true);
- 
+-
 -                        for (ChunkMap.TrackedEntity chunkmap$trackedentity1 : this.entityMap.values()) {
-+                        // A fresh player cannot pair with any existing entity before chunk delivery.
-+                        if (!((ChunkSystemServerLevel)(Object)this.level).moonrise$getPlayerChunkLoader().youer$hasSentChunks(serverplayer)) return;
-+                        for (ChunkMap.TrackedEntity chunkmap$trackedentity1 : this.entityMap.values().toArray(new ChunkMap.TrackedEntity[0])) {
-+                            if (!this.isCurrentlyTracked(chunkmap$trackedentity1)) {
-+                                continue;
-+                            }
-                             if (chunkmap$trackedentity1.entity != serverplayer) {
-                                 chunkmap$trackedentity1.updatePlayer(serverplayer);
-                             }
-                         }
+-                            if (chunkmap$trackedentity1.entity != serverplayer) {
+-                                chunkmap$trackedentity1.updatePlayer(serverplayer);
+-                            }
+-                        }
                      }
-+
++                    ((ChunkSystemServerLevel)(Object)this.level).moonrise$getEntityLookup().youer$pairWhenReady(chunkmap$trackedentity);
                  }
              }
          }
@@ -379,7 +363,7 @@
          protected DistanceManager(Executor p_140459_, Executor p_140460_) {
              super(p_140459_, p_140460_);
          }
-@@ -1227,10 +_,78 @@
+@@ -1227,10 +_,96 @@
          final Entity entity;
          private final int range;
          SectionPos lastSectionPos;
@@ -388,6 +372,24 @@
 +        private NearbyPlayers.TrackedChunk youer$previousChunk;
 +        private long youer$previousVersion = -1;
 +        private Set<ServerPlayerConnection> youer$vetoed;
++
++        public void youer$pairInitial() {
++            if (!ChunkMap.this.isCurrentlyTracked(this) || this.entity.level() != ChunkMap.this.level) return;
++            var world = (ChunkSystemServerLevel)(Object)ChunkMap.this.level;
++            var nearby = world.moonrise$getNearbyPlayers();
++            var candidates = nearby.getChunk(this.entity.chunkPosition());
++            this.youer$updateNearby(candidates);
++            // A callback may remove an observer from the current candidates.
++            // Re-read once here, leaving further churn for the next tracker tick.
++            if (candidates != null && this.youer$previousVersion == -1 && ChunkMap.this.isCurrentlyTracked(this)) {
++                this.youer$updateNearby(nearby.getChunk(this.entity.chunkPosition()));
++            }
++            if (!(this.entity instanceof ServerPlayer player) || !ChunkMap.this.isCurrentlyTracked(this)
++                    || !world.moonrise$getPlayerChunkLoader().youer$hasSentChunks(player)) return;
++            for (var tracker : ChunkMap.this.entityMap.values().toArray(new ChunkMap.TrackedEntity[0])) {
++                if (tracker != this && ChunkMap.this.isCurrentlyTracked(tracker)) tracker.updatePlayer(player);
++            }
++        }
 +
 +        // Moonrise's per-chunk candidate list replaces per-move scans of the world's entity map.
 +        private void youer$updateNearby(NearbyPlayers.TrackedChunk chunk) {
