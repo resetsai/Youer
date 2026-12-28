@@ -59,8 +59,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionException;
-import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 
@@ -1254,7 +1252,10 @@ public final class NewChunkHolder {
     private FullChunkStatus pendingFullChunkStatus = FullChunkStatus.INACCESSIBLE;
     // updated while holding no locks, but adds a ticket before to prevent pending status from dropping
     // so, current will never update to a value higher than pending
-    private static final VarHandle FULL_STATE = ConcurrentUtil.getVarHandle(NewChunkHolder.class, "currentFullChunkStatus", FullChunkStatus.class);
+    private static final VarHandle FULL_STATE = ConcurrentUtil.getVarHandle(NewChunkHolder.class, "publishedFullChunkStatus", FullChunkStatus.class);
+    // The tick thread must see its in-flight owner inside load callbacks.
+    // Other threads can only observe a stage after those callbacks return.
+    private FullChunkStatus publishedFullChunkStatus = FullChunkStatus.INACCESSIBLE;
     private FullChunkStatus currentFullChunkStatus = FullChunkStatus.INACCESSIBLE;
 
     public FullChunkStatus getChunkStatus() {
@@ -1341,7 +1342,7 @@ public final class NewChunkHolder {
     private boolean processingFullStatus = false;
 
     private void updateCurrentState(final FullChunkStatus to) {
-        FULL_STATE.setRelease(this, to);
+        this.currentFullChunkStatus = to;
     }
 
     // only to be called on the main thread, no locks need to be held
@@ -1423,18 +1424,21 @@ public final class NewChunkHolder {
                     }
                 } else {
                     if (current.isOrAfter(FullChunkStatus.ENTITY_TICKING) && !pending.isOrAfter(FullChunkStatus.ENTITY_TICKING)) {
+                        FULL_STATE.setRelease(this, FullChunkStatus.BLOCK_TICKING);
                         this.changeEntityChunkStatus(FullChunkStatus.BLOCK_TICKING);
                         ChunkSystem.onChunkNotEntityTicking(chunk, this.vanillaChunkHolder);
                         this.updateCurrentState(FullChunkStatus.BLOCK_TICKING);
                     }
 
                     if (current.isOrAfter(FullChunkStatus.BLOCK_TICKING) && !pending.isOrAfter(FullChunkStatus.BLOCK_TICKING)) {
+                        FULL_STATE.setRelease(this, FullChunkStatus.FULL);
                         this.changeEntityChunkStatus(FullChunkStatus.FULL);
                         ChunkSystem.onChunkNotTicking(chunk, this.vanillaChunkHolder);
                         this.updateCurrentState(FullChunkStatus.FULL);
                     }
 
                     if (current.isOrAfter(FullChunkStatus.FULL) && !pending.isOrAfter(FullChunkStatus.FULL)) {
+                        FULL_STATE.setRelease(this, FullChunkStatus.INACCESSIBLE);
                         this.onFullChunkLoadChange(false, changedFullStatus);
                         // Listeners must still see valid entities in their world.
                         com.mohistmc.youer.chunk.MoonriseBridge.onEntities(chunk, false);
@@ -1541,8 +1545,9 @@ public final class NewChunkHolder {
     }
 
     public LevelChunk youer$readyChunk(final FullChunkStatus status) {
-        return ((FullChunkStatus)FULL_STATE.getAcquire(this)).isOrAfter(status)
-                && this.currentChunk instanceof LevelChunk chunk ? chunk : null;
+        final FullChunkStatus visible = TickThread.isTickThread() ? this.currentFullChunkStatus
+                : (FullChunkStatus)FULL_STATE.getAcquire(this);
+        return visible.isOrAfter(status) && this.currentChunk instanceof LevelChunk chunk ? chunk : null;
     }
 
     private static final class StatusObserver implements Consumer<LevelChunk> {
@@ -1556,65 +1561,43 @@ public final class NewChunkHolder {
         public void accept(final LevelChunk chunk) {
             this.pending.complete(chunk);
         }
-
-        CompletableFuture<ChunkResult<LevelChunk>> view() {
-            // Cancelling one caller's view cannot withdraw another subscription.
-            return this.pending.handle((chunk, error) -> {
-                if (error != null && !(error instanceof RejectedExecutionException)) throw new CompletionException(error);
-                return chunk == null ? ChunkHolder.UNLOADED_LEVEL_CHUNK : ChunkResult.of(chunk);
-            });
-        }
     }
 
-    // Only the main thread owns fullStatusWaiters. Removing its list before
-    // dispatch gives each downgrade / re-upgrade cycle a distinct observer.
-    private StatusObserver observePending(final FullChunkStatus status) {
+    // Register the observer before returning, including from workers. Deferring
+    // registration to a main-thread task could miss a withdrawal and accidentally
+    // attach an old view to the next ticket at the same level. Neither callback
+    // dispatch nor task scheduling happens under the waiters monitor.
+    public synchronized CompletableFuture<ChunkResult<LevelChunk>> youer$observePending(final FullChunkStatus status) {
+        if (!this.youer$canObserve(status)) {
+            return com.mohistmc.youer.chunk.MoonriseBridge.completed(ChunkHolder.UNLOADED_LEVEL_CHUNK);
+        }
+        final LevelChunk ready = this.youer$readyChunk(status);
+        if (ready != null) return com.mohistmc.youer.chunk.MoonriseBridge.completed(ChunkResult.of(ready));
+        final com.mohistmc.youer.chunk.MoonriseBridge bridge = this.world.getChunkSource().youerRequests;
         final List<Consumer<LevelChunk>> callbacks = this.fullStatusWaiters == null ? null : this.fullStatusWaiters.get(status);
         if (callbacks != null) {
             for (int i = 0; i < callbacks.size(); ++i) {
-                if (callbacks.get(i) instanceof StatusObserver observer) return observer;
+                if (callbacks.get(i) instanceof StatusObserver observer) return bridge.statusView(observer.pending);
             }
         }
         final StatusObserver observer = new StatusObserver(this.world);
         if (!observer.pending.isDone()) this.addFullStatusConsumer(status, observer);
-        return observer;
+        return bridge.statusView(observer.pending);
     }
 
-    public CompletableFuture<ChunkResult<LevelChunk>> youer$observePending(final FullChunkStatus status) {
-        if (TickThread.isTickThread()) return this.observePending(status).view();
-        final StatusObserver request = new StatusObserver(this.world);
-        if (!request.pending.isDone()) {
-            try {
-                this.scheduler.scheduleChunkTask(this.chunkX, this.chunkZ, () -> {
-                    if (request.pending.isDone()) return;
-                    final LevelChunk ready = this.youer$readyChunk(status);
-                    if (!this.youer$canObserve(status)) {
-                        request.accept(null);
-                    } else if (ready != null) {
-                        request.accept(ready);
-                    } else {
-                        this.observePending(status).pending.whenComplete((chunk, failure) -> {
-                            if (failure == null) request.accept(chunk);
-                            else request.pending.completeExceptionally(failure);
-                        });
-                    }
-                });
-            } catch (final RejectedExecutionException closed) {
-                request.accept(null);
-            }
-        }
-        return request.view();
-    }
-
-    void addFullStatusConsumer(final FullChunkStatus status, final Consumer<LevelChunk> consumer) {
+    synchronized void addFullStatusConsumer(final FullChunkStatus status, final Consumer<LevelChunk> consumer) {
         if (this.fullStatusWaiters == null) this.fullStatusWaiters = new Reference2ObjectOpenHashMap<>(1);
         this.fullStatusWaiters.computeIfAbsent(status, (final FullChunkStatus ignored) -> new ArrayList<>(1)).add(consumer);
     }
 
     private void completeFullStatusConsumers(FullChunkStatus status, final LevelChunk chunk) {
-        if (this.fullStatusWaiters == null) return;
-        final List<Consumer<LevelChunk>> consumers = this.fullStatusWaiters.remove(status);
-        if (this.fullStatusWaiters.isEmpty()) this.fullStatusWaiters = null;
+        if (chunk != null) FULL_STATE.setRelease(this, status);
+        final List<Consumer<LevelChunk>> consumers;
+        synchronized (this) {
+            if (this.fullStatusWaiters == null) return;
+            consumers = this.fullStatusWaiters.remove(status);
+            if (this.fullStatusWaiters.isEmpty()) this.fullStatusWaiters = null;
+        }
 
         if (consumers == null) {
             return;

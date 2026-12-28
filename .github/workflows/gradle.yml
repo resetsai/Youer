@@ -52,9 +52,9 @@ jobs:
       id: select
       env:
         SUITE: >-
-          ${{ (github.event_name == 'push' && github.event.before == '81f3b281350a3411354d1ce6cc4761483a646b05' && contains(github.event.head_commit.message, 'Verify-Server: ephemeral')) && 'acceptance' || inputs.suite || 'build' }}
+          ${{ (github.event_name == 'push' && github.event.before == 'f020e1412d2b488a64128b603bae3b2b6419e26c' && contains(github.event.head_commit.message, 'Verify-Server: ephemeral')) && 'compatibility' || inputs.suite || 'build' }}
         ACCEPT_EULA: >-
-          ${{ (github.event_name == 'push' && github.event.before == '81f3b281350a3411354d1ce6cc4761483a646b05' && contains(github.event.head_commit.message, 'Verify-Server: ephemeral')) || inputs.accept_eula }}
+          ${{ (github.event_name == 'push' && github.event.before == 'f020e1412d2b488a64128b603bae3b2b6419e26c' && contains(github.event.head_commit.message, 'Verify-Server: ephemeral')) || inputs.accept_eula }}
       run: |
         python3 - <<'PY'
         import json

@@ -10,6 +10,8 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.function.Consumer;
+import net.minecraft.server.level.ChunkHolder;
+import net.minecraft.server.level.ChunkResult;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.TicketType;
 import net.minecraft.world.entity.Entity;
@@ -376,6 +378,41 @@ public final class MoonriseBridge {
         void resolveVisible() {}
     }
 
+    /** Status reads observe an existing ticket. Each caller may cancel independently. */
+    public CompletableFuture<ChunkResult<LevelChunk>> statusView(CompletableFuture<LevelChunk> source) {
+        return new StatusView(this, source);
+    }
+
+    private static final class StatusView extends ManagedFuture<ChunkResult<LevelChunk>> {
+        private final CompletableFuture<LevelChunk> ready;
+
+        StatusView(MoonriseBridge bridge, CompletableFuture<LevelChunk> ready) {
+            super(bridge);
+            this.ready = ready;
+            ready.whenComplete(this::publish);
+        }
+
+        private void publish(LevelChunk chunk, Throwable error) {
+            if (error != null && !(error instanceof RejectedExecutionException)) {
+                completeExceptionally(error);
+            } else {
+                complete(chunk == null ? ChunkHolder.UNLOADED_LEVEL_CHUNK : ChunkResult.of(chunk));
+            }
+        }
+
+        @Override void publishIfReady() {
+            // A sibling callback can wait for us before CompletableFuture reaches
+            // this view in its completion stack. Read the shared result directly.
+            if (ready.isDone()) {
+                ready.whenComplete(this::publish);
+            } else if (sourceClosed()) {
+                complete(ChunkHolder.UNLOADED_LEVEL_CHUNK);
+            } else if (ca.spottedleaf.moonrise.patches.chunk_system.scheduling.ChunkHolderManager.isProcessingTicketUpdates()) {
+                throw new IllegalStateException("Cannot wait for a chunk status inside a ticket update");
+            }
+        }
+    }
+
     /** Pump only when a caller explicitly waits on the server thread. Derived stages must
      * not keep an otherwise released world alive. Off-thread waiting stays with the JDK. */
     static class ManagedFuture<T> extends CompletableFuture<T> {
@@ -392,6 +429,8 @@ public final class MoonriseBridge {
             return child;
         }
 
+        final boolean sourceClosed() { return source != null && source.closed; }
+
         void publishIfReady() {}
 
         private void pump(boolean interruptible, boolean timed, long deadline) {
@@ -405,7 +444,7 @@ public final class MoonriseBridge {
             // Close invokes callbacks synchronously. A callback can join a sibling
             // before close reaches it. Resolve only the abandoned source, leaving
             // dependent stages free to recover on a different live world.
-            if (origin != null && origin.source != null && origin.source.closed && !origin.isDone()) {
+            if (origin != null && origin.sourceClosed() && !origin.isDone()) {
                 origin.completeExceptionally(closedError());
             }
             if (origin instanceof Request<?> request && !request.isDone()) {

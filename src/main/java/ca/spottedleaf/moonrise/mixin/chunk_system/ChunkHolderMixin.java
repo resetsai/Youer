@@ -140,9 +140,9 @@ abstract class ChunkHolderMixin extends GenerationChunkHolder implements ChunkSy
     @Unique
     private static final ServerPlayer[] EMPTY_PLAYER_ARRAY = new ServerPlayer[0];
 
-    @Shadow
-    @Final
-    private static CompletableFuture<ChunkResult<LevelChunk>> UNLOADED_LEVEL_CHUNK_FUTURE;
+    @Unique
+    private static final CompletableFuture<ChunkResult<LevelChunk>> youer$UNLOADED =
+            com.mohistmc.youer.chunk.MoonriseBridge.completed(ChunkHolder.UNLOADED_LEVEL_CHUNK);
 
     @Shadow
     private volatile CompletableFuture<ChunkResult<LevelChunk>> fullChunkFuture;
@@ -155,7 +155,7 @@ abstract class ChunkHolderMixin extends GenerationChunkHolder implements ChunkSy
     @Unique
     private CompletableFuture<ChunkResult<LevelChunk>> youer$observe(final FullChunkStatus status) {
         final NewChunkHolder holder = this.newChunkHolder;
-        if (holder == null || !holder.youer$canObserve(status)) return UNLOADED_LEVEL_CHUNK_FUTURE;
+        if (holder == null || !holder.youer$canObserve(status)) return youer$UNLOADED;
         final LevelChunk ready = holder.youer$readyChunk(status);
         if (ready == null) return holder.youer$observePending(status);
 
@@ -166,7 +166,7 @@ abstract class ChunkHolderMixin extends GenerationChunkHolder implements ChunkSy
             final ChunkResult<LevelChunk> value = cached.getNow(null);
             if (value != null && value.orElse(null) == ready) return cached;
         }
-        final CompletableFuture<ChunkResult<LevelChunk>> result = CompletableFuture.completedFuture(ChunkResult.of(ready));
+        final CompletableFuture<ChunkResult<LevelChunk>> result = com.mohistmc.youer.chunk.MoonriseBridge.completed(ChunkResult.of(ready));
         if (ca.spottedleaf.moonrise.common.util.TickThread.isTickThread()) this.fullChunkFuture = result;
         return result;
     }

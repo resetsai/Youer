@@ -1555,6 +1555,10 @@ public final class ChunkHolderManager {
 
     private static final ThreadLocal<List<ChunkProgressionTask>> CURRENT_TICKET_UPDATE_SCHEDULING = new ThreadLocal<>();
 
+    public static boolean isProcessingTicketUpdates() {
+        return CURRENT_TICKET_UPDATE_SCHEDULING.get() != null;
+    }
+
     static List<ChunkProgressionTask> getCurrentTicketUpdateScheduling() {
         return CURRENT_TICKET_UPDATE_SCHEDULING.get();
     }
