@@ -29,6 +29,23 @@ class ReportTest(TestCase):
         with self.assertRaises(AssertionError):
             check_worker_samples(rows[:-1], 3, 2, "test")
 
+    @patch("stream_chunks.job_summary")
+    def test_shared_cpu_includes_drain_and_drops_incomplete_rotations(self, summary):
+        results = dict(failure_evidence=[], balanced=[], trials=[])
+        for name in ("youer", "paper", "purpur"):
+            for i in range(6):
+                if i == 2 and name == "paper":
+                    continue
+                rows = dict(elapsed_ms=90, tail_ms=10, targets=20, cpu_ms=54, tail_cpu_ms=6,
+                            main_ms=18, tail_main_ms=2)
+                results["trials"].append(dict(pair=i, unload=True, flavor=name, session=rows))
+        with redirect_stdout(StringIO()):
+            balanced_trials(results, ["youer", "paper", "purpur"], True, 6)
+        shared, = results["shared"]
+        self.assertEqual(shared["indices"], [0, 1, 4, 5])
+        self.assertEqual(shared["medians"]["youer"], dict(targets_s=200, cpu_ms=3, main_ms=1))
+        summary.assert_called_once()
+
     def test_confirmed_unload(self):
         template = "CHUNK_BENCH rejected phase=read reason=not loaded worldLoaded={} order(request,load,unload,callback)={}"
         cases = (("false", "31,32,34,35", True), ("true", "31,32,34,35", False),
@@ -54,6 +71,7 @@ class ReportTest(TestCase):
         self.assertEqual(paper["balanced"], [0, 1, 4, 5])
         self.assertEqual(paper["gain_pct"], 25)
         self.assertIsNone(purpur["gain_pct"])
+        self.assertEqual(results["shared"], [{"unload": False, "indices": [0, 1], "medians": {}}])
         self.assertEqual(len(results["trials"]), 15)
         summary.assert_called_once()
 

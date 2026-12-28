@@ -21,6 +21,7 @@ on:
           - biomes
           - client
           - stream
+          - stream-reverse
           - soak
           - tickets
           - wide-tickets
@@ -55,9 +56,9 @@ jobs:
       id: select
       env:
         SUITE: >-
-          ${{ (github.event_name == 'push' && github.event.before == '096cdf98b2d3a31ea307aa2f64567855eff9a082' && contains(github.event.head_commit.message, 'Verify-Server: ephemeral')) && 'integration' || inputs.suite || 'build' }}
+          ${{ (github.event_name == 'push' && github.event.before == 'a070d73c37645db49bbbb05c5b3660fb4c848433' && contains(github.event.head_commit.message, 'Verify-Server: ephemeral')) && 'stream-reverse' || inputs.suite || 'build' }}
         ACCEPT_EULA: >-
-          ${{ (github.event_name == 'push' && github.event.before == '096cdf98b2d3a31ea307aa2f64567855eff9a082' && contains(github.event.head_commit.message, 'Verify-Server: ephemeral')) || inputs.accept_eula }}
+          ${{ (github.event_name == 'push' && github.event.before == 'a070d73c37645db49bbbb05c5b3660fb4c848433' && contains(github.event.head_commit.message, 'Verify-Server: ephemeral')) || inputs.accept_eula }}
       run: |
         python3 - <<'PY'
         import json
@@ -69,14 +70,12 @@ jobs:
         speed = ["paired-bukkit", "paired-neo", "paired-players"]
         if suite != "build" and os.environ["ACCEPT_EULA"] != "true":
             raise SystemExit("Server checks require explicit acceptance of https://aka.ms/MinecraftEULA")
-        if suite not in acceptance + ["build", "acceptance", "integration", "speed", "tickets", "wide-tickets", "profile", "tune", "workers"]:
+        if suite not in acceptance + ["build", "acceptance", "integration", "speed", "tickets", "wide-tickets", "profile", "tune", "workers", "stream-reverse"]:
             raise SystemExit("Unknown test suite")
         groups = {"build": [], "integration": ["compatibility", "client"], "speed": speed,
                   "workers": ["workers-bukkit", "workers-neo", "workers-read", "workers-players"],
                   "acceptance": acceptance + speed}
         selected = groups.get(suite, [suite])
-        if suite == "integration" and os.environ["GITHUB_EVENT_NAME"] == "push":
-            selected = ["compatibility","client","pair-players"]
         jobs = [dict(suite=name,
                      original=name in {"compatibility", "benchmark", "players", "terrain", "biomes",
                                        "players-reverse", "benchmark-reverse", "paired-neo", "paired-players"},
@@ -256,10 +255,12 @@ jobs:
           env "PATH=$PATH" python3 -u .github/scripts/check_modded_client.py --accept-eula --work "$work"
 
     - name: Compare sustained Bukkit reads on the same runner
-      if: matrix.suite == 'stream'
+      if: matrix.suite == 'stream' || matrix.suite == 'stream-reverse'
       timeout-minutes: 140
+      env:
+        TARGETS: ${{ matrix.suite == 'stream-reverse' && '--reverse-targets' || '' }}
       run: |
-        python3 -u .github/scripts/stream_chunks.py --accept-eula --window 64 --pairs 6 \
+        python3 -u .github/scripts/stream_chunks.py --accept-eula --window 64 --pairs 6 $TARGETS \
           --youer projects/youer/build/libs/*-server.jar --fixtures projects/youer/build/benchmark
 
     - name: Compare fixed Bukkit ticket lifetimes on the same runner
@@ -373,25 +374,6 @@ jobs:
         python3 -u .github/scripts/compare_revisions.py --accept-eula --driver "${CHECK#paired-}" \
           --youer projects/youer/build/libs/*-server.jar --fixtures projects/youer/build/benchmark \
           --baseline "$RUNNER_TEMP/$BASELINE" --pairs 8
-
-    - name: Fetch pinned Youer control 096cdf98
-      if: matrix.suite == 'pair-players'
-      uses: actions/download-artifact@v5
-      with:
-        name: Youer-1.21.1-server
-        github-token: ${{ github.token }}
-        run-id: 52333605960
-        path: ${{ runner.temp }}/control
-
-    - name: Compare players on alternating JVMs
-      if: matrix.suite == 'pair-players'
-      env:
-        CONTROL_SHA: 096cdf98b2d3a31ea307aa2f64567855eff9a082
-      timeout-minutes: 115
-      run: |
-        python3 -u .github/scripts/check_players.py --drivers bukkit --accept-eula \
-          --youer projects/youer/build/libs/*-server.jar --fixtures projects/youer/build/benchmark \
-          --control "$RUNNER_TEMP/control" --pairs 6
 
     - name: Preserve workload measurements
       if: always() && matrix.suite != 'compatibility' && matrix.suite != 'client'

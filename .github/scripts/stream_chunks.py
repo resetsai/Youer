@@ -56,6 +56,7 @@ def measure(directory, snapshot, args, flavor, reverse, unload, rotation, contex
         shutil.copytree(snapshot, root / "workload")
         settings = ("-Dbench.reverse=" + str(reverse).lower(), "-Dbench.unload=" + str(unload).lower(),
                     f"-Dbench.window={args.window}", f"-Dbench.rotation={rotation}",
+                    "-Dbench.reverseTargets=" + str(args.reverse_targets).lower(),
                     "-Dbench.cpuProfile=" + str(args.cpu_profile).lower())
         log = root / "stream.log"
         try:
@@ -129,6 +130,25 @@ def balanced_trials(results, servers, unload, expected):
         print("STREAM BALANCED", record, flush=True)
         label = "—" if name == "youer" else "insufficient" if gain is None else f"{gain:+.2f}%"
         report.append(f"| {name} | {len(rows[name])}/{expected} | {confirmed} | {len(balanced)} | {label} |")
+    # For a multi-engine table also use exactly the same observations in every
+    # column. The per-engine comparisons above keep all usable matched pairs.
+    if len(servers) > 2:
+        common = set.intersection(*(set(group) for group in rows.values()))
+        indices = sorted(i for i in common if (i ^ 1) in common)
+        table = dict(unload=unload, indices=indices, medians={})
+        if len(indices) >= 4:
+            report.extend(["", "Shared rotations through unload", "",
+                           "| Engine | Trials | Targets/s | CPU ms/target | Main ms/target |",
+                           "|---|---:|---:|---:|---:|"])
+            for name in servers:
+                sessions = [rows[name][i] for i in indices]
+                rate = statistics.median(1000 * s["targets"] / (s["elapsed_ms"] + s["tail_ms"]) for s in sessions)
+                cpu = statistics.median((s["cpu_ms"] + s["tail_cpu_ms"]) / s["targets"] for s in sessions)
+                main = statistics.median((s["main_ms"] + s["tail_main_ms"]) / s["targets"] for s in sessions)
+                table["medians"][name] = dict(targets_s=rate, cpu_ms=cpu, main_ms=main)
+                report.append(f"| {name} | {len(indices)} | {rate:.3f} | {cpu:.4f} | {main:.4f} |")
+        results.setdefault("shared", []).append(table)
+        print("STREAM SHARED", table, flush=True)
     job_summary(report + ["", "Each gain uses at least two complete forward/reverse pairs, through unload. "
                           "Any failed trial still fails the job.", ""])
 
@@ -219,6 +239,7 @@ def main():
     parser.add_argument("--fixtures", type=Path, required=True)
     parser.add_argument("--control", type=Path)
     parser.add_argument("--window", type=int, default=128, choices=(32, 64, 128, 256))
+    parser.add_argument("--reverse-targets", action="store_true", help="Reverse the 256 requests inside each square")
     parser.add_argument("--pairs", type=int, default=2, choices=(2, 4, 6, 8))
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--cpu-profile", action="store_true", help="Sample CPU exclusively between session boundaries")
@@ -232,9 +253,9 @@ def main():
     args.profile = False
     servers = ["youer", "control"] if args.control else ["youer", "paper", "purpur"]
     results = {"trials": [], "failures": [], "balanced": [], "failure_evidence": [],
-               "window": args.window, "profiled": profiling,
+               "window": args.window, "profiled": profiling, "reverse_targets": args.reverse_targets,
                "cpu_only": args.cpu_profile, "lifetime": args.lifetime, "capacity": args.capacity}
-    print("STREAM WINDOW", args.window, flush=True)
+    print("STREAM WINDOW", args.window, "reverse_targets", args.reverse_targets, flush=True)
     with tempfile.TemporaryDirectory(prefix="youer-stream-") as tmp:
         directory = Path(tmp)
         snapshot = fixture(directory, args, results)

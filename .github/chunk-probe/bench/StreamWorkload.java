@@ -22,6 +22,7 @@ final class StreamWorkload implements Listener {
     private static final int WIDTH = SIDE + 4, AREA = WIDTH * WIDTH;
     private final boolean explicitUnload = Boolean.getBoolean("bench.unload");
     private final boolean reverse = Boolean.getBoolean("bench.reverse");
+    private final boolean reverseTargets = Boolean.getBoolean("bench.reverseTargets");
     private final BukkitBenchmark plugin;
     private final World world;
     private final int rotation = Math.floorMod(Integer.getInteger("bench.rotation", 0), 4);
@@ -165,6 +166,7 @@ final class StreamWorkload implements Listener {
     private final class Stage {
         final int index, hold;
         final int[] order = new int[SIZE], deadlines = new int[SIZE];
+        final int[] firstTicket = new int[GROUPS], firstRelease = new int[GROUPS], firstUnloadRequest = new int[GROUPS];
         final boolean[] seen = new boolean[GROUPS * AREA];
         final int[] loadedAt = new int[GROUPS * AREA], unloadedAt = new int[GROUPS * AREA];
         final int[] requestedAt = new int[SIZE], requestOrder = new int[SIZE];
@@ -180,8 +182,10 @@ final class StreamWorkload implements Listener {
             this.index = index;
             this.hold = hold;
         }
-        int x(int i) { return 251 + (region(index) * GROUPS + i / (SIDE * SIDE)) * 32 + i % SIDE; }
-        int z(int i) { return 251 + i / SIDE % SIDE; }
+        int axis(int i) { return reverseTargets ? SIDE - 1 - i % SIDE : i % SIDE; }
+        int x(int i) { return 251 + (region(index) * GROUPS + i / (SIDE * SIDE)) * 32 + axis(i); }
+        int z(int i) { return 251 + axis(i / SIDE); }
+        int key(int i) { return (i / (SIDE * SIDE)) * AREA + (z(i) - 249) * WIDTH + axis(i) + 2; }
         void start() {
             cpu = CPU.getProcessCpuTime();
             main = THREADS.getCurrentThreadCpuTime();
@@ -211,18 +215,23 @@ final class StreamWorkload implements Listener {
                             if (chunk.getX() != x || chunk.getZ() != z) throw new AssertionError("Mismatched position " + x + "," + z);
                             final int callbackOrder = ++sequence;
                             if (!chunk.isLoaded()) {
-                                int key = (i / (SIDE * SIDE)) * AREA + (z - 249) * WIDTH + i % SIDE + 2;
+                                int key = key(i);
+                                int group = i / (SIDE * SIDE);
                                 throw new AssertionError("Nonresident callback " + x + "," + z
                                         + " stage=" + index + " item=" + i + " request=" + requestedAt[i]
                                         + " load=" + loadedAt[key] + " unload=" + unloadedAt[key]
                                         + " callback=" + tickNumber() + " worldLoaded=" + world.isChunkLoaded(x, z)
                                         + " order(request,load,unload,callback)=" + requestOrder[i] + "," + loadOrder[key]
-                                        + "," + unloadOrder[key] + "," + callbackOrder);
+                                        + "," + unloadOrder[key] + "," + callbackOrder
+                                        + " firstInGroup(ticket,release,unloadRequest)=" + firstTicket[group] + ","
+                                        + firstRelease[group] + "," + firstUnloadRequest[group]);
                             }
                             Material actual = chunk.getBlock(ChunkWorkload.markerX(x), ChunkWorkload.markerY(x, z),
                                     ChunkWorkload.markerZ(z)).getType();
                             if (actual != Material.EMERALD_BLOCK) throw new AssertionError("Marker " + actual + " at " + x + "," + z);
                             if (!world.addPluginChunkTicket(x, z, plugin)) throw new AssertionError("Duplicate ticket " + x + "," + z);
+                            int group = i / (SIDE * SIDE);
+                            if (firstTicket[group] == 0) firstTicket[group] = ++sequence;
                             int slot = completed++;
                             last = System.nanoTime();
                             if (slot == 0) first = last;
@@ -259,9 +268,14 @@ final class StreamWorkload implements Listener {
                 int i = order[removed];
                 int x = x(i), z = z(i);
                 if (tick != deadlines[removed] || !world.isChunkLoaded(x, z)
-                        || !world.removePluginChunkTicket(x, z, plugin)
-                        || (explicitUnload && !world.unloadChunkRequest(x, z))) {
+                        || !world.removePluginChunkTicket(x, z, plugin)) {
                     throw new AssertionError("Late or missing release " + x + "," + z + " at " + tick + " due " + deadlines[removed]);
+                }
+                int group = i / (SIDE * SIDE);
+                if (firstRelease[group] == 0) firstRelease[group] = ++sequence;
+                if (explicitUnload) {
+                    if (firstUnloadRequest[group] == 0) firstUnloadRequest[group] = ++sequence;
+                    if (!world.unloadChunkRequest(x, z)) throw new AssertionError("Rejected unload " + x + "," + z);
                 }
                 held[removed] = System.nanoTime() - held[removed];
                 ++removed;
@@ -294,7 +308,7 @@ final class StreamWorkload implements Listener {
                 }
             }
             for (int i = 0; i < SIZE; ++i) {
-                int local = (i / (SIDE * SIDE)) * AREA + (z(i) - 249) * WIDTH + (i % SIDE + 2);
+                int local = key(i);
                 if (!seen[local]) throw new AssertionError("Missing target load " + x(i) + "," + z(i));
             }
             return true;
