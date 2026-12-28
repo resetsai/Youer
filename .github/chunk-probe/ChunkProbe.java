@@ -371,7 +371,8 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
     }
 
     @EventHandler public void spawn(org.spigotmc.event.player.PlayerSpawnLocationEvent event) {
-        if (event.getPlayer().getName().equals("WatchCI") || event.getPlayer().getName().startsWith("TrackCI")) {
+        if (event.getPlayer().getName().equals("WatchCI") || event.getPlayer().getName().equals("RoundCI")
+                || event.getPlayer().getName().startsWith("TrackCI")) {
             event.setSpawnLocation(new Location(world, 136.5, -60, 136.5));
         }
         if (event.getPlayer().getName().equals("PersistCI")) {
@@ -539,7 +540,27 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
         });
     }
 
+    private int roundPackets;
+
     @EventHandler public void send(io.papermc.paper.event.packet.PlayerChunkLoadEvent event) {
+        if (event.getPlayer().getName().equals("RoundCI")) {
+            var player = event.getPlayer();
+            var chunk = event.getChunk();
+            require(chunk.getWorld() == world && player.isChunkSent(chunk), "Unexpected round-trip packet");
+            if (chunk.getX() == 8 && chunk.getZ() == 8 && ++roundPackets == 1) {
+                require(player.teleport(new Location(warpWorld, 7.5, 90.0, 7.5)), "Outbound transfer rejected");
+                require(player.teleport(new Location(world, 136.5, -60.0, 136.5)), "Return transfer rejected");
+                // The mod advances the new loader from PlayerChangedDimensionEvent.
+                // A stale completion cannot be identified by the location alone.
+                require(roundPackets == 2 && player.isChunkSent(chunk), "Returned loader did not redeliver the center");
+                later(5, () -> {
+                    require(roundPackets == 2 && player.getWorld() == world && player.isChunkSent(chunk),
+                            "Round-trip callback changed the active loader");
+                    player.sendMessage("CHUNK_PROBE_ROUND_OK " + world.getKey());
+                });
+            }
+            return;
+        }
         if (event.getPlayer().getName().equals("WarpCI")) {
             require(event.getPlayer().isChunkSent(event.getChunk()), "Chunk missing from send event");
         }
@@ -565,6 +586,11 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
     }
 
     @EventHandler public void quit(org.bukkit.event.player.PlayerQuitEvent event) {
+        if (event.getPlayer().getName().equals("RoundCI")) {
+            require(event.getPlayer().getWorld() == world && roundPackets == 2, "Wrong return dimension or packet count");
+            later(6, () -> getLogger().info("CHUNK_PROBE ROUND_CLEAN"));
+            return;
+        }
         if (event.getPlayer().getName().equals("WatchCI")) {
             require(event.getPlayer().getWorld() == warpWorld, "Watch transfer changed back");
             later(6, () -> getLogger().info("CHUNK_PROBE WATCH_CLEAN"));

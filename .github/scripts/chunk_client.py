@@ -331,6 +331,46 @@ def warp(port, target):
         raise TimeoutError(f"Transfer stalled {state=} {respawns=} {teleports=} {centers=} chunks={len(chunks)}")
 
 
+def round_trip(port, target):
+    """The first Bukkit packet listener returns to the same position in a new loader."""
+    with session(port, "RoundCI", uuid.UUID("854157ba-b9bb-47ec-bd87-e946c12c95b2"), 3) as (_, send, receive):
+        until = time.monotonic() + 35
+        worlds, centers, arrivals = [], [0, 0, 0], []
+        while time.monotonic() < until:
+            kind, payload = receive()
+            if kind == 0x47:
+                info = BytesIO(payload)
+                read_int(info)
+                worlds.append(info.read(read_int(info)).decode())
+                if len(worlds) > 2 or worlds[0] != target:
+                    raise AssertionError(f"Unexpected round trip {worlds}")
+            elif kind == 0x40:
+                send(0, payload[33:])
+                if worlds:
+                    arrivals.append(struct.unpack_from(">ddd", payload))
+            elif kind == 0x27:
+                pos = struct.unpack_from(">ii", payload)
+                if len(worlds) == 1:
+                    raise AssertionError(f"Unexpected intermediate chunk {pos}")
+                if pos == (8, 8):
+                    centers[len(worlds)] += 1
+            elif kind == 0x6C and b"CHUNK_PROBE_ROUND_OK" in payload:
+                if (len(worlds) != 2 or worlds[1] == target or worlds[1].encode() not in payload
+                        or centers != [1, 0, 1] or arrivals != [(7.5, 90.0, 7.5), (136.5, -60.0, 136.5)]):
+                    raise AssertionError(f"Wrong round trip {worlds} {centers} {arrivals}")
+                print("CHUNK_CLIENT ROUND_PASS centers=1,0,1", flush=True)
+                return
+            elif kind == 0x0C:
+                send(8, struct.pack(">f", 8.0))
+            elif kind == 0x26:
+                send(0x18, payload)
+            elif kind == 0x35:
+                send(0x27, payload)
+            elif kind == 0x1D:
+                raise RuntimeError(f"Play disconnect {payload[:220]!r}")
+        raise TimeoutError(f"Round trip timed out {worlds} {centers} {arrivals}")
+
+
 def watch_transfer(port, target):
     """The very first source watch changes dimension before the packet is sent."""
     with session(port, "WatchCI", uuid.UUID("854157ba-b9bb-47ec-bd87-e946c12c95b1"), 3) as (_, send, receive):

@@ -14,7 +14,7 @@ import time
 import zipfile
 
 from check_regions import check_transfer, check_world_transfer, check_stale_edge, check_cold_saves, check_cold_migration
-from chunk_client import walk, warp, watch_transfer, tracking_transfer, rejected_login, respawn, persist_death
+from chunk_client import walk, warp, watch_transfer, round_trip, tracking_transfer, rejected_login, respawn, persist_death
 from server_artifacts import install_releases
 
 
@@ -68,6 +68,12 @@ def boot(root, phase, port, releases, migrate=False):
                                     while b"CHUNK_PROBE WATCH_CLEAN" not in log.read_bytes():
                                         if process.poll() is not None or time.monotonic() > ready:
                                             raise AssertionError("Missing Watch cleanup")
+                                        time.sleep(0.05)
+                                    round_trip(port, match[1].decode("ascii"))
+                                    ready = time.monotonic() + 15
+                                    while b"CHUNK_PROBE ROUND_CLEAN" not in log.read_bytes():
+                                        if process.poll() is not None or time.monotonic() > ready:
+                                            raise AssertionError("Missing round-trip cleanup")
                                         time.sleep(0.05)
                                     tracking_transfer(port, match[1].decode("ascii"))
                                     ready = time.monotonic() + 15
@@ -174,6 +180,8 @@ def boot(root, phase, port, releases, migrate=False):
                 or events.count("DISCARD_ON_START") != 2 or events.count("DISCARD_BEFORE_SEND") != 2
                 or "CHUNK_PROBE TRACKER_CLEAN" not in output):
             errors.append("Unexpected observer callbacks")
+        if events.count("ROUND_TRANSFER") != 1 or "CHUNK_PROBE ROUND_CLEAN" not in output:
+            errors.append("Unexpected sequence of Watch, Sent or UnWatch after returning to the same chunk")
         if events.count("WATCH_TRANSFER") != 1 or "CHUNK_PROBE WATCH_CLEAN" not in output:
             errors.append("Unexpected Watch transfer callbacks")
         if "CHUNK_PROBE WARP_PASS" not in output or any(

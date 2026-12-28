@@ -236,6 +236,18 @@ public final class ProbeMod {
             }
         });
         bus.addListener((net.neoforged.neoforge.event.entity.player.PlayerEvent.PlayerChangedDimensionEvent event) -> {
+            if (event.getEntity() instanceof net.minecraft.server.level.ServerPlayer player
+                    && player.getGameProfile().getName().equals("RoundCI") && event.getTo().equals(Level.OVERWORLD)) {
+                var loader = ((ca.spottedleaf.moonrise.patches.chunk_system.level.ChunkSystemServerLevel)(Object)
+                        player.serverLevel()).moonrise$getPlayerChunkLoader();
+                // Advance the returned loader before the first Bukkit send event unwinds.
+                // Allow the normal per-player rate limiter to refill between attempts.
+                for (int i = 0; i < 40 && !loader.isChunkSent(player, 8, 8); ++i) {
+                    java.util.concurrent.locks.LockSupport.parkNanos(1_000_000L);
+                    loader.tick();
+                }
+                if (!loader.isChunkSent(player, 8, 8)) mark("FAIL missing nested delivery");
+            }
             if (event.getEntity().getGameProfile().getName().equals("WarpCI")) {
                 mark(playerTransfers == 2 && event.getFrom().equals(Level.OVERWORLD)
                         && event.getTo().equals(event.getEntity().level().dimension()) ? "PLAYER_CHANGED" : "FAIL player change dimension");
@@ -794,6 +806,8 @@ public final class ProbeMod {
         }
     }
 
+    private final StringBuilder roundTrip = new StringBuilder();
+
     private void watch(net.neoforged.neoforge.event.level.ChunkWatchEvent event) {
         var player = event.getPlayer();
         var pos = event.getPos();
@@ -806,6 +820,13 @@ public final class ProbeMod {
         var viewers = (ca.spottedleaf.moonrise.patches.chunk_system.level.chunk.ChunkSystemChunkHolder)(Object)holder.vanillaChunkHolder;
         if (viewers.moonrise$hasChunkBeenSent(player) != sent || viewers.moonrise$getPlayers(false).contains(player) != sent) {
             throw new AssertionError("Wrong broadcast recipients " + pos + " " + event);
+        }
+        if (player.getGameProfile().getName().equals("RoundCI") && event.getLevel().dimension().equals(Level.OVERWORLD)
+                && pos.x == 8 && pos.z == 8) {
+            roundTrip.append(sent ? 'S' : event instanceof net.neoforged.neoforge.event.level.ChunkWatchEvent.Watch ? 'W' : 'U');
+            if (!"WUWSU".startsWith(roundTrip.toString())) mark("FAIL round trip " + roundTrip);
+            if (roundTrip.length() == 5) mark("ROUND_TRANSFER");
+            return;
         }
         if (event.getPlayer().getGameProfile().getName().equals("WatchCI")) {
             handoff(event);

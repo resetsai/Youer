@@ -87,21 +87,6 @@ jobs:
     - name: Build with Gradle Wrapper
       run: ./gradlew youerJar
 
-    - name: Check patch offsets in the generated source archive
-      run: |
-        python3 - <<'PY'
-        import pathlib, zipfile, zlib
-        windows = {"LevelChunk": (1, 650), "ChunkAccess": (1, 430)}
-        for path in pathlib.Path(".").rglob("base-sources.jar"):
-            with zipfile.ZipFile(path) as jar:
-                for name in jar.namelist():
-                    clazz = pathlib.Path(name).stem
-                    if clazz in windows and name.startswith("net/minecraft/") and name.endswith(".java"):
-                        first, last = windows[clazz]
-                        rows = jar.read(name).splitlines()[first - 1:last]
-                        print("LINES", clazz, first, "".join("%08x" % zlib.crc32(row) for row in rows))
-        PY
-
     - name: Check packaged server for reporting integrations
       run: python3 .github/scripts/check_server_reporting.py projects/youer/build/libs/*-server.jar
 
