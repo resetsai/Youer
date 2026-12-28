@@ -144,6 +144,17 @@ public final class ProbeMod {
 
     private static final class WideSource extends WaterFluid.Source {
         int calls;
+        int choice;
+        @Override public Fluid getSource() {
+            if (choice == 1) return net.minecraft.world.level.material.Fluids.LAVA;
+            if (choice == 2) return this;
+            return super.getSource();
+        }
+
+        @Override public Fluid getFlowing() {
+            return choice == 1 ? net.minecraft.world.level.material.Fluids.FLOWING_LAVA : super.getFlowing();
+        }
+
         Runnable onCheck;
 
         @Override public net.neoforged.neoforge.fluids.FluidType getFluidType() {
@@ -2140,7 +2151,33 @@ public final class ProbeMod {
         }
     }
 
+    private static void fluidStates() {
+        var fluid = WIDE.get();
+        try {
+            for (int i = 0; i < 128; ++i) {
+                fluid.choice = i % 3;
+                boolean falling = (i & 1) == 1;
+                int amount = ((i >> 1) & 7) + 1;
+                var source = fluid.getSource().defaultFluidState().setValue(net.minecraft.world.level.material.FlowingFluid.FALLING, falling);
+                var flow = fluid.getFlowing().defaultFluidState().setValue(net.minecraft.world.level.material.FlowingFluid.LEVEL, amount)
+                        .setValue(net.minecraft.world.level.material.FlowingFluid.FALLING, falling);
+                if (fluid.getSource(falling) != source || fluid.getFlowing(amount, falling) != flow) {
+                    throw new AssertionError("Cached fluid state ignored provider or level " + i);
+                }
+            }
+            for (int invalid : new int[]{0, 9}) {
+                try {
+                    fluid.getFlowing(invalid, false);
+                    throw new AssertionError("Accepted invalid amount " + invalid);
+                } catch (IllegalArgumentException expected) {}
+            }
+        } finally {
+            fluid.choice = 0;
+        }
+    }
+
     private void checkFluids(ServerLevel level) {
+        fluidStates();
         // Put two sources across a chunk boundary. Force a single synchronous
         // fluid tick per case to keep other scheduled updates out of the assertions.
         BlockPos at = new BlockPos(-177, 131, 344);

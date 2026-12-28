@@ -181,8 +181,52 @@
 +    }
  
      public abstract Fluid getFlowing();
-@@ -238,6 +_,15 @@
-         return this.getSource().defaultFluidState().setValue(FALLING, Boolean.valueOf(p_76069_));
+@@ -230,14 +_,57 @@
++    private record FlowTable(FluidState base, FluidState[] values) {}
++    private record SourceTable(FluidState base, FluidState still, FluidState falling) {}
++    private static volatile FlowTable youer$waterFlow, youer$lavaFlow;
++    private static volatile SourceTable youer$waterSource, youer$lavaSource;
++
+ 
+     public FluidState getFlowing(int p_75954_, boolean p_75955_) {
+-        return this.getFlowing().defaultFluidState().setValue(LEVEL, Integer.valueOf(p_75954_)).setValue(FALLING, Boolean.valueOf(p_75955_));
++        // Adapt Moonrise's fluid state table without caching a mod's choice
++        // of fluid. Only materialize the fixed vanilla levels, on first use.
++        FluidState base = this.getFlowing().defaultFluidState();
++        if (p_75954_ >= 1 && p_75954_ <= 8) {
++            boolean water = base.getType() == Fluids.FLOWING_WATER;
++            if (water || base.getType() == Fluids.FLOWING_LAVA) {
++                FlowTable cached = water ? youer$waterFlow : youer$lavaFlow;
++                int index = ((p_75954_ - 1) << 1) | (p_75955_ ? 1 : 0);
++                if (cached != null && cached.base == base) return cached.values[index];
++                FluidState[] values = new FluidState[16];
++                for (int i = 0; i < 8; ++i) {
++                    FluidState value = base.setValue(LEVEL, i + 1);
++                    values[i << 1] = value.setValue(FALLING, false);
++                    values[(i << 1) | 1] = value.setValue(FALLING, true);
++                }
++                if (water) youer$waterFlow = new FlowTable(base, values);
++                else youer$lavaFlow = new FlowTable(base, values);
++                return values[index];
++            }
++        }
++        return base.setValue(LEVEL, p_75954_).setValue(FALLING, p_75955_);
+     }
+ 
+     public abstract Fluid getSource();
+ 
+     public FluidState getSource(boolean p_76069_) {
+-        return this.getSource().defaultFluidState().setValue(FALLING, Boolean.valueOf(p_76069_));
++        FluidState base = this.getSource().defaultFluidState();
++        boolean water = base.getType() == Fluids.WATER;
++        if (!water && base.getType() != Fluids.LAVA) return base.setValue(FALLING, p_76069_);
++        SourceTable cached = water ? youer$waterSource : youer$lavaSource;
++        if (cached == null || cached.base != base) {
++            cached = new SourceTable(base, base.setValue(FALLING, false), base.setValue(FALLING, true));
++            if (water) youer$waterSource = cached;
++            else youer$lavaSource = cached;
++        }
++        return p_76069_ ? cached.falling : cached.still;
      }
  
 +    @Override
