@@ -659,343 +659,58 @@ public abstract class EntityLookup implements LevelEntityGetter<Entity> {
     }
 
     public void getEntitiesWithoutDragonParts(final Entity except, final AABB box, final List<Entity> into, final Predicate<? super Entity> predicate) {
-        final double radius = this.world.getMaxEntityRadius();
-        if (radius > SPARSE_QUERY_RADIUS) {
-            this.queryLoadedRegions(chunk -> {
-                chunk.getEntitiesWithoutDragonParts(except, box, into, predicate);
-                return false;
-            });
-            return;
-        }
-        final int minChunkX = Mth.floor(box.minX - radius) >> 4;
-        final int minChunkZ = Mth.floor(box.minZ - radius) >> 4;
-        final int maxChunkX = Mth.floor(box.maxX + radius) >> 4;
-        final int maxChunkZ = Mth.floor(box.maxZ + radius) >> 4;
-
-        final int minRegionX = minChunkX >> REGION_SHIFT;
-        final int minRegionZ = minChunkZ >> REGION_SHIFT;
-        final int maxRegionX = maxChunkX >> REGION_SHIFT;
-        final int maxRegionZ = maxChunkZ >> REGION_SHIFT;
-
-        for (int currRegionZ = minRegionZ; currRegionZ <= maxRegionZ; ++currRegionZ) {
-            final int minZ = currRegionZ == minRegionZ ? minChunkZ & REGION_MASK : 0;
-            final int maxZ = currRegionZ == maxRegionZ ? maxChunkZ & REGION_MASK : REGION_MASK;
-
-            for (int currRegionX = minRegionX; currRegionX <= maxRegionX; ++currRegionX) {
-                final ChunkSlicesRegion region = this.getRegion(currRegionX, currRegionZ);
-
-                if (region == null) {
-                    continue;
-                }
-
-                final int minX = currRegionX == minRegionX ? minChunkX & REGION_MASK : 0;
-                final int maxX = currRegionX == maxRegionX ? maxChunkX & REGION_MASK : REGION_MASK;
-
-                for (int currZ = minZ; currZ <= maxZ; ++currZ) {
-                    for (int currX = minX; currX <= maxX; ++currX) {
-                        final ChunkEntitySlices chunk = region.get(currX | (currZ << REGION_SHIFT));
-                        if (chunk == null || !chunk.status.isOrAfter(FullChunkStatus.FULL)) {
-                            continue;
-                        }
-
-                        chunk.getEntitiesWithoutDragonParts(except, box, into, predicate);
-                    }
-                }
-            }
-        }
+        this.query(Query.WITHOUT_PARTS, null, except, box, into, predicate, Integer.MAX_VALUE);
     }
 
     public void getEntities(final Entity except, final AABB box, final List<Entity> into, final Predicate<? super Entity> predicate) {
-        final double radius = this.world.getMaxEntityRadius();
-        if (radius > SPARSE_QUERY_RADIUS) {
-            this.queryLoadedRegions(chunk -> {
-                chunk.getEntities(except, box, into, predicate);
-                return false;
-            });
-            return;
-        }
-        final int minChunkX = Mth.floor(box.minX - radius) >> 4;
-        final int minChunkZ = Mth.floor(box.minZ - radius) >> 4;
-        final int maxChunkX = Mth.floor(box.maxX + radius) >> 4;
-        final int maxChunkZ = Mth.floor(box.maxZ + radius) >> 4;
-
-        final int minRegionX = minChunkX >> REGION_SHIFT;
-        final int minRegionZ = minChunkZ >> REGION_SHIFT;
-        final int maxRegionX = maxChunkX >> REGION_SHIFT;
-        final int maxRegionZ = maxChunkZ >> REGION_SHIFT;
-
-        for (int currRegionZ = minRegionZ; currRegionZ <= maxRegionZ; ++currRegionZ) {
-            final int minZ = currRegionZ == minRegionZ ? minChunkZ & REGION_MASK : 0;
-            final int maxZ = currRegionZ == maxRegionZ ? maxChunkZ & REGION_MASK : REGION_MASK;
-
-            for (int currRegionX = minRegionX; currRegionX <= maxRegionX; ++currRegionX) {
-                final ChunkSlicesRegion region = this.getRegion(currRegionX, currRegionZ);
-
-                if (region == null) {
-                    continue;
-                }
-
-                final int minX = currRegionX == minRegionX ? minChunkX & REGION_MASK : 0;
-                final int maxX = currRegionX == maxRegionX ? maxChunkX & REGION_MASK : REGION_MASK;
-
-                for (int currZ = minZ; currZ <= maxZ; ++currZ) {
-                    for (int currX = minX; currX <= maxX; ++currX) {
-                        final ChunkEntitySlices chunk = region.get(currX | (currZ << REGION_SHIFT));
-                        if (chunk == null || !chunk.status.isOrAfter(FullChunkStatus.FULL)) {
-                            continue;
-                        }
-
-                        chunk.getEntities(except, box, into, predicate);
-                    }
-                }
-            }
-        }
+        this.query(Query.ALL, null, except, box, into, predicate, Integer.MAX_VALUE);
     }
 
     public void getHardCollidingEntities(final Entity except, final AABB box, final List<Entity> into, final Predicate<? super Entity> predicate) {
-        final double radius = this.world.getMaxEntityRadius();
-        if (radius > SPARSE_QUERY_RADIUS) {
-            this.queryLoadedRegions(chunk -> {
-                chunk.getHardCollidingEntities(except, box, into, predicate);
-                return false;
-            });
-            return;
-        }
-        final int minChunkX = Mth.floor(box.minX - radius) >> 4;
-        final int minChunkZ = Mth.floor(box.minZ - radius) >> 4;
-        final int maxChunkX = Mth.floor(box.maxX + radius) >> 4;
-        final int maxChunkZ = Mth.floor(box.maxZ + radius) >> 4;
-
-        final int minRegionX = minChunkX >> REGION_SHIFT;
-        final int minRegionZ = minChunkZ >> REGION_SHIFT;
-        final int maxRegionX = maxChunkX >> REGION_SHIFT;
-        final int maxRegionZ = maxChunkZ >> REGION_SHIFT;
-
-        for (int currRegionZ = minRegionZ; currRegionZ <= maxRegionZ; ++currRegionZ) {
-            final int minZ = currRegionZ == minRegionZ ? minChunkZ & REGION_MASK : 0;
-            final int maxZ = currRegionZ == maxRegionZ ? maxChunkZ & REGION_MASK : REGION_MASK;
-
-            for (int currRegionX = minRegionX; currRegionX <= maxRegionX; ++currRegionX) {
-                final ChunkSlicesRegion region = this.getRegion(currRegionX, currRegionZ);
-
-                if (region == null) {
-                    continue;
-                }
-
-                final int minX = currRegionX == minRegionX ? minChunkX & REGION_MASK : 0;
-                final int maxX = currRegionX == maxRegionX ? maxChunkX & REGION_MASK : REGION_MASK;
-
-                for (int currZ = minZ; currZ <= maxZ; ++currZ) {
-                    for (int currX = minX; currX <= maxX; ++currX) {
-                        final ChunkEntitySlices chunk = region.get(currX | (currZ << REGION_SHIFT));
-                        if (chunk == null || !chunk.status.isOrAfter(FullChunkStatus.FULL)) {
-                            continue;
-                        }
-
-                        chunk.getHardCollidingEntities(except, box, into, predicate);
-                    }
-                }
-            }
-        }
+        this.query(Query.HARD_COLLIDING, null, except, box, into, predicate, Integer.MAX_VALUE);
     }
 
     public <T extends Entity> void getEntities(final EntityType<?> type, final AABB box, final List<? super T> into,
                                                final Predicate<? super T> predicate) {
-        final double radius = this.world.getMaxEntityRadius();
-        if (radius > SPARSE_QUERY_RADIUS) {
-            this.queryLoadedRegions(chunk -> {
-                chunk.getEntities(type, box, (List)into, (Predicate)predicate);
-                return false;
-            });
-            return;
-        }
-        final int minChunkX = Mth.floor(box.minX - radius) >> 4;
-        final int minChunkZ = Mth.floor(box.minZ - radius) >> 4;
-        final int maxChunkX = Mth.floor(box.maxX + radius) >> 4;
-        final int maxChunkZ = Mth.floor(box.maxZ + radius) >> 4;
-
-        final int minRegionX = minChunkX >> REGION_SHIFT;
-        final int minRegionZ = minChunkZ >> REGION_SHIFT;
-        final int maxRegionX = maxChunkX >> REGION_SHIFT;
-        final int maxRegionZ = maxChunkZ >> REGION_SHIFT;
-
-        for (int currRegionZ = minRegionZ; currRegionZ <= maxRegionZ; ++currRegionZ) {
-            final int minZ = currRegionZ == minRegionZ ? minChunkZ & REGION_MASK : 0;
-            final int maxZ = currRegionZ == maxRegionZ ? maxChunkZ & REGION_MASK : REGION_MASK;
-
-            for (int currRegionX = minRegionX; currRegionX <= maxRegionX; ++currRegionX) {
-                final ChunkSlicesRegion region = this.getRegion(currRegionX, currRegionZ);
-
-                if (region == null) {
-                    continue;
-                }
-
-                final int minX = currRegionX == minRegionX ? minChunkX & REGION_MASK : 0;
-                final int maxX = currRegionX == maxRegionX ? maxChunkX & REGION_MASK : REGION_MASK;
-
-                for (int currZ = minZ; currZ <= maxZ; ++currZ) {
-                    for (int currX = minX; currX <= maxX; ++currX) {
-                        final ChunkEntitySlices chunk = region.get(currX | (currZ << REGION_SHIFT));
-                        if (chunk == null || !chunk.status.isOrAfter(FullChunkStatus.FULL)) {
-                            continue;
-                        }
-
-                        chunk.getEntities(type, box, (List)into, (Predicate)predicate);
-                    }
-                }
-            }
-        }
+        this.query(Query.TYPE, type, null, box, into, predicate, Integer.MAX_VALUE);
     }
 
     public <T extends Entity> void getEntities(final Class<? extends T> clazz, final Entity except, final AABB box, final List<? super T> into,
                                                final Predicate<? super T> predicate) {
-        final double radius = this.world.getMaxEntityRadius();
-        if (radius > SPARSE_QUERY_RADIUS) {
-            this.queryLoadedRegions(chunk -> {
-                chunk.getEntities(clazz, except, box, into, predicate);
-                return false;
-            });
-            return;
-        }
-        final int minChunkX = Mth.floor(box.minX - radius) >> 4;
-        final int minChunkZ = Mth.floor(box.minZ - radius) >> 4;
-        final int maxChunkX = Mth.floor(box.maxX + radius) >> 4;
-        final int maxChunkZ = Mth.floor(box.maxZ + radius) >> 4;
-
-        final int minRegionX = minChunkX >> REGION_SHIFT;
-        final int minRegionZ = minChunkZ >> REGION_SHIFT;
-        final int maxRegionX = maxChunkX >> REGION_SHIFT;
-        final int maxRegionZ = maxChunkZ >> REGION_SHIFT;
-
-        for (int currRegionZ = minRegionZ; currRegionZ <= maxRegionZ; ++currRegionZ) {
-            final int minZ = currRegionZ == minRegionZ ? minChunkZ & REGION_MASK : 0;
-            final int maxZ = currRegionZ == maxRegionZ ? maxChunkZ & REGION_MASK : REGION_MASK;
-
-            for (int currRegionX = minRegionX; currRegionX <= maxRegionX; ++currRegionX) {
-                final ChunkSlicesRegion region = this.getRegion(currRegionX, currRegionZ);
-
-                if (region == null) {
-                    continue;
-                }
-
-                final int minX = currRegionX == minRegionX ? minChunkX & REGION_MASK : 0;
-                final int maxX = currRegionX == maxRegionX ? maxChunkX & REGION_MASK : REGION_MASK;
-
-                for (int currZ = minZ; currZ <= maxZ; ++currZ) {
-                    for (int currX = minX; currX <= maxX; ++currX) {
-                        final ChunkEntitySlices chunk = region.get(currX | (currZ << REGION_SHIFT));
-                        if (chunk == null || !chunk.status.isOrAfter(FullChunkStatus.FULL)) {
-                            continue;
-                        }
-
-                        chunk.getEntities(clazz, except, box, into, predicate);
-                    }
-                }
-            }
-        }
+        this.query(Query.CLASS, clazz, except, box, into, predicate, Integer.MAX_VALUE);
     }
-
-    //////// Limited ////////
 
     public void getEntitiesWithoutDragonParts(final Entity except, final AABB box, final List<Entity> into, final Predicate<? super Entity> predicate,
                                               final int maxCount) {
-        final double radius = this.world.getMaxEntityRadius();
-        if (radius > SPARSE_QUERY_RADIUS) {
-            this.queryLoadedRegions(chunk -> chunk.getEntitiesWithoutDragonParts(except, box, into, predicate, maxCount));
-            return;
-        }
-        final int minChunkX = Mth.floor(box.minX - radius) >> 4;
-        final int minChunkZ = Mth.floor(box.minZ - radius) >> 4;
-        final int maxChunkX = Mth.floor(box.maxX + radius) >> 4;
-        final int maxChunkZ = Mth.floor(box.maxZ + radius) >> 4;
-
-        final int minRegionX = minChunkX >> REGION_SHIFT;
-        final int minRegionZ = minChunkZ >> REGION_SHIFT;
-        final int maxRegionX = maxChunkX >> REGION_SHIFT;
-        final int maxRegionZ = maxChunkZ >> REGION_SHIFT;
-
-        for (int currRegionZ = minRegionZ; currRegionZ <= maxRegionZ; ++currRegionZ) {
-            final int minZ = currRegionZ == minRegionZ ? minChunkZ & REGION_MASK : 0;
-            final int maxZ = currRegionZ == maxRegionZ ? maxChunkZ & REGION_MASK : REGION_MASK;
-
-            for (int currRegionX = minRegionX; currRegionX <= maxRegionX; ++currRegionX) {
-                final ChunkSlicesRegion region = this.getRegion(currRegionX, currRegionZ);
-
-                if (region == null) {
-                    continue;
-                }
-
-                final int minX = currRegionX == minRegionX ? minChunkX & REGION_MASK : 0;
-                final int maxX = currRegionX == maxRegionX ? maxChunkX & REGION_MASK : REGION_MASK;
-
-                for (int currZ = minZ; currZ <= maxZ; ++currZ) {
-                    for (int currX = minX; currX <= maxX; ++currX) {
-                        final ChunkEntitySlices chunk = region.get(currX | (currZ << REGION_SHIFT));
-                        if (chunk == null || !chunk.status.isOrAfter(FullChunkStatus.FULL)) {
-                            continue;
-                        }
-
-                        if (chunk.getEntitiesWithoutDragonParts(except, box, into, predicate, maxCount)) {
-                            return;
-                        }
-                    }
-                }
-            }
-        }
+        this.query(Query.WITHOUT_PARTS, null, except, box, into, predicate, maxCount);
     }
 
     public void getEntities(final Entity except, final AABB box, final List<Entity> into, final Predicate<? super Entity> predicate,
                             final int maxCount) {
-        final double radius = this.world.getMaxEntityRadius();
-        if (radius > SPARSE_QUERY_RADIUS) {
-            this.queryLoadedRegions(chunk -> chunk.getEntities(except, box, into, predicate, maxCount));
-            return;
-        }
-        final int minChunkX = Mth.floor(box.minX - radius) >> 4;
-        final int minChunkZ = Mth.floor(box.minZ - radius) >> 4;
-        final int maxChunkX = Mth.floor(box.maxX + radius) >> 4;
-        final int maxChunkZ = Mth.floor(box.maxZ + radius) >> 4;
-
-        final int minRegionX = minChunkX >> REGION_SHIFT;
-        final int minRegionZ = minChunkZ >> REGION_SHIFT;
-        final int maxRegionX = maxChunkX >> REGION_SHIFT;
-        final int maxRegionZ = maxChunkZ >> REGION_SHIFT;
-
-        for (int currRegionZ = minRegionZ; currRegionZ <= maxRegionZ; ++currRegionZ) {
-            final int minZ = currRegionZ == minRegionZ ? minChunkZ & REGION_MASK : 0;
-            final int maxZ = currRegionZ == maxRegionZ ? maxChunkZ & REGION_MASK : REGION_MASK;
-
-            for (int currRegionX = minRegionX; currRegionX <= maxRegionX; ++currRegionX) {
-                final ChunkSlicesRegion region = this.getRegion(currRegionX, currRegionZ);
-
-                if (region == null) {
-                    continue;
-                }
-
-                final int minX = currRegionX == minRegionX ? minChunkX & REGION_MASK : 0;
-                final int maxX = currRegionX == maxRegionX ? maxChunkX & REGION_MASK : REGION_MASK;
-
-                for (int currZ = minZ; currZ <= maxZ; ++currZ) {
-                    for (int currX = minX; currX <= maxX; ++currX) {
-                        final ChunkEntitySlices chunk = region.get(currX | (currZ << REGION_SHIFT));
-                        if (chunk == null || !chunk.status.isOrAfter(FullChunkStatus.FULL)) {
-                            continue;
-                        }
-
-                        if (chunk.getEntities(except, box, into, predicate, maxCount)) {
-                            return;
-                        }
-                    }
-                }
-            }
-        }
+        this.query(Query.ALL, null, except, box, into, predicate, maxCount);
     }
 
     public <T extends Entity> void getEntities(final EntityType<?> type, final AABB box, final List<? super T> into,
                                                final Predicate<? super T> predicate, final int maxCount) {
+        this.query(Query.TYPE, type, null, box, into, predicate, maxCount);
+    }
+
+    public <T extends Entity> void getEntities(final Class<? extends T> clazz, final Entity except, final AABB box, final List<? super T> into,
+                                               final Predicate<? super T> predicate, final int maxCount) {
+        this.query(Query.CLASS, clazz, except, box, into, predicate, maxCount);
+    }
+
+    private enum Query { WITHOUT_PARTS, ALL, HARD_COLLIDING, TYPE, CLASS }
+
+    // One region walk for every public overload. A query supplies its existing
+    // arguments directly, without allocating a visitor or materializing a list.
+    private void query(final Query query, final Object selector, final Entity except, final AABB box,
+                       final List<?> into, final Predicate<?> predicate, final int maxCount) {
+        if (maxCount != Integer.MAX_VALUE && into.size() >= maxCount) return;
         final double radius = this.world.getMaxEntityRadius();
-        if (radius > SPARSE_QUERY_RADIUS) {
-            this.queryLoadedRegions(chunk -> chunk.getEntities(type, box, (List)into, (Predicate)predicate, maxCount));
+        if (radius > SPARSE_QUERY_RADIUS || box.maxX - box.minX > 2.0 * SPARSE_QUERY_RADIUS
+                || box.maxZ - box.minZ > 2.0 * SPARSE_QUERY_RADIUS) {
+            this.queryLoadedRegions(chunk -> collect(chunk, query, selector, except, box, into, predicate, maxCount));
             return;
         }
         final int minChunkX = Mth.floor(box.minX - radius) >> 4;
@@ -1029,60 +744,41 @@ public abstract class EntityLookup implements LevelEntityGetter<Entity> {
                             continue;
                         }
 
-                        if (chunk.getEntities(type, box, (List)into, (Predicate)predicate, maxCount)) {
-                            return;
-                        }
+                        if (collect(chunk, query, selector, except, box, into, predicate, maxCount)) return;
                     }
                 }
             }
         }
     }
 
-    public <T extends Entity> void getEntities(final Class<? extends T> clazz, final Entity except, final AABB box, final List<? super T> into,
-                                               final Predicate<? super T> predicate, final int maxCount) {
-        final double radius = this.world.getMaxEntityRadius();
-        if (radius > SPARSE_QUERY_RADIUS) {
-            this.queryLoadedRegions(chunk -> chunk.getEntities(clazz, except, box, into, predicate, maxCount));
-            return;
-        }
-        final int minChunkX = Mth.floor(box.minX - radius) >> 4;
-        final int minChunkZ = Mth.floor(box.minZ - radius) >> 4;
-        final int maxChunkX = Mth.floor(box.maxX + radius) >> 4;
-        final int maxChunkZ = Mth.floor(box.maxZ + radius) >> 4;
-
-        final int minRegionX = minChunkX >> REGION_SHIFT;
-        final int minRegionZ = minChunkZ >> REGION_SHIFT;
-        final int maxRegionX = maxChunkX >> REGION_SHIFT;
-        final int maxRegionZ = maxChunkZ >> REGION_SHIFT;
-
-        for (int currRegionZ = minRegionZ; currRegionZ <= maxRegionZ; ++currRegionZ) {
-            final int minZ = currRegionZ == minRegionZ ? minChunkZ & REGION_MASK : 0;
-            final int maxZ = currRegionZ == maxRegionZ ? maxChunkZ & REGION_MASK : REGION_MASK;
-
-            for (int currRegionX = minRegionX; currRegionX <= maxRegionX; ++currRegionX) {
-                final ChunkSlicesRegion region = this.getRegion(currRegionX, currRegionZ);
-
-                if (region == null) {
-                    continue;
-                }
-
-                final int minX = currRegionX == minRegionX ? minChunkX & REGION_MASK : 0;
-                final int maxX = currRegionX == maxRegionX ? maxChunkX & REGION_MASK : REGION_MASK;
-
-                for (int currZ = minZ; currZ <= maxZ; ++currZ) {
-                    for (int currX = minX; currX <= maxX; ++currX) {
-                        final ChunkEntitySlices chunk = region.get(currX | (currZ << REGION_SHIFT));
-                        if (chunk == null || !chunk.status.isOrAfter(FullChunkStatus.FULL)) {
-                            continue;
-                        }
-
-                        if (chunk.getEntities(clazz, except, box, into, predicate, maxCount)) {
-                            return;
-                        }
-                    }
-                }
+    // The overloads above pair the class or type with its typed list and predicate.
+    @SuppressWarnings({"rawtypes", "unchecked"})
+    private static boolean collect(final ChunkEntitySlices chunk, final Query query, final Object selector,
+                                   final Entity except, final AABB box, final List into, final Predicate predicate,
+                                   final int maxCount) {
+        final boolean limited = maxCount != Integer.MAX_VALUE;
+        switch (query) {
+            case WITHOUT_PARTS -> {
+                if (limited) return chunk.getEntitiesWithoutDragonParts(except, box, into, predicate, maxCount);
+                chunk.getEntitiesWithoutDragonParts(except, box, into, predicate);
+            }
+            case ALL -> {
+                if (limited) return chunk.getEntities(except, box, into, predicate, maxCount);
+                chunk.getEntities(except, box, into, predicate);
+            }
+            case HARD_COLLIDING -> chunk.getHardCollidingEntities(except, box, into, predicate);
+            case TYPE -> {
+                final EntityType<?> type = (EntityType<?>)selector;
+                if (limited) return chunk.getEntities(type, box, into, predicate, maxCount);
+                chunk.getEntities(type, box, into, predicate);
+            }
+            case CLASS -> {
+                final Class<? extends Entity> clazz = (Class<? extends Entity>)selector;
+                if (limited) return chunk.getEntities(clazz, except, box, into, predicate, maxCount);
+                chunk.getEntities(clazz, except, box, into, predicate);
             }
         }
+        return false;
     }
 
     public void entitySectionLoad(final int chunkX, final int chunkZ, final ChunkEntitySlices slices) {

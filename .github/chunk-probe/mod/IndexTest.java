@@ -37,6 +37,8 @@ final class IndexTest {
         boolean found = slices.getEntities(ArmorStand.class, null, box, seen, null, 1);
         var matches = expected == null ? List.of() : List.of(expected);
         if (found != (expected != null) || !matches.equals(seen)) throw new AssertionError("Limited class lookup");
+        if (found && (!slices.getEntities(ArmorStand.class, null, box, seen, null, 1)
+                || !seen.equals(matches))) throw new AssertionError("Prefilled section result");
         seen.clear();
         slices.getEntities(ArmorStand.class, null, box, seen, null);
         if (!matches.equals(seen)) throw new AssertionError("Class lookup");
@@ -145,10 +147,67 @@ final class IndexTest {
         }
     }
 
+    private static void order(ServerLevel level, List<ArmorStand> expected, AABB box) {
+        var lookup = ((ChunkSystemServerLevel)(Object)level).moonrise$getEntityLookup();
+        List<Entity> seen = new ArrayList<>();
+        lookup.getEntitiesWithoutDragonParts(null, box, seen, expected::contains);
+        if (!seen.equals(expected)) throw new AssertionError("Wrong region traversal order");
+        seen.clear();
+        lookup.getEntities((Entity)null, box, seen, expected::contains, 0);
+        if (!seen.isEmpty()) throw new AssertionError("Zero lookup limit");
+        lookup.getEntities(ArmorStand.class, null, box, seen, expected::contains, 2);
+        if (!seen.equals(expected.subList(0, 2))) throw new AssertionError("Wrong class limit");
+        lookup.getEntities(EntityType.ARMOR_STAND, box, seen, e -> {
+            throw new AssertionError("Evaluated full query");
+        }, 2);
+        seen.clear();
+        lookup.getEntities((Entity)null, box, seen, expected::contains);
+        if (!seen.equals(expected)) throw new AssertionError("Unexpected multipart traversal");
+        seen.clear();
+        lookup.getEntities(EntityType.ARMOR_STAND, box, seen, expected::contains);
+        if (!seen.equals(expected)) throw new AssertionError("Wrong type traversal order");
+    }
+
+    private static void checkQueries(ServerLevel level) {
+        var stands = new ArrayList<ArmorStand>();
+        try {
+            for (int z : new int[]{-2, 2}) {
+                for (int x : new int[]{-2, 2}) {
+                    level.getChunk(x >> 4, z >> 4);
+                    var stand = new ArmorStand(level, x, 80, z);
+                    if (!level.addFreshEntity(stand)) throw new AssertionError("Cannot place signed region fixture");
+                    stands.add(stand);
+                }
+            }
+            var small = new AABB(-4, 78, -4, 4, 84, 4);
+            order(level, stands, small);
+            order(level, stands, small.inflate(1_000_000, 0, 1_000_000));
+            if (ManagementFactory.getThreadMXBean() instanceof ThreadMXBean bean && bean.isThreadAllocatedMemoryEnabled()) {
+                var lookup = ((ChunkSystemServerLevel)(Object)level).moonrise$getEntityLookup();
+                var result = new ArrayList<Entity>(8);
+                long id = Thread.currentThread().threadId();
+                for (int pass = 0; pass < 2; ++pass) {
+                    long start = bean.getThreadAllocatedBytes(id);
+                    for (int i = 0; i < 32768; ++i) {
+                        result.clear();
+                        lookup.getEntitiesWithoutDragonParts(null, small, result, null);
+                    }
+                    long bytes = bean.getThreadAllocatedBytes(id) - start;
+                    if (pass == 1) System.out.println("CHUNK_PROBE INDEX_QUERY iterations=32768 bytes=" + bytes);
+                }
+                if (!result.containsAll(stands)) throw new AssertionError("Lost warmed query results");
+            }
+            level.increaseMaxEntityRadius(8192.5);
+            order(level, stands, small);
+        } finally {
+            stands.forEach(Entity::discard);
+        }
+    }
+
     static void sparse(ServerLevel level, Entity entity) {
         // This is a separate disposable world. A huge registered radius must
         // cost at most a traversal of the populated regions.
-        level.increaseMaxEntityRadius(8192.5);
+        checkQueries(level);
         var box = entity.getBoundingBox().inflate(0.1);
         if (!level.getEntities((Entity)null, box, e -> e == entity).equals(List.of(entity))) {
             throw new AssertionError("Missing entity in sparse query");

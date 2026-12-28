@@ -304,11 +304,13 @@ public final class ChunkEntitySlices {
 
     public boolean getEntities(final Entity except, final AABB box, final List<Entity> into, final Predicate<? super Entity> predicate,
                             final int maxCount) {
+        if (into.size() >= maxCount) return true;
         return this.allEntities.getEntitiesWithEnderDragonPartsLimited(except, box, into, predicate, maxCount);
     }
 
     public boolean getEntitiesWithoutDragonParts(final Entity except, final AABB box, final List<Entity> into, final Predicate<? super Entity> predicate,
                                                  final int maxCount) {
+        if (into.size() >= maxCount) return true;
         return this.allEntities.getEntitiesLimited(except, box, into, predicate, maxCount);
     }
 
@@ -324,6 +326,7 @@ public final class ChunkEntitySlices {
 
     public <T extends Entity> boolean getEntities(final EntityType<?> type, final AABB box, final List<? super T> into,
                                                final Predicate<? super T> predicate, final int maxCount) {
+        if (into.size() >= maxCount) return true;
         if (this.entitiesByType == null) return false;
         final EntityCollectionBySection byType = this.entitiesByType.get(type);
 
@@ -377,6 +380,7 @@ public final class ChunkEntitySlices {
 
     public <T extends Entity> boolean getEntities(final Class<? extends T> clazz, final Entity except, final AABB box, final List<? super T> into,
                                                final Predicate<? super T> predicate, final int maxCount) {
+        if (into.size() >= maxCount) return true;
         if (this.allEntities.count == 0) return false;
         return this.byClass(clazz).getEntitiesLimited(except, box, (List)into, (Predicate)predicate, maxCount);
     }
