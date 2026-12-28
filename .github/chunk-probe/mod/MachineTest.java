@@ -17,6 +17,10 @@ import net.minecraft.world.level.block.entity.BlockEntityTicker;
 import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.state.BlockBehaviour;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplate;
+import net.minecraft.world.level.levelgen.structure.templatesystem.StructurePlaceSettings;
+import net.minecraft.world.level.levelgen.structure.templatesystem.StructureProcessor;
+import net.minecraft.world.level.levelgen.structure.templatesystem.StructureProcessorType;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.neoforge.capabilities.BlockCapabilityCache;
 import net.neoforged.neoforge.capabilities.Capabilities;
@@ -43,7 +47,7 @@ final class MachineTest {
         block = blocks.register("machine", MachineBlock::new);
         TYPES.register(modBus);
         modBus.addListener((RegisterCapabilitiesEvent e) -> e.registerBlockEntity(
-                Capabilities.ItemHandler.BLOCK, TYPE.get(), (machine, side) -> machine.items));
+                Capabilities.ItemHandler.BLOCK, TYPE.get(), (machine, side) -> handler(machine)));
         NeoForge.EVENT_BUS.addListener(new MachineTest()::tick);
         NeoForge.EVENT_BUS.addListener(MachineTest::onSave);
     }
@@ -231,6 +235,104 @@ final class MachineTest {
         System.out.println("CHUNK_PROBE MOD HOPPER");
     }
 
+    private static Machine snapshotSource;
+    private static boolean independentSnapshots;
+
+    private static boolean independentChest() {
+        var state = net.minecraft.world.level.block.Blocks.CHEST.defaultBlockState();
+        var tile = new net.minecraft.world.level.block.entity.ChestBlockEntity(BlockPos.ZERO, state);
+        return new org.bukkit.craftbukkit.block.CraftChest(null, tile).isSnapshot();
+    }
+
+    private static IItemHandler handler(Machine machine) {
+        if (snapshotSource == machine) {
+            snapshotSource = null;
+            independentSnapshots = independentChest() && java.util.concurrent.CompletableFuture.supplyAsync(
+                    MachineTest::independentChest).orTimeout(10, java.util.concurrent.TimeUnit.SECONDS).join();
+        }
+        return machine.items;
+    }
+
+    private static void templateMachines(ServerLevel level) {
+        BlockPos source = POS.offset(0, 8, 2), normal = POS.offset(0, 8, 5), hooked = POS.offset(0, 8, 9);
+        if (WRITE) {
+            level.setBlock(source, block.get().defaultBlockState(), 18);
+            var original = (Machine) level.getBlockEntity(source);
+            original.energy = 802;
+            original.items.setStackInSlot(0, new ItemStack(Items.DIAMOND, 12));
+            original.setData(ProbeMod.TOKEN, 993);
+            original.setChanged();
+            snapshotSource = original;
+            var live = level.getWorld().getBlockAt(source.getX(), source.getY(), source.getZ()).getState(false);
+            check(snapshotSource == null && independentSnapshots && live instanceof org.bukkit.block.TileState state
+                    && !state.isSnapshot(), "nested and worker snapshots must stay detached");
+
+            level.setBlock(source.east(), net.minecraft.world.level.block.Blocks.DECORATED_POT.defaultBlockState(), 18);
+            level.setBlock(source.east(2), net.minecraft.world.level.block.Blocks.CHEST.defaultBlockState(), 18);
+            var loot = net.minecraft.world.level.storage.loot.BuiltInLootTables.SHIPWRECK_SUPPLY;
+            for (int i = 1; i <= 2; ++i) {
+                ((net.minecraft.world.RandomizableContainer)level.getBlockEntity(source.east(i))).setLootTable(loot, 971);
+            }
+            var template = new StructureTemplate();
+            template.fillFromWorld(level, source, new net.minecraft.core.Vec3i(3, 1, 1), false, null);
+            var reader = net.minecraft.util.RandomSource.create(8041L);
+            var listener = net.minecraft.util.RandomSource.create(8041L);
+            var settings = new StructurePlaceSettings().setKnownShape(true).setIgnoreEntities(true);
+            check(template.placeInWorld(level, normal, normal, settings, reader, 18), "control template");
+            int[] visits = {0};
+            org.bukkit.util.BlockTransformer pass = (region, x, y, z, current, previous) -> {
+                ++visits[0];
+                if (previous.getWorld().getType() != org.bukkit.Material.AIR) throw new AssertionError("saw barrier");
+                return current;
+            };
+            var transformer = new org.bukkit.craftbukkit.util.CraftStructureTransformer(level,
+                    new net.minecraft.world.level.ChunkPos(hooked), java.util.List.of(pass), java.util.List.of());
+            var access = new org.bukkit.craftbukkit.util.TransformerGeneratorAccess();
+            access.setHandle(level);
+            access.setStructureTransformer(transformer);
+            try {
+                check(template.placeInWorld(access, hooked, hooked, settings, listener, 18), "hooked template");
+            } finally {
+                transformer.discard();
+            }
+            check(visits[0] == 3 && reader.nextLong() == listener.nextLong(), "template random stream or visits " + visits[0]);
+            verifyTemplateProcessor(level, template);
+        }
+        for (BlockPos pos : java.util.List.of(normal, hooked)) {
+            var result = (Machine)level.getBlockEntity(pos);
+            check(result != null && result.energy == 802 && result.items.getStackInSlot(0).getCount() == 12
+                    && Integer.valueOf(993).equals(result.getExistingDataOrNull(ProbeMod.TOKEN)), "template machine " + pos);
+        }
+        for (int i = 1; i <= 2; ++i) {
+            var a = (net.minecraft.world.RandomizableContainer)level.getBlockEntity(normal.east(i));
+            var b = (net.minecraft.world.RandomizableContainer)level.getBlockEntity(hooked.east(i));
+            check(a.getLootTable() != null && a.getLootTable().equals(b.getLootTable())
+                    && a.getLootTableSeed() != 971 && a.getLootTableSeed() == b.getLootTableSeed(), "template loot " + i);
+        }
+        System.out.println("CHUNK_PROBE MOD TEMPLATE_LOOT");
+    }
+
+    private static void verifyTemplateProcessor(ServerLevel level, StructureTemplate template) {
+        var input = new CompoundTag();
+        input.putInt("marker", 42);
+        var original = new StructureTemplate.StructureEntityInfo(net.minecraft.world.phys.Vec3.ZERO, BlockPos.ZERO, input);
+        var processors = new StructurePlaceSettings().addProcessor(new StructureProcessor() {
+            @Override protected StructureProcessorType<?> getType() { throw new UnsupportedOperationException(); }
+            @Override public StructureTemplate.StructureEntityInfo processEntity(net.minecraft.world.level.LevelReader world,
+                    BlockPos origin, StructureTemplate.StructureEntityInfo raw, StructureTemplate.StructureEntityInfo current,
+                    StructurePlaceSettings placement, StructureTemplate structure) {
+                check(raw.nbt.getInt("marker") == 42 && current.nbt.getInt("marker") == 42, "shared input");
+                raw.nbt.putInt("marker", -1);
+                current.nbt.putInt("marker", origin.getX());
+                return current;
+            }
+        });
+        java.util.stream.IntStream.range(0, 256).parallel().forEach(x -> {
+            var out = StructureTemplate.processEntityInfos(template, level, new BlockPos(x, 0, 0), processors, java.util.List.of(original));
+            check(out.size() == 1 && out.getFirst().nbt.getInt("marker") == x && input.getInt("marker") == 42, "parallel entity NBT");
+        });
+    }
+
     private static int rejections;
     private static boolean removeFromSave;
 
@@ -362,6 +464,7 @@ final class MachineTest {
                             "previously unreadable attachment missing after restart");
                     System.out.println("CHUNK_PROBE MOD MACHINE_RESTART");
                 }
+                templateMachines(level);
                 System.setProperty(STEP, "warm");
             }
             case "warm" -> {

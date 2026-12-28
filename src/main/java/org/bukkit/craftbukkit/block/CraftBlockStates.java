@@ -240,6 +240,13 @@ public final class CraftBlockStates {
         // Paper start
         return CraftBlockStates.getBlockState(block, true);
     }
+    // A block state factory may itself look up another block or run on a generation worker.
+    private static final ThreadLocal<BlockEntity> LIVE_STATE = new ThreadLocal<>();
+
+    static boolean liveState(BlockEntity owner) {
+        return owner != null && LIVE_STATE.get() == owner;
+    }
+
     public static BlockState getBlockState(Block block, boolean useSnapshot) {
         // Paper end
         Preconditions.checkNotNull(block, "block is null");
@@ -249,8 +256,9 @@ public final class CraftBlockStates {
         net.minecraft.world.level.block.state.BlockState blockData = craftBlock.getNMS();
         BlockEntity tileEntity = craftBlock.getHandle().getBlockEntity(blockPosition);
         // Paper start - block state snapshots
-        boolean prev = CraftBlockEntityState.DISABLE_SNAPSHOT;
-        CraftBlockEntityState.DISABLE_SNAPSHOT = !useSnapshot;
+        BlockEntity previous = LIVE_STATE.get();
+        BlockEntity live = useSnapshot ? null : tileEntity;
+        if (previous != live) LIVE_STATE.set(live);
         try {
             // Paper end
             CraftBlockState blockState = CraftBlockStates.getBlockState(world, blockPosition, blockData, tileEntity);
@@ -258,7 +266,7 @@ public final class CraftBlockStates {
             return blockState;
             // Paper start
         } finally {
-            CraftBlockEntityState.DISABLE_SNAPSHOT = prev;
+            if (previous != live) LIVE_STATE.set(previous);
         }
         // Paper end
     }

@@ -25,7 +25,9 @@ public abstract class CraftBlockEntityState<T extends BlockEntity> extends Craft
     private final T tileEntity;
     private final T snapshot;
     public boolean snapshotDisabled; // Paper
-    public static boolean DISABLE_SNAPSHOT = false; // Paper
+    /** @deprecated Use Block.getState(false) to request a live view of one block. */
+    @Deprecated
+    public static boolean DISABLE_SNAPSHOT; // Kept for binary compatibility, never set by server code.
 
     public CraftBlockEntityState(World world, T tileEntity) {
         super(world, tileEntity.getBlockPos(), tileEntity.getBlockState());
@@ -34,8 +36,8 @@ public abstract class CraftBlockEntityState<T extends BlockEntity> extends Craft
 
         try { // Paper - Show blockstate location if we failed to read it
             // Paper start
-            this.snapshotDisabled = DISABLE_SNAPSHOT;
-            if (DISABLE_SNAPSHOT) {
+            this.snapshotDisabled = CraftBlockStates.liveState(tileEntity) || DISABLE_SNAPSHOT;
+            if (this.snapshotDisabled) {
                 this.snapshot = this.tileEntity;
             } else {
                 this.snapshot = this.createSnapshot(tileEntity);
@@ -50,7 +52,8 @@ public abstract class CraftBlockEntityState<T extends BlockEntity> extends Craft
             if (thr instanceof ThreadDeath) {
                 throw (ThreadDeath) thr;
             }
-            throw new RuntimeException("Failed to read BlockState at: world: " + this.getWorld().getName() + " location: (" + this.getX() + ", " + this.getY() + ", " + this.getZ() + ")", thr);
+            throw new RuntimeException("Failed to read block state in " + (world == null ? "template" : world.getName())
+                    + " at " + this.getPosition(), thr);
         }
         // Paper end - Show blockstate location if we failed to read it
     }
