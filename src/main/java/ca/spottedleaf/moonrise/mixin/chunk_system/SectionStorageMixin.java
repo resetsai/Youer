@@ -1,20 +1,15 @@
-// From Tuinity/Moonrise @ 2eae1b1f (GPL-3.0). See LICENCE/Moonrise.md.
+// Adapted for Youer on 2026-12-27 from Tuinity/Moonrise @ 2eae1b1f (GPL-3.0). See LICENCE/Moonrise.md.
 package ca.spottedleaf.moonrise.mixin.chunk_system;
 
-import ca.spottedleaf.moonrise.patches.chunk_system.level.storage.ChunkSystemSectionStorage;
+import ca.spottedleaf.moonrise.patches.chunk_system.level.poi.ChunkSystemPoiManager;
 import net.minecraft.nbt.CompoundTag;
-import net.minecraft.nbt.Tag;
-import net.minecraft.resources.RegistryOps;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.chunk.storage.RegionFileStorage;
 import net.minecraft.world.level.chunk.storage.SectionStorage;
 import net.minecraft.world.level.chunk.storage.SimpleRegionStorage;
-import org.slf4j.Logger;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
-import org.spongepowered.asm.mixin.Overwrite;
 import org.spongepowered.asm.mixin.Shadow;
-import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.Redirect;
@@ -24,94 +19,60 @@ import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 
 @Mixin(SectionStorage.class)
-abstract class SectionStorageMixin implements ChunkSystemSectionStorage, AutoCloseable {
-
-    @Shadow
-    private SimpleRegionStorage simpleRegionStorage;
-
+abstract class SectionStorageMixin {
     @Shadow
     @Final
-    private static Logger LOGGER;
+    private SimpleRegionStorage simpleRegionStorage;
 
-
-    @Unique
-    private RegionFileStorage storage;
-
-    @Override
+    // PoiManager inherits this implementation. Mod-owned section stores keep their own worker,
+    // error reporter, data fixer and lifetime, without implementing the Moonrise POI contract.
     public final RegionFileStorage moonrise$getRegionStorage() {
-        return this.storage;
+        return this.simpleRegionStorage.worker.storage;
     }
 
-    /**
-     * @reason Retrieve storage from IOWorker, and then nuke it
-     * @author Spottedleaf
-     */
-    @Inject(
-            method = "<init>",
-            at = @At(
-                    value = "RETURN"
-            )
+    @Redirect(
+            method = "tryRead",
+            at = @At(value = "INVOKE", target = "Lnet/minecraft/world/level/chunk/storage/SimpleRegionStorage;read(Lnet/minecraft/world/level/ChunkPos;)Ljava/util/concurrent/CompletableFuture;")
     )
-    private void initHook(final CallbackInfo ci) {
-        this.storage = this.simpleRegionStorage.worker.storage;
-        this.simpleRegionStorage = null;
-    }
-
-    /**
-     * @reason Route to new chunk system hook
-     * @author Spottedleaf
-     */
-    @Overwrite
-    public final CompletableFuture<Optional<CompoundTag>> tryRead(final ChunkPos pos) {
+    private CompletableFuture<Optional<CompoundTag>> redirectRead(final SimpleRegionStorage instance, final ChunkPos pos) {
+        if (!(this instanceof ChunkSystemPoiManager poi)) return instance.read(pos);
         try {
-            return CompletableFuture.completedFuture(Optional.ofNullable(this.moonrise$read(pos.x, pos.z)));
-        } catch (final Throwable thr) {
-            return CompletableFuture.failedFuture(thr);
+            return CompletableFuture.completedFuture(Optional.ofNullable(poi.moonrise$read(pos.x, pos.z)));
+        } catch (final IOException ex) {
+            return CompletableFuture.failedFuture(ex);
         }
     }
 
-    /**
-     * @reason Destroy old chunk system hook
-     * @author Spottedleaf
-     */
-    @Overwrite
-    public void readColumn(final ChunkPos pos, final RegistryOps<Tag> ops, final CompoundTag data) {
-        throw new IllegalStateException("Only chunk system can load in state, offending class:" + this.getClass().getName());
+    @Inject(
+            method = "readColumn(Lnet/minecraft/world/level/ChunkPos;Lnet/minecraft/resources/RegistryOps;Lnet/minecraft/nbt/CompoundTag;)V",
+            at = @At("HEAD")
+    )
+    private void checkColumnOwner(final CallbackInfo ci) {
+        if (this instanceof ChunkSystemPoiManager) {
+            throw new IllegalStateException("Only the chunk system can load POI sections");
+        }
     }
 
-    /**
-     * @reason Route to new chunk system hook
-     * @author Spottedleaf
-     */
     @Redirect(
             method = "writeColumn(Lnet/minecraft/world/level/ChunkPos;)V",
-            at = @At(
-                    value = "INVOKE",
-                    target = "Lnet/minecraft/world/level/chunk/storage/SimpleRegionStorage;write(Lnet/minecraft/world/level/ChunkPos;Lnet/minecraft/nbt/CompoundTag;)Ljava/util/concurrent/CompletableFuture;"
-            )
+            at = @At(value = "INVOKE", target = "Lnet/minecraft/world/level/chunk/storage/SimpleRegionStorage;write(Lnet/minecraft/world/level/ChunkPos;Lnet/minecraft/nbt/CompoundTag;)Ljava/util/concurrent/CompletableFuture;")
     )
-    private CompletableFuture<Void> redirectWrite(final SimpleRegionStorage instance, final ChunkPos pos,
-                                                  final CompoundTag tag) {
+    private CompletableFuture<Void> redirectWrite(final SimpleRegionStorage instance, final ChunkPos pos, final CompoundTag tag) {
+        if (!(this instanceof ChunkSystemPoiManager poi)) return instance.write(pos, tag);
         try {
-            this.moonrise$write(pos.x, pos.z, tag);
+            poi.moonrise$write(pos.x, pos.z, tag);
+            return CompletableFuture.completedFuture(null);
         } catch (final IOException ex) {
-            LOGGER.error("Error writing poi chunk data to disk for chunk " + pos, ex);
+            return CompletableFuture.failedFuture(ex);
         }
-        return null;
     }
 
-    /**
-     * @reason Route to new chunk system hook
-     * @author Spottedleaf
-     */
     @Redirect(
             method = "close",
-            at = @At(
-                    value = "INVOKE",
-                    target = "Lnet/minecraft/world/level/chunk/storage/SimpleRegionStorage;close()V"
-            )
+            at = @At(value = "INVOKE", target = "Lnet/minecraft/world/level/chunk/storage/SimpleRegionStorage;close()V")
     )
     private void redirectClose(final SimpleRegionStorage instance) throws IOException {
-        this.moonrise$close();
+        if (this instanceof ChunkSystemPoiManager poi) poi.moonrise$close();
+        else instance.close();
     }
 }
