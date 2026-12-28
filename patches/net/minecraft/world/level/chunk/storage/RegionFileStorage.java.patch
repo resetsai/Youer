@@ -4,13 +4,9 @@
  import javax.annotation.Nullable;
 -import net.minecraft.FileUtil;
  import net.minecraft.nbt.CompoundTag;
-@@ -26,4 +_,7 @@
-         this.folder = p_196954_;
-         this.sync = p_196955_;
-         this.info = p_330451_;
--    }
+@@ -29,1 +_,4 @@
 +        this.youer$regionFiles = new com.mohistmc.youer.chunk.RegionFileCache(this, this.regionCache, this.info, this.folder, this.sync);
-+    }
+     }
 +
 +    private final com.mohistmc.youer.chunk.RegionFileCache youer$regionFiles;
 @@ -32,16 +_,2 @@
