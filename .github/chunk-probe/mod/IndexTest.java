@@ -1,0 +1,86 @@
+package ci.modprobe;
+
+import ca.spottedleaf.moonrise.patches.chunk_system.level.ChunkSystemServerLevel;
+import ca.spottedleaf.moonrise.patches.chunk_system.level.chunk.ChunkData;
+import ca.spottedleaf.moonrise.patches.chunk_system.level.entity.ChunkEntitySlices;
+import ca.spottedleaf.moonrise.patches.chunk_system.scheduling.NewChunkHolder;
+import com.sun.management.ThreadMXBean;
+import java.lang.management.ManagementFactory;
+import java.util.ArrayList;
+import java.util.List;
+import net.minecraft.server.level.FullChunkStatus;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.decoration.ArmorStand;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.phys.AABB;
+
+final class IndexTest {
+    private static ChunkEntitySlices empty(ServerLevel level) {
+        return new ChunkEntitySlices(level, 0, 0, FullChunkStatus.ENTITY_TICKING, new ChunkData(),
+                level.getMinSection(), level.getMaxSection() - 1);
+    }
+
+    private static void query(ChunkEntitySlices slices, Entity expected) {
+        var box = new AABB(0, -64, 0, 16, 320, 16);
+        List<Entity> seen = new ArrayList<>();
+        boolean found = slices.getEntities(ArmorStand.class, null, box, seen, null, 1);
+        var matches = expected == null ? List.of() : List.of(expected);
+        if (found != (expected != null) || !matches.equals(seen)) throw new AssertionError("Limited class lookup");
+        seen.clear();
+        slices.getEntities(ArmorStand.class, null, box, seen, null);
+        if (!matches.equals(seen)) throw new AssertionError("Class lookup");
+        seen.clear();
+        slices.getEntities(EntityType.ARMOR_STAND, box, seen, null);
+        if (!matches.equals(seen)) throw new AssertionError("Type lookup");
+        seen.clear();
+        if (slices.getEntities(EntityType.ARMOR_STAND, box, seen, null, 1) != found
+                || !matches.equals(seen)) throw new AssertionError("Limited type lookup");
+    }
+
+    private static void measure(ServerLevel level, ThreadMXBean bean, boolean report) {
+        var server = (ChunkSystemServerLevel)(Object)level;
+        int n = 512;
+        var holders = new NewChunkHolder[n];
+        var slices = new ChunkEntitySlices[n];
+        long id = Thread.currentThread().threadId();
+        long first = bean.getThreadAllocatedBytes(id);
+        for (int i = 0; i < n; ++i) slices[i] = empty(level);
+        long second = bean.getThreadAllocatedBytes(id);
+        // Detached constructor samples share the same inert coordinate and never
+        // enter the scheduler. Balance one chunk-data reference per construction.
+        try {
+            for (int i = 0; i < n; ++i) {
+                holders[i] = new NewChunkHolder(level, -17123, 10240, server.moonrise$getChunkTaskScheduler());
+            }
+            long third = bean.getThreadAllocatedBytes(id);
+            if (report) System.out.println("CHUNK_PROBE INDEX_ALLOCATION slices=" + ((second - first) / n)
+                    + " holder=" + ((third - second) / n) + " sections=" + level.getSectionsCount());
+        } finally {
+            for (var holder : holders) {
+                if (holder != null) server.moonrise$releaseChunkData(ChunkPos.asLong(holder.chunkX, holder.chunkZ));
+            }
+            java.lang.ref.Reference.reachabilityFence(slices);
+        }
+    }
+
+    static void verify(ServerLevel level) {
+        var slices = empty(level);
+        var stand = new ArmorStand(level, 5.5, 65.0, 3.5);
+        query(slices, null);
+        for (int section : new int[] {4, -2, 11}) {
+            stand.setPos(5.5, section * 16 + 1, 3.5);
+            if (!slices.addEntity(stand, section) || slices.addEntity(stand, section)
+                    || slices.youer$entityCount(section) != 1) throw new AssertionError("Duplicate entity");
+            query(slices, stand);
+            if (!slices.removeEntity(stand, section) || slices.removeEntity(stand, section)
+                    || slices.youer$entityCount(section) != 0) throw new AssertionError("Stale entity");
+            query(slices, null);
+        }
+        if (ManagementFactory.getThreadMXBean() instanceof ThreadMXBean bean && bean.isThreadAllocatedMemoryEnabled()) {
+            measure(level, bean, false);
+            measure(level, bean, true);
+        }
+    }
+}

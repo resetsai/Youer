@@ -3301,6 +3301,8 @@ public final class ProbeMod {
                 mark(net.neoforged.fml.ModList.get().isLoaded("lithium") ? "LITHIUM" : "FAIL Lithium missing");
             }
             verifyMailbox(level);
+            IndexTest.verify(level);
+            mark("INDEX");
             verifyDiagnostics(level);
             checkWorldBorder(level);
             verifyStructureSeeds(level);
