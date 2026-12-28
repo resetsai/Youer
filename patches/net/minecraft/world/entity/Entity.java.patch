@@ -302,7 +302,7 @@
      }
  
      public boolean isColliding(BlockPos p_20040_, BlockState p_20041_) {
-@@ -333,6 +_,104 @@
+@@ -333,6 +_,101 @@
          this.remove(Entity.RemovalReason.DISCARDED);
      }
  
@@ -324,16 +324,13 @@
 +    // This method should only be used if the data of an entity could have become desynced
 +    // due to interactions on the client.
 +    public void resendPossiblyDesyncedEntityData(net.minecraft.server.level.ServerPlayer player) {
-+        if (player.getBukkitEntity().canSee(this.getBukkitEntity())) {
-+            ServerLevel world = (net.minecraft.server.level.ServerLevel)this.level();
-+            net.minecraft.server.level.ChunkMap.TrackedEntity tracker = world == null ? null : world.getChunkSource().chunkMap.entityMap.get(this.getId());
-+            if (tracker == null) {
-+                return;
-+            }
-+            final net.minecraft.server.level.ServerEntity serverEntity = tracker.serverEntity;
-+            final List<net.minecraft.network.protocol.Packet<? super net.minecraft.network.protocol.game.ClientGamePacketListener>> list = new java.util.ArrayList<>();
-+            serverEntity.sendPairingData(player, new net.neoforged.neoforge.network.bundle.PacketAndPayloadAcceptor<>(list::add));
-+            player.connection.send(new net.minecraft.network.protocol.game.ClientboundBundlePacket(list));
++        var tracker = this.moonrise$getTrackedEntity();
++        var connection = player.connection;
++        if (tracker == null || !tracker.youer$canResend(player, connection)) return;
++        final List<net.minecraft.network.protocol.Packet<? super net.minecraft.network.protocol.game.ClientGamePacketListener>> list = new java.util.ArrayList<>();
++        tracker.serverEntity.sendPairingData(player, new net.neoforged.neoforge.network.bundle.PacketAndPayloadAcceptor<>(list::add));
++        if (tracker.youer$canResend(player, connection)) {
++            connection.send(new net.minecraft.network.protocol.game.ClientboundBundlePacket(list));
 +        }
 +    }
 +

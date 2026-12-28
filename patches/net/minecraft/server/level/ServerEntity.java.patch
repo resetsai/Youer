@@ -153,11 +153,26 @@
              this.entity.hurtMarked = false;
              this.broadcastAndSend(new ClientboundSetEntityMotionPacket(this.entity));
          }
-@@ -233,22 +_,38 @@
+@@ -233,22 +_,76 @@
++    private ServerPlayerConnection youer$opening;
++
      public void removePairing(ServerPlayer p_8535_) {
-         this.entity.stopSeenByPlayer(p_8535_);
-         p_8535_.connection.send(new ClientboundRemoveEntitiesPacket(this.entity.getId()));
-+        net.neoforged.neoforge.event.EventHooks.onStopEntityTracking(this.entity, p_8535_);
+-        this.entity.stopSeenByPlayer(p_8535_);
+-        p_8535_.connection.send(new ClientboundRemoveEntitiesPacket(this.entity.getId()));
++        var connection = p_8535_.connection;
++        var owner = (ca.spottedleaf.moonrise.patches.chunk_system.player.ChunkSystemServerPlayer)(Object)p_8535_;
++        var loader = owner.moonrise$getChunkLoader();
++        try {
++            this.entity.stopSeenByPlayer(p_8535_);
++        } finally {
++            if (connection.player == p_8535_ && p_8535_.connection == connection && p_8535_.level() == this.level
++                    && owner.moonrise$getChunkLoader() == loader) {
++                connection.send(new ClientboundRemoveEntitiesPacket(this.entity.getId()));
++            }
++            if (this.youer$opening != connection) {
++                net.neoforged.neoforge.event.EventHooks.onStopEntityTracking(this.entity, p_8535_);
++            }
++        }
      }
  
      public void addPairing(ServerPlayer p_8542_) {
@@ -176,9 +191,36 @@
 +        // A mod can discard this entity or move the viewer while contributing
 +        // spawn payloads. Register only immediately before delivering the bundle.
 +        if (pending && !tracker.youer$publishPair(p_8542_, connection)) return;
-         p_8542_.connection.send(new ClientboundBundlePacket(list));
-         this.entity.startSeenByPlayer(p_8542_);
-+        net.neoforged.neoforge.event.EventHooks.onStartEntityTracking(this.entity, p_8542_);
+-        p_8542_.connection.send(new ClientboundBundlePacket(list));
+-        this.entity.startSeenByPlayer(p_8542_);
++        if (pending) this.youer$opening = connection;
++        boolean started = false;
++        try {
++            connection.send(new ClientboundBundlePacket(list));
++            if (pending && !this.trackedPlayers.contains(connection)) return;
++            this.entity.startSeenByPlayer(p_8542_);
++            if (pending && !this.trackedPlayers.contains(connection)) return;
++            started = true;
++            net.neoforged.neoforge.event.EventHooks.onStartEntityTracking(this.entity, p_8542_);
++        } catch (RuntimeException | Error failure) {
++            if (pending && this.trackedPlayers.contains(connection)) {
++                try {
++                    tracker.removePlayer(p_8542_);
++                } catch (Throwable secondary) {
++                    if (failure != secondary) failure.addSuppressed(secondary);
++                }
++            }
++            throw failure;
++        } finally {
++            // Stop only after all Start listeners returned, even when a listener
++            // synchronously moved the viewer to a different world.
++            if (pending) {
++                this.youer$opening = null;
++                if (started && !this.trackedPlayers.contains(connection)) {
++                    net.neoforged.neoforge.event.EventHooks.onStopEntityTracking(this.entity, p_8542_);
++                }
++            }
++        }
      }
  
 -    public void sendPairingData(ServerPlayer p_289562_, Consumer<Packet<ClientGamePacketListener>> p_289563_) {

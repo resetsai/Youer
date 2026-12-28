@@ -363,7 +363,7 @@
          protected DistanceManager(Executor p_140459_, Executor p_140460_) {
              super(p_140459_, p_140460_);
          }
-@@ -1227,10 +_,127 @@
+@@ -1227,10 +_,132 @@
          final Entity entity;
          private final int range;
          SectionPos lastSectionPos;
@@ -455,11 +455,20 @@
 +                    && player.getBukkitEntity().canSee(this.entity.getBukkitEntity());
 +        }
 +
-+        private boolean youer$stillValid(ServerPlayer player, ServerPlayerConnection connection) {
++        private boolean youer$current(ServerPlayer player, ServerPlayerConnection connection) {
 +            return player.connection == connection && connection.getPlayer() == player
 +                    && !player.isRemoved() && player.level() == ChunkMap.this.level
-+                    && ChunkMap.this.isCurrentlyTracked(this) && this.entity.level() == ChunkMap.this.level
-+                    && this.youer$inRange(player);
++                    && ChunkMap.this.isCurrentlyTracked(this) && this.entity.level() == ChunkMap.this.level;
++        }
++
++        private boolean youer$stillValid(ServerPlayer player, ServerPlayerConnection connection) {
++            // broadcastToPlayer is overridable and can invalidate either participant.
++            return this.youer$inRange(player) && this.youer$current(player, connection);
++        }
++
++        public boolean youer$canResend(ServerPlayer player, ServerPlayerConnection connection) {
++            return this.seenBy.contains(connection) && this.youer$stillValid(player, connection)
++                    && this.seenBy.contains(connection);
 +        }
 +
 +        boolean youer$preparingFor(ServerEntity sender, ServerPlayerConnection connection) {
@@ -474,17 +483,13 @@
 +        private boolean youer$allowPairing(ServerPlayer player, ServerPlayerConnection connection) {
 +            if (this.youer$vetoed != null && this.youer$vetoed.contains(connection)) return false;
 +            if (io.papermc.paper.event.player.PlayerTrackEntityEvent.getHandlerList().getRegisteredListeners().length == 0) return true;
-+            if (this.youer$vetoed == null) this.youer$vetoed = new it.unimi.dsi.fastutil.objects.ReferenceOpenHashSet<>(2);
-+            // Keep pending and cancelled pairs out of seenBy. Retry only after they leave tracking range.
-+            this.youer$vetoed.add(connection);
-+            boolean cancelled = false;
-+            try {
-+                cancelled = !new io.papermc.paper.event.player.PlayerTrackEntityEvent(player.getBukkitEntity(),
-+                        this.entity.getBukkitEntity()).callEvent();
-+                return !cancelled && this.youer$stillValid(player, connection);
-+            } finally {
-+                if (!cancelled) this.youer$vetoed.remove(connection);
++            if (new io.papermc.paper.event.player.PlayerTrackEntityEvent(player.getBukkitEntity(),
++                    this.entity.getBukkitEntity()).callEvent()) return this.youer$stillValid(player, connection);
++            if (this.youer$current(player, connection)) {
++                if (this.youer$vetoed == null) this.youer$vetoed = new it.unimi.dsi.fastutil.objects.ReferenceOpenHashSet<>(2);
++                this.youer$vetoed.add(connection);
 +            }
++            return false;
 +        }
  
          public TrackedEntity(Entity p_140478_, int p_140479_, int p_140480_, boolean p_140481_) {
@@ -493,7 +498,39 @@
              this.entity = p_140478_;
              this.range = p_140479_;
              this.lastSectionPos = SectionPos.of(p_140478_);
-@@ -1273,17 +_,22 @@
+@@ -1262,28 +_,49 @@
+         public void broadcastRemoved() {
+-            for (ServerPlayerConnection serverplayerconnection : this.seenBy) {
+-                this.serverEntity.removePairing(serverplayerconnection.getPlayer());
++            if (!this.seenBy.isEmpty()) {
++                for (ServerPlayerConnection connection : this.seenBy.toArray(new ServerPlayerConnection[0])) {
++                    this.youer$unpair(connection.getPlayer(), connection);
++                }
+             }
+         }
+ 
++        private boolean youer$unpairing;
++
++        private void youer$unpair(ServerPlayer player, ServerPlayerConnection connection) {
++            if (!this.seenBy.remove(connection)) return;
++            // A nested showEntity must not race the old removal packet. The next
++            // nearby-player pass observes the final visibility after callbacks.
++            boolean previous = this.youer$unpairing;
++            this.youer$unpairing = true;
++            try {
++                this.serverEntity.removePairing(player);
++            } finally {
++                this.youer$unpairing = previous;
++            }
++        }
++
+         public void removePlayer(ServerPlayer p_140486_) {
+-            if (this.seenBy.remove(p_140486_.connection)) {
+-                this.serverEntity.removePairing(p_140486_);
+-            }
++            if (this.youer$vetoed != null) this.youer$vetoed.remove(p_140486_.connection);
++            this.youer$unpair(p_140486_, p_140486_.connection);
+         }
  
          public void updatePlayer(ServerPlayer p_140498_) {
              if (p_140498_ != this.entity) {
@@ -510,10 +547,11 @@
 -                    if (this.seenBy.add(p_140498_.connection)) {
 -                        this.serverEntity.addPairing(p_140498_);
 +                    var connection = p_140498_.connection;
-+                    if (this.youer$preparing == null && !this.seenBy.contains(connection)
-+                            && this.youer$allowPairing(p_140498_, connection)) {
++                    if (this.youer$preparing == null && !this.youer$unpairing && !this.seenBy.contains(connection)
++                            && this.youer$current(p_140498_, connection)) {
 +                        this.youer$preparing = connection;
 +                        try {
++                            if (!this.youer$allowPairing(p_140498_, connection)) return;
 +                            this.serverEntity.addPairing(p_140498_);
 +                            if (this.seenBy.contains(connection)) this.serverEntity.onPlayerAdd();
 +                        } catch (RuntimeException | Error failure) {
@@ -526,8 +564,7 @@
 -                } else if (this.seenBy.remove(p_140498_.connection)) {
 -                    this.serverEntity.removePairing(p_140498_);
 +                } else {
-+                    if (this.youer$vetoed != null) this.youer$vetoed.remove(p_140498_.connection);
-+                    if (this.seenBy.remove(p_140498_.connection)) this.serverEntity.removePairing(p_140498_);
++                    this.removePlayer(p_140498_);
 @@ -1295,15 +_,28 @@
              return ChunkMap.this.level.getServer().getScaledTrackingDistance(p_140484_);
          }

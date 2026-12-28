@@ -169,6 +169,7 @@ def boot(root, phase, port, releases, migrate=False):
         if events.count("COMMAND_DENY") != 1 or events.count("COMMAND_EDIT") != 1:
             errors.append("Unexpected teleport command callbacks")
         if (events.count("TRACKER_TRANSFER") != 2 or events.count("ABANDON_PAIR") != 2
+                or events.count("DISCARD_ON_START") != 2 or events.count("DISCARD_BEFORE_SEND") != 2
                 or "CHUNK_PROBE TRACKER_CLEAN" not in output):
             errors.append("Unexpected observer callbacks")
         if events.count("WATCH_TRANSFER") != 1 or "CHUNK_PROBE WATCH_CLEAN" not in output:

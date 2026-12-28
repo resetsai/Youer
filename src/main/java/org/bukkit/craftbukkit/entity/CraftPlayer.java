@@ -2102,20 +2102,13 @@ public class CraftPlayer extends CraftHumanEntity implements Player {
     }
 
     private void unregisterEntity(Entity other) {
-        // Paper end
+        // A tracking callback can show this player again, including a new tab entry.
+        if (other instanceof ServerPlayer target && target.sentListPacket) {
+            this.getHandle().connection.send(new ClientboundPlayerInfoRemovePacket(List.of(target.getUUID())));
+        }
         ChunkMap tracker = ((ServerLevel) this.getHandle().level()).getChunkSource().chunkMap;
         ChunkMap.TrackedEntity entry = tracker.entityMap.get(other.getId());
-        if (entry != null) {
-            entry.removePlayer(this.getHandle());
-        }
-
-        // Remove the hidden entity from this player user list, if they're on it
-        if (other instanceof ServerPlayer) {
-            ServerPlayer otherPlayer = (ServerPlayer) other;
-            if (otherPlayer.sentListPacket) {
-                this.getHandle().connection.send(new ClientboundPlayerInfoRemovePacket(List.of(otherPlayer.getUUID())));
-            }
-        }
+        if (entry != null && other.moonrise$getTrackedEntity() == entry) entry.removePlayer(this.getHandle());
     }
 
     void resetAndHideEntity(org.bukkit.entity.Entity entity) {

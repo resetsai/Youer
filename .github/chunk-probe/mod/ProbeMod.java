@@ -339,12 +339,44 @@ public final class ProbeMod {
                 invalid.addTag("probe-abandon-pair");
                 invalid.setNoGravity(true);
                 if (!probedLevel.addFreshEntity(invalid)) throw new AssertionError("Could not register pairing probe");
-                if (!moveObserver(player)) mark("FAIL tracker transfer");
+                var discarded = new net.minecraft.world.entity.decoration.ArmorStand(probedLevel, 139.75, -60.0, 138.5) {
+                    @Override public void startSeenByPlayer(net.minecraft.server.level.ServerPlayer viewer) {
+                        discard();
+                        mark("DISCARD_ON_START");
+                    }
+                };
+                discarded.addTag("probe-abandon-pair");
+                discarded.setNoGravity(true);
+                if (!probedLevel.addFreshEntity(discarded)) throw new AssertionError("Could not register discard probe");
+                var stale = new net.minecraft.world.entity.decoration.ArmorStand(probedLevel, 140.25, -60.0, 138.5) {
+                    boolean ready;
+                    @Override public void sendPairingData(net.minecraft.server.level.ServerPlayer viewer,
+                            java.util.function.Consumer<net.minecraft.network.protocol.common.custom.CustomPacketPayload> output) {
+                        ready = true;
+                    }
+                    @Override public boolean broadcastToPlayer(net.minecraft.server.level.ServerPlayer viewer) {
+                        if (ready) {
+                            discard();
+                            mark("DISCARD_BEFORE_SEND");
+                        }
+                        return true;
+                    }
+                };
+                stale.addTag("probe-abandon-pair");
+                stale.setNoGravity(true);
+                if (!probedLevel.addFreshEntity(stale)) throw new AssertionError("Could not register broadcast probe");
+                inStart = true;
+                try {
+                    if (!moveObserver(player)) mark("FAIL tracker transfer");
+                } finally {
+                    inStart = false;
+                }
             }
         });
         bus.addListener((net.neoforged.neoforge.event.entity.player.PlayerEvent.StopTracking event) -> {
             if (event.getTarget().getTags().contains("probe-abandon-pair")) mark("FAIL unpublished pairing event");
             if (!event.getTarget().getTags().contains("probe-tracker-switch")) return;
+            if (inStart) mark("FAIL StopTracking interrupted StartTracking");
             if (!tracking.remove(event.getEntity().getUUID())) mark("FAIL unmatched unpairing");
             if (++trackingStops % 3 == 0 && trackingStarts == trackingStops && tracking.isEmpty()) mark("TRACKER_TRANSFER");
         });
@@ -671,6 +703,7 @@ public final class ProbeMod {
     private final java.util.Map<Long, Boolean> watchers = new java.util.HashMap<>();
     private int sentCount, droppedCount;
     private final java.util.Set<java.util.UUID> tracking = new java.util.HashSet<>();
+    private boolean inStart;
     private int trackingStarts, trackingStops;
 
     private boolean moveObserver(net.minecraft.server.level.ServerPlayer player) {

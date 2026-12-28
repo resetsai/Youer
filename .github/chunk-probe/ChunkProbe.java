@@ -498,6 +498,16 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
     private final java.util.Set<org.bukkit.entity.Player> observers = new java.util.HashSet<>();
     private int trackerQuits;
     private ArmorStand nestedStand;
+    private final java.util.Set<org.bukkit.entity.Player> restoring = new java.util.HashSet<>();
+
+    @EventHandler public void untrack(io.papermc.paper.event.player.PlayerUntrackEntityEvent event) {
+        var player = event.getPlayer();
+        if (event.getEntity().equals(nestedStand) && restoring.remove(player)) {
+            require(!player.canSee(nestedStand) && !nestedStand.getTrackedBy().contains(player),
+                    "Untrack still exposed a hidden observer");
+            player.showEntity(this, nestedStand);
+        }
+    }
 
     private void beginTracking() {
         var stand = world.spawn(new Location(world, trackerQuits == 0 ? 146.5 : 142.5, -60, 138.5), ArmorStand.class,
@@ -515,10 +525,17 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
             }
             require(nestedStand != null && nestedStand.isValid() && nestedStand.getTrackedBy().equals(stand.getTrackedBy()),
                     "Nested spawn was not registered with remaining observers");
-            nestedStand.remove();
-            nestedStand = null;
-            stand.remove();
-            for (var player : observers) player.sendMessage("CHUNK_PROBE_TRACKER_DONE");
+            restoring.addAll(stand.getTrackedBy());
+            for (var player : stand.getTrackedBy()) player.hideEntity(this, nestedStand);
+            require(restoring.isEmpty(), "Missing untrack on hide");
+            later(3, () -> {
+                require(nestedStand.getTrackedBy().equals(stand.getTrackedBy()) && stand.getTrackedBy().size() == 2,
+                        "Nested show did not pair the original observers");
+                nestedStand.remove();
+                nestedStand = null;
+                stand.remove();
+                for (var player : observers) player.sendMessage("CHUNK_PROBE_TRACKER_DONE");
+            });
         });
     }
 

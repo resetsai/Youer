@@ -1051,7 +1051,7 @@ public abstract class CraftEntity implements org.bukkit.entity.Entity {
         }
 
         // Paper start - resend possibly desynced entity instead of add entity packet
-        for (final ServerPlayerConnection connection : entityTracker.seenBy) {
+        for (final ServerPlayerConnection connection : entityTracker.seenBy.toArray(new ServerPlayerConnection[0])) {
             this.getHandle().resendPossiblyDesyncedEntityData(connection.getPlayer());
         }
         // Paper end - resend possibly desynced entity instead of add entity packet
@@ -1069,7 +1069,10 @@ public abstract class CraftEntity implements org.bukkit.entity.Entity {
             return;
         }
 
-        player.connection.send(getHandle().getAddEntityPacket(entityTracker.serverEntity));
+        var connection = player.connection;
+        if (!entityTracker.youer$canResend(player, connection)) return;
+        var packet = getHandle().getAddEntityPacket(entityTracker.serverEntity);
+        if (entityTracker.youer$canResend(player, connection)) connection.send(packet);
     }
 
     private static PermissibleBase getPermissibleBase() {

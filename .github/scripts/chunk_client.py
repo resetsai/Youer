@@ -377,7 +377,8 @@ def tracking_transfer(port, target, same_slice=False):
         name = f"TrackCI{index + (3 if same_slice else 0)}"
         with session(port, name, uuid.uuid5(uuid.NAMESPACE_DNS, name), 3) as (_, send, receive):
             until = time.monotonic() + 40
-            actor = None
+            actor = nested = None
+            nested_order = []
             changed = removed = loaded = False
             while time.monotonic() < until:
                 kind, payload = receive()
@@ -391,7 +392,12 @@ def tracking_transfer(port, target, same_slice=False):
                     data.read(16)
                     read_int(data)
                     position = struct.unpack(">ddd", data.read(24))
-                    if position == (139.25, -60.0, 138.5):
+                    if position == (141.5, -60.0, 138.5):
+                        if nested is not None and nested != entity:
+                            raise AssertionError("Unexpected replacement of a tracked entity")
+                        nested = entity
+                        nested_order.append("add")
+                    if position in ((139.25, -60.0, 138.5), (140.25, -60.0, 138.5)):
                         raise AssertionError("Discarded entity sent before pairing was ready")
                     if position == (142.5 if same_slice else 146.5, -60.0, 138.5):
                         if actor is not None or not loaded or changed:
@@ -400,7 +406,10 @@ def tracking_transfer(port, target, same_slice=False):
                 elif kind == 0x42:
                     data = BytesIO(payload)
                     for _ in range(read_int(data)):
-                        if read_int(data) == actor:
+                        entity = read_int(data)
+                        if entity == nested:
+                            nested_order.append("remove")
+                        if entity == actor:
                             if removed:
                                 raise AssertionError(f"Duplicate unpairing for {name}")
                             removed = True
@@ -421,6 +430,8 @@ def tracking_transfer(port, target, same_slice=False):
                 elif kind == 0x6C and b"CHUNK_PROBE_TRACKER_DONE" in payload:
                     if actor is None or not (removed or changed):
                         raise AssertionError(f"Missing pairing or removal for {name}")
+                    if not changed and nested_order != ["add", "remove", "add", "remove"]:
+                        raise AssertionError(f"Stale removal after a nested show for {name}: {nested_order}")
                     return changed
             raise TimeoutError(f"Missing tracking barrier for {name}")
 
