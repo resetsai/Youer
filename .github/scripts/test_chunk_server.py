@@ -157,7 +157,7 @@ def boot(root, phase, port, releases, migrate=False):
             failures.append("WorldEdit failed to use the 1.21 native adapter")
     if phase == "write":
         required |= {"WATCH", "UNLIT", "CLOSED_LOADS", "REPAIR", "CANCEL", "NATIVE_LIGHT", "REPAIR_GAP", "DRAIN_REPAIRS", "EDITED", "LOGIN_DENY", "LOGIN_ALLOW", "PLAYER_DENY", "PLAYER_ALLOW", "PLAYER_CHANGED"}
-        required |= {"EDGE_SEEDED", "EDGE_VALUES", "COLD_PARTIAL", "LIGHT_ATTACH", "EMPTY_FORCE", "ACTIVATION_DISTANCE"}
+        required |= {"EDGE_SEEDED", "COLD_EMITTER_SEEDED", "EDGE_VALUES", "COLD_PARTIAL", "LIGHT_ATTACH", "EMPTY_FORCE", "ACTIVATION_DISTANCE"}
         if any(events.count(f"UNLOAD_REMOVAL_{i}") != 1 for i in range(2)):
             failures.append("Expected block entity removals at unload and shutdown")
         if events.count("COLD_EDIT") != 2 or events.count("COLD_SAVE") != 2:
@@ -166,7 +166,7 @@ def boot(root, phase, port, releases, migrate=False):
         required |= {"LOAD_STAGES", "COLD_RESTART", "DEFER_ENTITY_SAVE"}
         if events.count("DEFER_FULL_SAVE") != 3:
             failures.append("Expected three saves deferred until activation")
-        required |= {"READ", "DARK", "RELIT", "EDGE_RESTART"}
+        required |= {"READ", "DARK", "RELIT", "EDGE_RESTART", "COLD_EMITTER"}
     print(f"NeoForge {phase}: {events} missing={sorted(required.difference(events))}")
     # Only the two deliberately injected I/O errors on these exact coordinates are expected.
     errors = [line for line in output.splitlines() if "Failed to write chunk" in line or "Failed to read chunk" in line]

@@ -743,6 +743,11 @@ public final class ProbeMod {
 
     private boolean migrated;
     private void read(ChunkDataEvent.Load event) {
+        if (!WRITE && event.getLevel() == probedLevel && event.getChunk() instanceof LevelChunk source
+                && source.getPos().x == COLD_LIGHT_X && source.getPos().z == COLD_Z && coldLightSource == null) {
+            source.setLightCorrect(false);
+            coldLightSource = source;
+        }
         if (event.getLevel() == probedLevel && event.getChunk() instanceof LevelChunk chunk && cold(chunk.getPos())) {
             if (coldStage == 2 || !WRITE) deferredQuery(chunk);
             if (coldStage == 2) coldRead(chunk);
@@ -2174,6 +2179,62 @@ public final class ProbeMod {
         mark("LIGHT_COPIES");
     }
 
+    private static final int COLD_LIGHT_X = 252;
+    private volatile LevelChunk coldLightSource;
+
+    private void checkColdLight(ServerLevel level) {
+        final int x = COLD_LIGHT_X;
+        var lamp = coldLamp(x);
+        var engine = level.getChunkSource().getLightEngine();
+        if (WRITE) {
+            level.getChunk(x, COLD_Z);
+            level.getChunk(x + 1, COLD_Z);
+            level.setBlockAndUpdate(lamp, LAMP.get().defaultBlockState());
+            level.getAuxLightManager(lamp).setLightAt(lamp, 11);
+            engine.waitForPendingTasks(x, COLD_Z).orTimeout(10, java.util.concurrent.TimeUnit.SECONDS).join();
+            if (level.getBrightness(LightLayer.BLOCK, lamp.east()) != 10) throw new AssertionError("Cold lamp setup");
+            mark("COLD_EMITTER_SEEDED");
+            return;
+        }
+
+        // Load only the neighbour. The source supplies raw state and auxiliary
+        // emission for the lighting halo without acquiring a FULL ticket.
+        level.getChunk(x + 1, COLD_Z);
+        var holders = ((ca.spottedleaf.moonrise.patches.chunk_system.level.ChunkSystemServerLevel)(Object)level)
+                .moonrise$getChunkTaskScheduler().chunkHolderManager;
+        var holder = holders.getChunkHolder(x, COLD_Z);
+        var owner = coldLightSource;
+        if (holder == null || owner == null || owner.isLightCorrect() || holder.isFullChunkReady()
+                || holder.getChunkIfPresentUnchecked(ChunkStatus.LIGHT) != null
+                || !(holder.getChunkIfPresentUnchecked(ChunkStatus.EMPTY) instanceof net.minecraft.world.level.chunk.ImposterProtoChunk proxy)
+                || proxy.getWrapped() != owner) {
+            throw new AssertionError("Cold lamp unexpectedly promoted " + (holder == null ? null : holder.getLastChunkCompletion()));
+        }
+        var manager = level.getAuxLightManager(lamp);
+        int before = level.getBrightness(LightLayer.BLOCK, lamp.east());
+        if (manager != owner.getAuxLightManager(owner.getPos()) || manager.getLightAt(lamp) != 11 || before != 10) {
+            throw new AssertionError("Cold lamp input " + before);
+        }
+        for (int emission : new int[]{0, 6, 12, 0, 6}) {
+            manager.setLightAt(lamp, emission);
+            engine.waitForPendingTasks(x, COLD_Z).orTimeout(10, java.util.concurrent.TimeUnit.SECONDS).join();
+            int actual = level.getBrightness(LightLayer.BLOCK, lamp.east());
+            if (actual != Math.max(0, emission - 1) || holder.isFullChunkReady() || owner.isLightCorrect()) {
+                throw new AssertionError("Stale cold lamp " + emission + " -> " + actual + " " + holder.getLastChunkCompletion());
+            }
+        }
+        var tickets = holders.youer$getTicketsCopy(owner.getPos().toLong());
+        if (tickets != null && tickets.stream().anyMatch(t ->
+                t.getType() == ca.spottedleaf.moonrise.patches.starlight.light.StarLightInterface.CHUNK_WORK_TICKET)) {
+            throw new AssertionError("Cold light work ticket leaked");
+        }
+        if (level.getChunk(x, COLD_Z) != owner || !owner.isLightCorrect()
+                || level.getBrightness(LightLayer.BLOCK, lamp) != 6 || level.getBrightness(LightLayer.BLOCK, lamp.east()) != 5) {
+            throw new AssertionError("Cold light lost on promotion");
+        }
+        mark("COLD_EMITTER");
+    }
+
     private void checkLightSave(ServerLevel level) {
         checkLightCopies(level);
         if (WRITE) {
@@ -2517,6 +2578,7 @@ public final class ProbeMod {
             checkDetector();
             storage(level);
             coldFixtures(level);
+            checkColdLight(level);
             checkLightSave(level);
             checkFluids(level);
             checkEntityListeners(level);

@@ -44,6 +44,7 @@ public final class StarLightInterface {
     public static final int LIGHT_TICKET_LEVEL = ChunkLevel.byStatus(ChunkStatus.LIGHT);
     // ticket level = ChunkLevel.byStatus(FullChunkStatus.FULL) - input
     public static final int REGION_LIGHT_TICKET_LEVEL = ChunkLevel.byStatus(FullChunkStatus.FULL) - LIGHT_TICKET_LEVEL;
+    private static final int COLD_LIGHT_TICKET_LEVEL = ChunkLevel.byStatus(FullChunkStatus.FULL) - ChunkLevel.byStatus(ChunkStatus.INITIALIZE_LIGHT);
 
     /**
      * Can be {@code null}, indicating the light is all empty.
@@ -603,6 +604,7 @@ public final class StarLightInterface {
             protected volatile Throwable youer$failure;
             protected final Set<BlockPos> changedPositions = new HashSet<>();
             protected Boolean[] changedSectionSet;
+            protected ChunkAccess coldOwner;
             protected ShortOpenHashSet queuedEdgeChecksSky;
             protected ShortOpenHashSet queuedEdgeChecksBlock;
             protected List<BooleanSupplier> lightTasks;
@@ -684,6 +686,28 @@ public final class StarLightInterface {
                 }
             }
 
+            // An unlit disk owner cannot propagate incremental changes. Its block
+            // states and auxiliary sources can still illuminate a resident neighbour.
+            // Recompute only published block light in the existing radius-two task.
+            private void refreshColdEdges(final BlockStarLightEngine engine, final int x, final int z) {
+                ChunkAccess current = this.lightEngine.getAnyChunkNow(x, z);
+                if (current instanceof net.minecraft.world.level.chunk.ImposterProtoChunk proxy) current = proxy.getWrapped();
+                if (current != this.coldOwner) return;
+
+                final ChunkSystemLevel level = (ChunkSystemLevel)this.lightEngine.world;
+                final Set<ChunkPos> targets = new java.util.LinkedHashSet<>();
+                for (int dz = -1; dz <= 1; ++dz) {
+                    for (int dx = -1; dx <= 1; ++dx) {
+                        if ((dx | dz) == 0) continue;
+                        final ChunkAccess target = level.moonrise$getSpecificChunkIfLoaded(x + dx, z + dz, ChunkStatus.LIGHT);
+                        if (target == null || !target.isLightCorrect()) continue;
+                        target.setUnsaved(true);
+                        targets.add(target.getPos());
+                    }
+                }
+                if (!targets.isEmpty()) engine.relightChunks(this.lightEngine.getLightAccess(), targets, null, null);
+            }
+
             private void runLighting() {
                 if (this.lightTasks != null) {
                     for (final BooleanSupplier run : this.lightTasks) {
@@ -712,6 +736,10 @@ public final class StarLightInterface {
                         }
                         if (blockEngine != null && (!positions.isEmpty() || sectionChanges != null)) {
                             blockEngine.blocksChangedInChunk(this.lightEngine.getLightAccess(), chunkX, chunkZ, positions, sectionChanges);
+                        }
+
+                        if (blockEngine != null && this.coldOwner != null) {
+                            this.refreshColdEdges(blockEngine, chunkX, chunkZ);
                         }
 
                         if (skyEngine != null && this.queuedEdgeChecksSky != null) {
@@ -898,15 +926,20 @@ public final class StarLightInterface {
 
         @Override
         public ServerChunkTasks queueBlockChange(final BlockPos pos) {
-            return queueUpdate(CoordinateUtils.getChunkKey(pos), pos, 0, false);
+            return queueUpdate(CoordinateUtils.getChunkKey(pos), pos, 0, false, null);
+        }
+
+        public void queueColdChange(final ChunkAccess owner, final BlockPos pos) {
+            queueUpdate(CoordinateUtils.getChunkKey(owner.getPos()), pos, 0, false, owner);
         }
 
         @Override
         public ServerChunkTasks queueSectionChange(final SectionPos pos, final boolean newEmptyValue) {
-            return queueUpdate(CoordinateUtils.getChunkKey(pos), null, pos.getY(), newEmptyValue);
+            return queueUpdate(CoordinateUtils.getChunkKey(pos), null, pos.getY(), newEmptyValue, null);
         }
 
-        private ServerChunkTasks queueUpdate(final long key, final BlockPos block, final int section, final boolean empty) {
+        private ServerChunkTasks queueUpdate(final long key, final BlockPos block, final int section, final boolean empty,
+                                             final ChunkAccess coldOwner) {
             final ServerLevel level = (ServerLevel)this.lightInterface.world;
             final var source = level.getChunkSource();
             final var bridge = source.youerRequests;
@@ -919,6 +952,7 @@ public final class StarLightInterface {
                 final ServerChunkTasks task = this.chunkTasks.compute(key, (position, previous) -> {
                     final ServerChunkTasks current = previous == null || previous.running
                             ? new ServerChunkTasks(position, this.lightInterface, this) : previous;
+                    if (coldOwner != null) current.coldOwner = coldOwner;
                     if (block != null) current.addChangedPosition(block);
                     else current.setChangedSection(section, Boolean.valueOf(empty));
                     return current;
@@ -928,8 +962,11 @@ public final class StarLightInterface {
                     // Another update may already have joined the same task.
                     final Long id = Long.valueOf(this.workIds.getAndIncrement());
                     final ChunkPos pos = new ChunkPos(key);
-                    source.addRegionTicket(CHUNK_WORK_TICKET, pos, REGION_LIGHT_TICKET_LEVEL, id);
-                    task.queueOrRunTask(() -> source.removeRegionTicket(CHUNK_WORK_TICKET, pos, REGION_LIGHT_TICKET_LEVEL, id));
+                    // LIGHT and FULL have equal ticket levels. A halo-only change
+                    // must not activate a saved source or fire a chunk load event.
+                    final int radius = coldOwner == null ? REGION_LIGHT_TICKET_LEVEL : COLD_LIGHT_TICKET_LEVEL;
+                    source.addRegionTicket(CHUNK_WORK_TICKET, pos, radius, id);
+                    task.queueOrRunTask(() -> source.removeRegionTicket(CHUNK_WORK_TICKET, pos, radius, id));
                     task.schedule();
                 }
                 return task;
