@@ -1050,7 +1050,7 @@ public final class ChunkProbe extends JavaPlugin implements Listener {
         var key = new NamespacedKey(this, "worldedit");
         Chunk[] corners = new Chunk[4];
         for (int i = 0; i < 4; ++i) {
-            var chunk = world.getChunkAt(-33 + (i & 1), -33 + (i >> 1), write);
+            var chunk = world.getChunkAtAsync(-33 + (i & 1), -33 + (i >> 1), write, false).join();
             require(chunk != null && chunk.isLoaded(), "Missing WorldEdit chunk " + i);
             require(chunk.addPluginChunkTicket(this), "Cannot pin WorldEdit chunk " + i);
             if (write) chunk.getPersistentDataContainer().set(key, PersistentDataType.INTEGER, 41 + i);

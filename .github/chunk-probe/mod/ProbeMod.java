@@ -2383,7 +2383,10 @@ public final class ProbeMod {
             cow.setPos(player.getX() + 28.0D, player.getY(), player.getZ());
             level.getChunkAt(cow.blockPosition());
             if (cow.defaultActivationState) throw new AssertionError("Distance probe unconditionally active");
-            if (!level.addFreshEntity(cow)) throw new AssertionError("Cannot insert distance probe");
+            // The test server disables natural animal spawns. This cow is an explicit plugin fixture.
+            if (!level.addFreshEntity(cow, org.bukkit.event.entity.CreatureSpawnEvent.SpawnReason.CUSTOM)) {
+                throw new AssertionError("Cannot insert distance probe");
+            }
             cow.activatedTick = Integer.MIN_VALUE;
             org.spigotmc.ActivationRange.activateEntities(level);
             boolean active = cow.activatedTick == net.minecraft.server.MinecraftServer.currentTick;
