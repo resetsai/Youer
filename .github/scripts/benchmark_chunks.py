@@ -193,6 +193,8 @@ def profile(path, require_worker=True, stream=None):
                 categories[group + "_thread_local_caller"][" <- ".join(owners[:3]) or "truncated"] += 1
             if len(methods) >= 3:
                 categories[group + "_stack"][" <- ".join(methods[:3])] += 1
+            if group == "main" and any("ChunkEntitySlices$EntityCollectionBySection.getEntities" in m for m in methods[:3]):
+                categories["main_entity_predicate"][" <- ".join(methods[:10])] += 1
             categories[group + "_inclusive"].update(set(methods))
             if len(methods) > 1:
                 categories[group + "_caller"][methods[1] + " -> " + methods[0]] += 1

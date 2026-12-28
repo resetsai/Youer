@@ -2718,6 +2718,8 @@ public final class ProbeMod {
             checkLightSave(level);
             checkFluids(level);
             checkEntityListeners(level);
+            MultipartTest.verify(level);
+            mark("MULTIPART");
             level.setChunkForced(LATE_CHUNK.x, LATE_CHUNK.z, true);
             level.setChunkForced(LATE_CHUNK.x + 1, LATE_CHUNK.z, true);
             LevelChunk lateChunk = level.getChunk(LATE_CHUNK.x, LATE_CHUNK.z);

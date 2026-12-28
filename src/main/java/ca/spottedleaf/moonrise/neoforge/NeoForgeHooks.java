@@ -130,7 +130,9 @@ public final class NeoForgeHooks implements PlatformHooks {
     @Override
     public void addToGetEntities(final Level world, final Entity entity, final AABB boundingBox, final Predicate<? super Entity> predicate,
                                  final List<Entity> into) {
-        for (final PartEntity<?> part : world.getPartEntities()) {
+        final var parts = world.getPartEntities();
+        if (parts.isEmpty()) return;
+        for (final PartEntity<?> part : parts) {
             if (part != entity && part.getBoundingBox().intersects(boundingBox) && (predicate == null || predicate.test(part))) {
                 into.add(part);
             }
@@ -145,8 +147,10 @@ public final class NeoForgeHooks implements PlatformHooks {
             return;
         }
 
-        for (final PartEntity<?> part : world.getPartEntities()) {
-            final T casted = (T)entityTypeTest.tryCast(part);
+        final var parts = world.getPartEntities();
+        if (parts.isEmpty()) return;
+        for (final PartEntity<?> part : parts) {
+            final T casted = entityTypeTest == null ? (T)part : entityTypeTest.tryCast(part);
             if (casted != null && casted.getBoundingBox().intersects(boundingBox) && (predicate == null || predicate.test(casted))) {
                 into.add(casted);
                 if (into.size() >= maxCount) {

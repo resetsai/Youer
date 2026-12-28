@@ -98,7 +98,7 @@ abstract class LevelMixin implements ChunkSystemLevel, ChunkSystemEntityGetter, 
                 && net.minecraft.world.entity.decoration.ArmorStand.youer$isMinecartQuery(predicate)) {
             lookup.getEntities(net.minecraft.world.entity.vehicle.AbstractMinecart.class, entity, boundingBox, ret, predicate);
         } else {
-            lookup.getEntities(entity, boundingBox, ret, predicate);
+            lookup.getEntitiesWithoutDragonParts(entity, boundingBox, ret, predicate);
         }
 
         PlatformHooks.get().addToGetEntities((Level)(Object)this, entity, boundingBox, predicate, ret);
@@ -115,73 +115,35 @@ abstract class LevelMixin implements ChunkSystemLevel, ChunkSystemEntityGetter, 
                                                final AABB boundingBox, final Predicate<? super T> predicate,
                                                final List<? super T> into, final int maxCount) {
         this.getProfiler().incrementCounter("getEntities");
+        if (into.size() >= maxCount) return;
 
+        final var lookup = ((ChunkSystemLevel)this).moonrise$getEntityLookup();
+        final boolean limited = maxCount != Integer.MAX_VALUE;
         if (entityTypeTest instanceof EntityType<T> byType) {
-            if (maxCount != Integer.MAX_VALUE) {
-                ((ChunkSystemLevel)this).moonrise$getEntityLookup().getEntities(byType, boundingBox, into, predicate, maxCount);
-                PlatformHooks.get().addToGetEntities((Level)(Object)this, entityTypeTest, boundingBox, predicate, into, maxCount);
-                return;
-            } else {
-                ((ChunkSystemLevel)this).moonrise$getEntityLookup().getEntities(byType, boundingBox, into, predicate);
-                PlatformHooks.get().addToGetEntities((Level)(Object)this, entityTypeTest, boundingBox, predicate, into, maxCount);
-                return;
-            }
-        }
-
-        // The activation sweep already accepts every entity. Other type
-        // tests may still filter even with Entity.class as their base class.
-        final boolean all = org.spigotmc.ActivationRange.youer$isActivationQuery(entityTypeTest, predicate);
-        if (entityTypeTest == null || all) {
-            if (maxCount != Integer.MAX_VALUE) {
-                ((ChunkSystemLevel)this).moonrise$getEntityLookup().getEntities((Entity)null, boundingBox, (List)into, all ? null : (Predicate)predicate, maxCount);
-                PlatformHooks.get().addToGetEntities((Level)(Object)this, entityTypeTest, boundingBox, predicate, into, maxCount);
-                return;
-            } else {
-                ((ChunkSystemLevel)this).moonrise$getEntityLookup().getEntities((Entity)null, boundingBox, (List)into, all ? null : (Predicate)predicate);
-                PlatformHooks.get().addToGetEntities((Level)(Object)this, entityTypeTest, boundingBox, predicate, into, maxCount);
-                return;
-            }
-        }
-
-        final Class<? extends Entity> base = entityTypeTest.getBaseClass();
-
-        final Predicate<? super T> modifiedPredicate;
-        if (predicate == null) {
-            modifiedPredicate = (final T obj) -> {
-                return entityTypeTest.tryCast(obj) != null;
-            };
+            if (limited) lookup.getEntities(byType, boundingBox, into, predicate, maxCount);
+            else lookup.getEntities(byType, boundingBox, into, predicate);
         } else {
-            modifiedPredicate = (final Entity obj) -> {
+            // Parts belong to NeoForge's level-wide index. A part can be in
+            // this box even when its parent is many sections outside it.
+            final boolean all = org.spigotmc.ActivationRange.youer$isActivationQuery(entityTypeTest, predicate);
+            final Class<? extends Entity> base = all || entityTypeTest == null ? null : entityTypeTest.getBaseClass();
+            final Predicate<Entity> filter;
+            if (all) filter = null;
+            else if (entityTypeTest == null) filter = (Predicate)predicate;
+            else if (predicate == null) filter = obj -> entityTypeTest.tryCast(obj) != null;
+            else filter = obj -> {
                 final T casted = entityTypeTest.tryCast(obj);
-                if (casted == null) {
-                    return false;
-                }
-
-                return predicate.test(casted);
+                return casted != null && predicate.test(casted);
             };
-        }
-
-        if (base == null || base == Entity.class) {
-            if (maxCount != Integer.MAX_VALUE) {
-                ((ChunkSystemLevel)this).moonrise$getEntityLookup().getEntities((Entity)null, boundingBox, (List)into, (Predicate)modifiedPredicate, maxCount);
-                PlatformHooks.get().addToGetEntities((Level)(Object)this, entityTypeTest, boundingBox, predicate, into, maxCount);
-                return;
+            if (base == null || base == Entity.class) {
+                if (limited) lookup.getEntitiesWithoutDragonParts(null, boundingBox, (List)into, filter, maxCount);
+                else lookup.getEntitiesWithoutDragonParts(null, boundingBox, (List)into, filter);
             } else {
-                ((ChunkSystemLevel)this).moonrise$getEntityLookup().getEntities((Entity)null, boundingBox, (List)into, (Predicate)modifiedPredicate);
-                PlatformHooks.get().addToGetEntities((Level)(Object)this, entityTypeTest, boundingBox, predicate, into, maxCount);
-                return;
-            }
-        } else {
-            if (maxCount != Integer.MAX_VALUE) {
-                ((ChunkSystemLevel)this).moonrise$getEntityLookup().getEntities(base, null, boundingBox, (List)into, (Predicate)modifiedPredicate, maxCount);
-                PlatformHooks.get().addToGetEntities((Level)(Object)this, entityTypeTest, boundingBox, predicate, into, maxCount);
-                return;
-            } else {
-                ((ChunkSystemLevel)this).moonrise$getEntityLookup().getEntities(base, null, boundingBox, (List)into, (Predicate)modifiedPredicate);
-                PlatformHooks.get().addToGetEntities((Level)(Object)this, entityTypeTest, boundingBox, predicate, into, maxCount);
-                return;
+                if (limited) lookup.getEntities(base, null, boundingBox, (List)into, filter, maxCount);
+                else lookup.getEntities(base, null, boundingBox, (List)into, filter);
             }
         }
+        PlatformHooks.get().addToGetEntities((Level)(Object)this, entityTypeTest, boundingBox, predicate, into, maxCount);
     }
 
     /**
@@ -194,10 +156,10 @@ abstract class LevelMixin implements ChunkSystemLevel, ChunkSystemEntityGetter, 
         final List<T> ret = new ArrayList<>();
 
         ((ChunkSystemLevel)this).moonrise$getEntityLookup().getEntities(entityClass, null, boundingBox, ret, predicate);
-        // note: superclass would have entered the above method, so we do need this hook here
-        PlatformHooks.get().addToGetEntities(
-            (Level)(Object)this, EntityTypeTest.forClass(entityClass), boundingBox, predicate, ret, Integer.MAX_VALUE
-        );
+        final Level level = (Level)(Object)this;
+        if (!level.getPartEntities().isEmpty()) {
+            PlatformHooks.get().addToGetEntities(level, EntityTypeTest.forClass(entityClass), boundingBox, predicate, ret, Integer.MAX_VALUE);
+        }
 
         return ret;
     }
