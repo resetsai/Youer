@@ -31,7 +31,6 @@ import net.minecraft.CrashReportCategory;
 import net.minecraft.ReportedException;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ChunkLevel;
-import net.minecraft.server.level.ChunkMap;
 import net.minecraft.server.level.FullChunkStatus;
 import net.minecraft.server.level.GenerationChunkHolder;
 import net.minecraft.server.level.ServerLevel;
@@ -718,11 +717,8 @@ public final class ChunkTaskScheduler {
 
             allTasks.add(task);
 
-            final List<NewChunkHolder> chunkHolderNeighbours = new ArrayList<>(1);
-            chunkHolderNeighbours.add(chunkHolder);
-
             chunkHolder.setGenerationTarget(targetStatus);
-            chunkHolder.setGenerationTask(task, ChunkStatus.EMPTY, chunkHolderNeighbours);
+            chunkHolder.setGenerationTask(task, ChunkStatus.EMPTY, List.of(chunkHolder));
 
             return task;
         }
@@ -748,7 +744,6 @@ public final class ChunkTaskScheduler {
         boolean unGeneratedNeighbours = false;
 
         if (neighbourReadRadius > 0) {
-            final ChunkMap chunkMap = this.world.getChunkSource().chunkMap;
             for (final long pos : ParallelSearchRadiusIteration.getSearchIteration(neighbourReadRadius)) {
                 final int x = CoordinateUtils.getChunkX(pos);
                 final int z = CoordinateUtils.getChunkZ(pos);
@@ -769,16 +764,32 @@ public final class ChunkTaskScheduler {
             return null;
         }
 
-        // need to gather neighbours
-
-        final List<NewChunkHolder> chunkHolderNeighbours = new ArrayList<>((2 * neighbourReadRadius + 1) * (2 * neighbourReadRadius + 1));
-        final StaticCache2D<GenerationChunkHolder> neighbours = StaticCache2D
-                .create(chunkX, chunkZ, neighbourReadRadius, (final int nx, final int nz) -> {
-                    final NewChunkHolder holder = nx == chunkX && nz == chunkZ ? chunkHolder : this.chunkHolderManager.getChunkHolder(nx, nz);
-                    chunkHolderNeighbours.add(holder);
-
-                    return holder.vanillaChunkHolder;
-                });
+        final List<NewChunkHolder> chunkHolderNeighbours;
+        final StaticCache2D<GenerationChunkHolder> neighbours;
+        final int width = 2 * neighbourReadRadius + 1;
+        if (toStatus == ChunkStatus.LIGHT || toStatus == ChunkStatus.FULL) {
+            // Neither task consumes a generation cache. Keep every neighbour pin
+            // in the same x-major order as StaticCache2D for task completion.
+            neighbours = null;
+            if (neighbourReadRadius == 0) {
+                chunkHolderNeighbours = List.of(chunkHolder);
+            } else {
+                chunkHolderNeighbours = new ArrayList<>(width * width);
+                for (int dx = -neighbourReadRadius; dx <= neighbourReadRadius; ++dx) {
+                    for (int dz = -neighbourReadRadius; dz <= neighbourReadRadius; ++dz) {
+                        chunkHolderNeighbours.add((dx | dz) == 0 ? chunkHolder
+                                : this.chunkHolderManager.getChunkHolder(chunkX + dx, chunkZ + dz));
+                    }
+                }
+            }
+        } else {
+            chunkHolderNeighbours = new ArrayList<>(width * width);
+            neighbours = StaticCache2D.create(chunkX, chunkZ, neighbourReadRadius, (final int nx, final int nz) -> {
+                final NewChunkHolder holder = nx == chunkX && nz == chunkZ ? chunkHolder : this.chunkHolderManager.getChunkHolder(nx, nz);
+                chunkHolderNeighbours.add(holder);
+                return holder.vanillaChunkHolder;
+            });
+        }
 
         final ChunkProgressionTask task = this.createTask(
                 chunkX, chunkZ, chunk, chunkHolder, neighbours, toStatus,

@@ -259,7 +259,7 @@ public final class NewChunkHolder {
                 this.scheduler, this.world, this.chunkX, this.chunkZ, this.getEffectivePriority(Priority.NORMAL)
             );
             this.entityDataLoadTask.addCallback(this::completeEntityLoad);
-            this.entityDataLoadTaskWaiters = new ArrayList<>();
+            this.entityDataLoadTaskWaiters = new ArrayList<>(1);
         }
         this.entityDataLoadTaskWaiters.add(ret);
         if (this.entityDataLoadTask.schedule(true)) {
@@ -377,7 +377,7 @@ public final class NewChunkHolder {
                 this.scheduler, this.world, this.chunkX, this.chunkZ, this.getEffectivePriority(Priority.NORMAL)
             );
             this.poiDataLoadTask.addCallback(this::completePoiLoad);
-            this.poiDataLoadTaskWaiters = new ArrayList<>();
+            this.poiDataLoadTaskWaiters = new ArrayList<>(1);
         }
         this.poiDataLoadTaskWaiters.add(ret);
         if (this.poiDataLoadTask.schedule(true)) {
@@ -1418,12 +1418,11 @@ public final class NewChunkHolder {
         return this.requestedGenStatus;
     }
 
-    private final Reference2ObjectOpenHashMap<ChunkStatus, List<Consumer<ChunkAccess>>> statusWaiters = new Reference2ObjectOpenHashMap<>();
+    private Reference2ObjectOpenHashMap<ChunkStatus, List<Consumer<ChunkAccess>>> statusWaiters;
 
     void addStatusConsumer(final ChunkStatus status, final Consumer<ChunkAccess> consumer) {
-        this.statusWaiters.computeIfAbsent(status, (final ChunkStatus keyInMap) -> {
-            return new ArrayList<>(4);
-        }).add(consumer);
+        if (this.statusWaiters == null) this.statusWaiters = new Reference2ObjectOpenHashMap<>(2);
+        this.statusWaiters.computeIfAbsent(status, (final ChunkStatus ignored) -> new ArrayList<>(1)).add(consumer);
     }
 
     private void completeStatusConsumers(ChunkStatus status, final ChunkAccess chunk) {
@@ -1438,6 +1437,9 @@ public final class NewChunkHolder {
             }
         }
 
+        // Most neighbours have no explicit requests. Progress notifications above
+        // still run even when there are no waiters to complete or cancel.
+        if (this.statusWaiters == null) return;
         // need to tell future statuses to complete if cancelled
         do {
             this.completeStatusConsumers0(status, chunk);
@@ -1445,8 +1447,9 @@ public final class NewChunkHolder {
     }
 
     private void completeStatusConsumers0(final ChunkStatus status, final ChunkAccess chunk) {
-        final List<Consumer<ChunkAccess>> consumers;
-        consumers = this.statusWaiters.remove(status);
+        if (this.statusWaiters == null) return;
+        final List<Consumer<ChunkAccess>> consumers = this.statusWaiters.remove(status);
+        if (this.statusWaiters.isEmpty()) this.statusWaiters = null;
 
         if (consumers == null) {
             return;
@@ -1464,17 +1467,17 @@ public final class NewChunkHolder {
         }, Priority.HIGHEST);
     }
 
-    private final Reference2ObjectOpenHashMap<FullChunkStatus, List<Consumer<LevelChunk>>> fullStatusWaiters = new Reference2ObjectOpenHashMap<>();
+    private Reference2ObjectOpenHashMap<FullChunkStatus, List<Consumer<LevelChunk>>> fullStatusWaiters;
 
     void addFullStatusConsumer(final FullChunkStatus status, final Consumer<LevelChunk> consumer) {
-        this.fullStatusWaiters.computeIfAbsent(status, (final FullChunkStatus keyInMap) -> {
-            return new ArrayList<>(4);
-        }).add(consumer);
+        if (this.fullStatusWaiters == null) this.fullStatusWaiters = new Reference2ObjectOpenHashMap<>(1);
+        this.fullStatusWaiters.computeIfAbsent(status, (final FullChunkStatus ignored) -> new ArrayList<>(1)).add(consumer);
     }
 
     private void completeFullStatusConsumers(FullChunkStatus status, final LevelChunk chunk) {
-        final List<Consumer<LevelChunk>> consumers;
-        consumers = this.fullStatusWaiters.remove(status);
+        if (this.fullStatusWaiters == null) return;
+        final List<Consumer<LevelChunk>> consumers = this.fullStatusWaiters.remove(status);
+        if (this.fullStatusWaiters.isEmpty()) this.fullStatusWaiters = null;
 
         if (consumers == null) {
             return;
