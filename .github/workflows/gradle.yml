@@ -88,21 +88,6 @@ jobs:
         chmod +x ./gradlew
         ./gradlew setup
 
-    - name: Identify mismatched attribute patch context
-      if: failure()
-      run: |
-        python3 - <<'PY'
-        import pathlib, zipfile, zlib
-        for archive in pathlib.Path('projects').rglob('base-sources.jar'):
-            with zipfile.ZipFile(archive) as base:
-                for name in ('AttributeMap', 'AttributeInstance'):
-                    path = 'net/minecraft/world/entity/ai/attributes/' + name + '.java'
-                    if path not in base.namelist():
-                        continue
-                    lines = base.read(path).splitlines()
-                    print('LINES', name, 1, ''.join(f'{zlib.crc32(line):08x}' for line in lines))
-        PY
-
     - name: Build with Gradle Wrapper
       run: ./gradlew youerJar
 

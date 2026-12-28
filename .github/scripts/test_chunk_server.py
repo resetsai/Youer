@@ -389,6 +389,7 @@ spawn-animals=false
         write(root, "config/neoforge-server.toml", "advertiseDedicatedServerToLan = false\n")
         write(root, "youer-config/youer.yml",
               "youer:\n  lang: en_US\n  show_logo: false\n  check_update: false\n")
+        write(root, "youer-config/commands.yml", "worlds:\n  enable: true\n")
         write(root, "bukkit.yml", "settings:\n  allow-end: false\n")
         write(root, "spigot.yml", "world-settings:\n  default:\n    seed-mineshaft: 1919\n    seed-buriedtreasure: 4111\n")
         if args.legacy:
