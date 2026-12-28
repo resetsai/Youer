@@ -13,7 +13,6 @@ import it.unimi.dsi.fastutil.longs.Long2ObjectLinkedOpenHashMap;
 import java.util.concurrent.Executor;
 import java.util.function.Supplier;
 import net.minecraft.nbt.CompoundTag;
-import net.minecraft.nbt.StreamTagVisitor;
 import net.minecraft.server.level.ChunkGenerationTask;
 import net.minecraft.server.level.ChunkHolder;
 import net.minecraft.server.level.ChunkMap;
@@ -37,13 +36,11 @@ import net.minecraft.world.level.chunk.LightChunkGetter;
 import net.minecraft.world.level.chunk.status.ChunkStatus;
 import net.minecraft.world.level.chunk.status.ChunkStep;
 import net.minecraft.world.level.chunk.storage.ChunkStorage;
-import net.minecraft.world.level.chunk.storage.IOWorker;
 import net.minecraft.world.level.chunk.storage.RegionStorageInfo;
 import net.minecraft.world.level.entity.ChunkStatusUpdateListener;
 import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplateManager;
 import net.minecraft.world.level.storage.DimensionDataStorage;
 import net.minecraft.world.level.storage.LevelStorageSource;
-import org.jetbrains.annotations.Nullable;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Overwrite;
@@ -133,55 +130,6 @@ abstract class ChunkMapMixin extends ChunkStorage implements ChunkSystemChunkMap
         this.mainThreadMailbox = null;
         this.pendingGenerationTasks = null;
         this.unloadQueue = null;
-
-        // Dummy impl for mods that try to loadAsync directly
-        this.worker = new IOWorker(
-            // copied from super call
-            new RegionStorageInfo(arg2.getLevelId(), arg.dimension(), "chunk"), arg2.getDimensionPath(arg.dimension()).resolve("region"), bl
-        ) {
-            @Override
-            public boolean isOldChunkAround(final ChunkPos chunkPos, final int i) {
-                throw new UnsupportedOperationException();
-            }
-
-            @Override
-            public CompletableFuture<Void> store(final ChunkPos chunkPos, final @Nullable CompoundTag compoundTag) {
-                throw new UnsupportedOperationException();
-            }
-
-            @Override
-            public CompletableFuture<Optional<CompoundTag>> loadAsync(final ChunkPos chunkPos) {
-                final CompletableFuture<Optional<CompoundTag>> future = new CompletableFuture<>();
-                MoonriseRegionFileIO.loadDataAsync(ChunkMapMixin.this.level, chunkPos.x, chunkPos.z, MoonriseRegionFileIO.RegionFileType.CHUNK_DATA, (tag, throwable) -> {
-                    if (throwable != null) {
-                        future.completeExceptionally(throwable);
-                    } else {
-                        future.complete(Optional.ofNullable(tag));
-                    }
-                }, false);
-                return future;
-            }
-
-            @Override
-            public CompletableFuture<Void> synchronize(final boolean bl) {
-                throw new UnsupportedOperationException();
-            }
-
-            @Override
-            public CompletableFuture<Void> scanChunk(final ChunkPos chunkPos, final StreamTagVisitor streamTagVisitor) {
-                throw new UnsupportedOperationException();
-            }
-
-            @Override
-            public void close() throws IOException {
-                throw new UnsupportedOperationException();
-            }
-
-            @Override
-            public RegionStorageInfo storageInfo() {
-                throw new UnsupportedOperationException();
-            }
-        };
     }
 
     /**
@@ -529,11 +477,6 @@ abstract class ChunkMapMixin extends ChunkStorage implements ChunkSystemChunkMap
     public CompletableFuture<Void> write(final ChunkPos pos, final CompoundTag tag) {
         return MoonriseRegionFileIO.writeAsync(this.level, pos.x, pos.z, tag,
                 MoonriseRegionFileIO.RegionFileType.CHUNK_DATA);
-    }
-
-    @Override
-    public net.minecraft.world.level.chunk.storage.ChunkScanAccess chunkScanner() {
-        return (pos, visitor) -> this.read(pos).thenAccept(data -> data.ifPresent(tag -> tag.acceptAsRoot(visitor)));
     }
 
     @Override

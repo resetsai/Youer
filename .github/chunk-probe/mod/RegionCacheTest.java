@@ -1,6 +1,7 @@
 package ci.modprobe;
 
 import ca.spottedleaf.moonrise.patches.chunk_system.io.ChunkSystemRegionFileStorage;
+import ca.spottedleaf.moonrise.patches.chunk_system.io.MoonriseRegionFileIO;
 import ca.spottedleaf.moonrise.patches.chunk_system.io.MoonriseRegionFileIO.RegionDataController.WriteData;
 import io.papermc.paper.configuration.GlobalConfiguration;
 import java.io.IOException;
@@ -12,6 +13,7 @@ import java.util.concurrent.TimeUnit;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.chunk.storage.ChunkStorage;
 import net.minecraft.world.level.chunk.storage.RegionFileStorage;
 import net.minecraft.world.level.chunk.storage.RegionStorageInfo;
 
@@ -67,6 +69,53 @@ final class RegionCacheTest {
             throw new UncheckedIOException(failure);
         } finally {
             misc.regionFileCacheSize = previous;
+        }
+    }
+
+    static void workers(ServerLevel level, boolean write) {
+        var map = level.getChunkSource().chunkMap;
+        var worker = map.worker;
+        var controller = MoonriseRegionFileIO.getControllerFor(level, MoonriseRegionFileIO.RegionFileType.CHUNK_DATA);
+        if (worker.storage != controller.getCache() || worker != map.chunkScanner()
+                || worker.storageInfo() != map.storageInfo()) throw new AssertionError("Split terrain storage");
+
+        var first = new ChunkPos(-239, -177);
+        var second = new ChunkPos(first.x + 1, first.z);
+        try (var mod = new ChunkStorage(new RegionStorageInfo("probe", level.dimension(), "private"),
+                Path.of("probe-private"), level.getServer().getFixerUpper(), false)) {
+            if (mod.worker == null || mod.worker.storage == worker.storage || mod.chunkScanner() != mod.worker) {
+                throw new AssertionError("Missing or shared standalone storage");
+            }
+            if (write) {
+                if (worker.storage.read(first) != null || map.read(second).orTimeout(10, TimeUnit.SECONDS).join().isPresent()) {
+                    throw new AssertionError("Unexpected region");
+                }
+                var tag = value(7);
+                tag.putInt("xPos", first.x);
+                tag.putInt("zPos", first.z);
+                tag.putString("Status", "minecraft:empty");
+                var save = worker.store(first, tag);
+                tag.putInt("value", -1);
+                save.orTimeout(10, TimeUnit.SECONDS).join();
+                var other = tag.copy();
+                other.putInt("xPos", second.x);
+                other.putInt("value", 108);
+                map.write(second, other).orTimeout(10, TimeUnit.SECONDS).join();
+                worker.synchronize(true).orTimeout(10, TimeUnit.SECONDS).join();
+                mod.write(first, value(9)).orTimeout(10, TimeUnit.SECONDS).join();
+                mod.flushWorker();
+            }
+            var visitor = new net.minecraft.nbt.visitors.CollectFields(
+                    new net.minecraft.nbt.visitors.FieldSelector(net.minecraft.nbt.IntTag.TYPE, "value"));
+            worker.scanChunk(first, visitor).orTimeout(10, TimeUnit.SECONDS).join();
+            if (!(visitor.getResult() instanceof CompoundTag result) || result.getInt("value") != 107
+                    || worker.storage.read(first).getInt("value") != 107
+                    || worker.loadAsync(second).orTimeout(10, TimeUnit.SECONDS).join().orElseThrow().getInt("value") != 108
+                    || !value(9).equals(mod.read(first).orTimeout(10, TimeUnit.SECONDS).join().orElseThrow())) {
+                throw new AssertionError("Inconsistent worker data");
+            }
+        } catch (IOException failure) {
+            throw new UncheckedIOException(failure);
         }
     }
 
