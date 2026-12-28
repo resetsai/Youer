@@ -1,6 +1,5 @@
 package org.spigotmc;
 
-import ca.spottedleaf.moonrise.patches.chunk_system.level.entity.ChunkEntitySlices;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.world.entity.Entity;
@@ -94,7 +93,7 @@ public class ActivationRange
     private static final java.util.function.Predicate<Entity> ACCEPT_ALL = ignored -> true;
 
     public static boolean youer$isActivationQuery(Object type, Object predicate) {
-        return type == ALL_ENTITIES && (predicate == ACCEPT_ALL || predicate == ChunkEntitySlices.YOUER_NEEDS_ACTIVATION);
+        return type == ALL_ENTITIES && predicate == ACCEPT_ALL;
     }
 
     private static final ThreadLocal<ActivationPass> SCRATCH = ThreadLocal.withInitial(ActivationPass::new);
@@ -237,7 +236,6 @@ public class ActivationRange
             ranges[ActivationType.FLYING_MONSTER.ordinal()] = flyingActivationRange;
             ranges[ActivationType.VILLAGER.ordinal()] = villagerActivationRange;
 
-            AABB previous = null;
             for (Player player : world.players()) {
                 player.activatedTick = MinecraftServer.currentTick;
                 if (world.spigotConfig.ignoreSpectatorActivation && player.isSpectator()) continue;
@@ -250,12 +248,7 @@ public class ActivationRange
                         ? ca.spottedleaf.moonrise.common.util.ChunkSystem.getTickViewDistance(serverPlayer)
                         : world.spigotConfig.simulationDistance;
                 int radius = Math.min((simulation << 4) - 8, maxRange);
-                AABB query = pass.prepare(bounds, height, radius);
-                // Only revisit activation state early for overlapping player boxes.
-                // The normal activation check below still handles all other overlaps.
-                world.getEntities(ALL_ENTITIES, query, previous != null && previous.intersects(query)
-                        ? ChunkEntitySlices.YOUER_NEEDS_ACTIVATION : ACCEPT_ALL, entities);
-                previous = query;
+                world.getEntities(ALL_ENTITIES, pass.prepare(bounds, height, radius), ACCEPT_ALL, entities);
                 largest = Math.max(largest, entities.size());
                 boolean tickMarkers = world.paperConfig().entities.markers.tick;
                 for (int i = 0; i < entities.size(); ++i) {
