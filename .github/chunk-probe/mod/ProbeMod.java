@@ -692,6 +692,9 @@ public final class ProbeMod {
         var firstGate = engine.waitForPendingTasks(LATE_CHUNK.x, LATE_CHUNK.z);
         if (firstGate.isDone()) throw new AssertionError("Wait skipped first relight");
         savedWait.set(firstGate);
+        var sibling = engine.waitForPendingTasks(LATE_CHUNK.x, LATE_CHUNK.z);
+        var fromFirst = firstGate.thenRun(() -> sibling.orTimeout(5, java.util.concurrent.TimeUnit.SECONDS).join());
+        var fromSibling = sibling.thenRun(() -> firstGate.orTimeout(5, java.util.concurrent.TimeUnit.SECONDS).join());
         var queued = java.util.concurrent.CompletableFuture.supplyAsync(() ->
                 api.starlight$serverRelightChunks(java.util.List.of(beside), null, count -> {
                     if (level.getServer().isSameThread()) totals[1] = count;
@@ -700,11 +703,26 @@ public final class ProbeMod {
         if (queued != 1 || secondGate.isDone()) throw new AssertionError("Repair queue lost an overlapping request");
         secondGate.orTimeout(10, java.util.concurrent.TimeUnit.SECONDS).join();
         firstGate.orTimeout(5, java.util.concurrent.TimeUnit.SECONDS).join();
+        fromFirst.orTimeout(5, java.util.concurrent.TimeUnit.SECONDS).join();
+        fromSibling.orTimeout(5, java.util.concurrent.TimeUnit.SECONDS).join();
         if (!callbacks.equals(java.util.List.of(LATE_CHUNK, beside)) || totals[0] != 2 || totals[1] != 1
                 || level.getBrightness(LightLayer.BLOCK, LATE.east()) != 10
                 || ChunkSerializer.write(level, first).getInt("starlight.light_version") != 9) {
             throw new AssertionError("Bad relight completion " + callbacks + java.util.Arrays.toString(totals));
         }
+        // Neither the API result nor a publication handle may run the only
+        // continuation which can complete the other.
+        var repair = ChunkRelighter.run(level, java.util.List.of(beside), false);
+        var gate = engine.waitForPendingTasks(beside.x, beside.z);
+        if (gate.isDone()) throw new AssertionError("Skipped command repair");
+        var fromGate = gate.thenRun(() -> {
+            if (repair.orTimeout(5, java.util.concurrent.TimeUnit.SECONDS).join().chunks() != 1) {
+                throw new AssertionError("Command result from a publication callback");
+            }
+        });
+        var fromResult = repair.thenRun(() -> gate.orTimeout(5, java.util.concurrent.TimeUnit.SECONDS).join());
+        fromResult.orTimeout(8, java.util.concurrent.TimeUnit.SECONDS).join();
+        fromGate.orTimeout(8, java.util.concurrent.TimeUnit.SECONDS).join();
         mark("NATIVE_LIGHT");
     }
 

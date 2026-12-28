@@ -35,7 +35,8 @@ public final class ChunkRelighter {
     private final boolean allowProto;
     private final Long ticket = ChunkTaskScheduler.getNextChunkRelightId();
     private final CompletableFuture<Result> completion = MoonriseBridge.future();
-    private final CompletableFuture<Void> publication = MoonriseBridge.future();
+    // Populated only by explicit waiters while linked under the bridge monitor.
+    private ArrayList<CompletableFuture<Void>> waiters;
     private final Iterator<LinkedHashSet<ChunkPos>> groups;
     private final LongOpenHashSet targets;
     private final ArrayList<Held> held = new ArrayList<>(64);
@@ -114,11 +115,34 @@ public final class ChunkRelighter {
         // A mod may wait on an earlier handle from inside its own callback.
         // World close must also reject every waiter before releasing any pins.
         var waiter = bridge.<Void>track();
-        publication.whenComplete((ignored, failure) -> {
-            if (failure == null) waiter.complete(null);
-            else waiter.completeExceptionally(failure);
-        });
+        if (!waiter.isDone()) {
+            if (waiters == null) waiters = new ArrayList<>(2);
+            waiters.add(waiter);
+        }
         return waiter;
+    }
+
+    private static void signal(CompletableFuture<Void> waiter, Throwable failure) {
+        if (failure == null) waiter.complete(null);
+        else waiter.completeExceptionally(failure);
+    }
+
+    private void publishWaiters(Throwable failure) {
+        if (waiters == null) return;
+        // A command waiter may synchronously join the command result and vice
+        // versa. Complete them independently, as for normal light tasks. Native
+        // position callbacks must see all of their publication handles ready.
+        // Sibling waiters can also join each other, so expose them independently
+        // before completing the first one inline. CompletableFuture elects a
+        // single completing thread even if a worker has already won.
+        for (int i = allowProto ? 1 : 0; i < waiters.size(); ++i) {
+            var waiter = waiters.get(i);
+            if (!waiter.isDone()) CompletableFuture.runAsync(() -> signal(waiter, failure));
+        }
+        if (allowProto) {
+            for (var waiter : waiters) if (!waiter.isDone()) signal(waiter, failure);
+        }
+        waiters = null;
     }
 
     private void scheduleStart() {
@@ -143,8 +167,7 @@ public final class ChunkRelighter {
         // synchronously on another repair. Never run callbacks under a radius.
         var successor = bridge.removeRepair(this);
         if (successor != null) successor.scheduleStart();
-        if (failure == null) publication.complete(null);
-        else publication.completeExceptionally(failure);
+        publishWaiters(failure);
         if (callback != null) {
             for (ChunkPos pos : published) {
                 try {
