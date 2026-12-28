@@ -55,9 +55,9 @@ jobs:
       id: select
       env:
         SUITE: >-
-          ${{ (github.event_name == 'push' && github.event.before == '83f6431e5db8ebb3990f4de97ef96de77f129963' && contains(github.event.head_commit.message, 'Verify-Server: ephemeral')) && 'integration' || inputs.suite || 'build' }}
+          ${{ (github.event_name == 'push' && github.event.before == 'c175f599e66c5d9f9db3cec1c307ffbb56847343' && contains(github.event.head_commit.message, 'Verify-Server: ephemeral')) && 'integration' || inputs.suite || 'build' }}
         ACCEPT_EULA: >-
-          ${{ (github.event_name == 'push' && github.event.before == '83f6431e5db8ebb3990f4de97ef96de77f129963' && contains(github.event.head_commit.message, 'Verify-Server: ephemeral')) || inputs.accept_eula }}
+          ${{ (github.event_name == 'push' && github.event.before == 'c175f599e66c5d9f9db3cec1c307ffbb56847343' && contains(github.event.head_commit.message, 'Verify-Server: ephemeral')) || inputs.accept_eula }}
       run: |
         python3 - <<'PY'
         import json
@@ -76,7 +76,7 @@ jobs:
                   "acceptance": acceptance + speed}
         selected = groups.get(suite, [suite])
         if suite == "integration" and os.environ["GITHUB_EVENT_NAME"] == "push":
-            selected = ["compatibility","terrain","biomes","pair-read"]
+            selected = ["compatibility","terrain","biomes","pair-generation"]
         jobs = [dict(suite=name,
                      original=name in {"compatibility", "benchmark", "players", "terrain", "biomes",
                                        "players-reverse", "benchmark-reverse", "paired-neo", "paired-players"},
@@ -89,6 +89,7 @@ jobs:
     - uses: actions/checkout@v6
       with:
         persist-credentials: false
+        fetch-depth: 2
     - name: Check Python test and benchmark entry points
       run: |
         python3 -m py_compile .github/scripts/*.py
@@ -107,6 +108,19 @@ jobs:
         java -cp "$RUNNER_TEMP" AquiferCheck
         javac -d "$RUNNER_TEMP" src/main/java/com/mohistmc/youer/chunk/PaletteCounts.java .github/chunk-probe/PaletteCountsCheck.java
         java -cp "$RUNNER_TEMP" PaletteCountsCheck
+
+    - name: Compare both aquifer loops under the same JVM and checks
+      if: github.event_name == 'push' && github.event.before == 'c175f599e66c5d9f9db3cec1c307ffbb56847343'
+      run: |
+        mkdir -p "$RUNNER_TEMP/previous"
+        git show c175f599e66c5d9f9db3cec1c307ffbb56847343:src/main/java/com/mohistmc/youer/chunk/AquiferSearch.java > "$RUNNER_TEMP/previous/AquiferSearch.java"
+        javac -d "$RUNNER_TEMP/previous" "$RUNNER_TEMP/previous/AquiferSearch.java" .github/chunk-probe/AquiferCheck.java
+        for variant in previous candidate candidate previous candidate previous previous candidate; do
+          classes="$RUNNER_TEMP"
+          if [[ "$variant" = previous ]]; then classes="$RUNNER_TEMP/previous"; fi
+          echo "AQUIFER VARIANT $variant"
+          java -cp "$classes" AquiferCheck
+        done
 
     - name: Setup Gradle
       run: |
@@ -374,22 +388,22 @@ jobs:
           --youer projects/youer/build/libs/*-server.jar --fixtures projects/youer/build/benchmark \
           --baseline "$RUNNER_TEMP/$BASELINE" --pairs 8
 
-    - name: Fetch pinned Youer control 7d6ae390
-      if: matrix.suite == 'pair-read'
+    - name: Fetch pinned Youer control c175f599
+      if: matrix.suite == 'pair-generation'
       uses: actions/download-artifact@v5
       with:
         name: Youer-1.21.1-server
         github-token: ${{ github.token }}
-        run-id: 52327623500
+        run-id: 52332060411
         path: ${{ runner.temp }}/control
 
-    - name: Compare read on alternating JVMs
-      if: matrix.suite == 'pair-read'
+    - name: Compare generation on alternating JVMs
+      if: matrix.suite == 'pair-generation'
       env:
-        CONTROL_SHA: 7d6ae390f5303c0792313be566994bf56c420423
+        CONTROL_SHA: c175f599e66c5d9f9db3cec1c307ffbb56847343
       timeout-minutes: 115
       run: |
-        python3 -u .github/scripts/benchmark_chunks.py --drivers bukkit --servers youer --support --direct --resident --side 10 --rounds 7 --accept-eula \
+        python3 -u .github/scripts/benchmark_chunks.py --drivers neo --servers youer --support --generation --side 10 --rounds 7 --accept-eula \
           --youer projects/youer/build/libs/*-server.jar --fixtures projects/youer/build/benchmark \
           --control "$RUNNER_TEMP/control" --pairs 6
 

@@ -48,6 +48,11 @@ public final class AquiferCheck {
             int x = random.nextInt(-1874999, 1874999) * 16;
             int y = (n < 2 ? (n == 0 ? -170 : 169) : random.nextInt(-5, 27)) * 12;
             int z = random.nextInt(-1874999, 1874999) * 16;
+            // Exercise the packed Y seam at both limits of the playable X/Z range.
+            if (n < 2) {
+                x = n == 0 ? -29_999_984 : 29_999_952;
+                z = n == 0 ? 29_999_952 : -29_999_984;
+            }
             fill(random, x, y, z, false);
             for (int i = 0; i < 3072; ++i) {
                 int px = x + 5 + (i & 15), py = y - 1 + (i >>> 8), pz = z + 5 + (i >>> 4 & 15);

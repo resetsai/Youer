@@ -1,12 +1,12 @@
 package com.mohistmc.youer.chunk;
 
 /**
- * Scratch space for a single NoiseBasedAquifer. Coordinates are decoded only
- * when the sampling cell changes. Vanilla visits 2 x 3 x 2 candidate centres.
+ * Scratch space for a single NoiseBasedAquifer. Vanilla visits 2 x 3 x 2
+ * candidate centres shared by all block positions within a grid cell.
  */
 public final class AquiferSearch {
     private final long[] centres = new long[12];
-    private final int[] coordinates = new int[36];
+    private final int[] coefficients = new int[48];
     private final int[] ranked = new int[3];
 
     private int gridX, gridY, gridZ;
@@ -55,34 +55,37 @@ public final class AquiferSearch {
 
     public void set(int index, long position, int x, int y, int z) {
         centres[index] = position;
-        int offset = index * 3;
-        coordinates[offset] = x;
-        coordinates[offset + 1] = y;
-        coordinates[offset + 2] = z;
+        // Expand |p - c|^2 into |p|^2 + |c|^2 - 2 p.c. Only the point p
+        // changes within a cell. Pack the tie bits into the constant term,
+        // preferring later centres when squared distances match.
+        int offset = index << 2;
+        coefficients[offset] = ((x * x + y * y + z * z) << 4) | (15 - index);
+        coefficients[offset + 1] = -32 * x;
+        coefficients[offset + 2] = -32 * y;
+        coefficients[offset + 3] = -32 * z;
     }
 
-    private static int key(int[] points, int index, int x, int y, int z) {
-        int offset = index * 3;
-        int dx = points[offset] - x;
-        int dy = points[offset + 1] - y;
-        int dz = points[offset + 2] - z;
-        // The entire packed Y range still leaves room for four tie-breaking
-        // bits. Smaller keys win, with later centres winning equal distances.
-        return ((dx * dx + dy * dy + dz * dz) << 4) | (15 - index);
+    private static int key(int[] terms, int index, int x, int y, int z, int norm) {
+        int offset = index << 2;
+        // Java int arithmetic wraps identically on both sides of the expansion.
+        // Compare only the final key, which fits even across the packed Y seam.
+        return (norm + terms[offset] + x * terms[offset + 1])
+                + (y * terms[offset + 2] + z * terms[offset + 3]);
     }
 
     public void locate(int x, int y, int z) {
         int first = Integer.MAX_VALUE;
         int second = Integer.MAX_VALUE;
         int third = Integer.MAX_VALUE;
-        final int[] points = coordinates;
+        final int[] points = coefficients;
+        final int norm = (x * x + y * y + z * z) << 4;
         for (int i = 0; i < 12; i += 4) {
             // Form two sorted pairs, then discard their largest element.
             // Distance calculations and pair comparisons are independent.
-            int a = key(points, i, x, y, z);
-            int b = key(points, i + 1, x, y, z);
-            int c = key(points, i + 2, x, y, z);
-            int d = key(points, i + 3, x, y, z);
+            int a = key(points, i, x, y, z, norm);
+            int b = key(points, i + 1, x, y, z, norm);
+            int c = key(points, i + 2, x, y, z, norm);
+            int d = key(points, i + 3, x, y, z, norm);
             int ab = Math.min(a, b), cd = Math.min(c, d);
             int low = Math.min(ab, cd);
             int middleA = Math.max(ab, cd);
