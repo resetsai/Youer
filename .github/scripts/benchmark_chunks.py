@@ -148,6 +148,11 @@ def profile(path, require_worker=True):
             group = "main" if thread == "Server thread" else "worker" if "Worker" in thread else "other"
             methods = list(map(name, frames))
             categories[group + "_leaf"][methods[0]] += 1
+            if methods[0].startswith(("java.lang.ThreadLocal", "java.lang.InheritableThreadLocal")):
+                owners = [m for m in methods if not m.startswith(("java.lang.ThreadLocal", "java.lang.InheritableThreadLocal"))]
+                categories[group + "_thread_local_caller"][" <- ".join(owners[:3]) or "truncated"] += 1
+            if len(methods) >= 3:
+                categories[group + "_stack"][" <- ".join(methods[:3])] += 1
             categories[group + "_inclusive"].update(set(methods))
             if len(methods) > 1:
                 categories[group + "_caller"][methods[1] + " -> " + methods[0]] += 1
