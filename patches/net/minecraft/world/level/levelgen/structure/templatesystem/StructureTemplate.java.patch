@@ -29,7 +29,7 @@
      public Vec3i getSize() {
          return this.size;
      }
-@@ -219,12 +_,18 @@
+@@ -219,12 +_,25 @@
          return transform(p_74565_, p_74564_.getMirror(), p_74564_.getRotation(), p_74564_.getRotationPivot());
      }
  
@@ -43,7 +43,14 @@
          if (this.palettes.isEmpty()) {
              return false;
          } else {
-+            p_230329_ = StructureTemplateMixinFix.init(p_230329_);
++            // Template placement already handles shape updates, fluid propagation and NBT.
++            // Keep the wrapper for entity hooks, with one block transform per template entry.
++            ServerLevelAccessor entityAccess = p_230329_;
++            org.bukkit.craftbukkit.util.CraftStructureTransformer blockTransformer = null;
++            if (p_230329_ instanceof org.bukkit.craftbukkit.util.TransformerGeneratorAccess access) {
++                if (access.canTransformBlocks()) blockTransformer = access.getStructureTransformer();
++                p_230329_ = access.getHandle();
++            }
 +
              List<StructureTemplate.StructureBlockInfo> list = p_230332_.getRandomPalette(this.palettes, p_230330_).blocks();
              if ((!list.isEmpty() || !p_230332_.isIgnoreEntities() && !this.entityInfoList.isEmpty())
@@ -57,8 +64,13 @@
                  )) {
                      BlockPos blockpos = structuretemplate$structureblockinfo.pos;
                      if (boundingbox == null || boundingbox.isInside(blockpos)) {
-@@ -250,10 +_,18 @@
+@@ -250,10 +_,19 @@
                          BlockState blockstate = structuretemplate$structureblockinfo.state.mirror(p_230332_.getMirror()).rotate(p_230332_.getRotation());
++                        if (blockTransformer != null) {
++                            structuretemplate$structureblockinfo = StructureTemplateMixinFix.transformBlock(
++                                blockTransformer, p_230329_, structuretemplate$structureblockinfo, blockpos, blockstate, p_230333_);
++                            blockstate = structuretemplate$structureblockinfo.state;
++                        }
                          if (structuretemplate$structureblockinfo.nbt != null) {
                              BlockEntity blockentity = p_230329_.getBlockEntity(blockpos);
 -                            Clearable.tryClear(blockentity);
@@ -70,10 +82,6 @@
                              p_230329_.setBlock(blockpos, Blocks.BARRIER.defaultBlockState(), 20);
                          }
  
-+                        structuretemplate$structureblockinfo = StructureTemplateMixinFix.transformBlock(p_230329_, structuretemplate$structureblockinfo, blockpos, blockstate, p_230333_);
-+                        if (StructureTemplateMixinFix.hasBlockStateAtomicReference()) {
-+                            blockstate = StructureTemplateMixinFix.getBlockStateAtomicReference();
-+                        }
                          if (p_230329_.setBlock(blockpos, blockstate, p_230334_)) {
                              i = Math.min(i, blockpos.getX());
                              j = Math.min(j, blockpos.getY());
@@ -82,7 +90,7 @@
                                  BlockEntity blockentity1 = p_230329_.getBlockEntity(blockpos);
                                  if (blockentity1 != null) {
 -                                    if (blockentity1 instanceof RandomizableContainer) {
-+                                    if (StructureTemplateMixinFix.structureTransformer() && blockentity1 instanceof RandomizableContainer) {
++                                    if (blockTransformer == null && blockentity1 instanceof RandomizableContainer) {
                                          structuretemplate$structureblockinfo.nbt.putLong("LootTableSeed", p_230333_.nextLong());
                                      }
  
@@ -111,7 +119,7 @@
 -                        boundingbox,
 -                        p_230332_.shouldFinalizeEntities()
 -                    );
-+                    this.addEntitiesToWorld(p_230329_, p_230330_, p_230332_);
++                    this.addEntitiesToWorld(entityAccess, p_230330_, p_230332_);
                  }
  
                  return true;

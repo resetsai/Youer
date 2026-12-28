@@ -86,7 +86,7 @@
 +                // The region contains the current state, the entity may still cache the dry one.
 +                var placed = worldAccess.getBlockState(position);
 +                var state = CraftBlockStates.getBlockState(worldAccess, position, placed, tileEntityLootable.saveWithFullMetadata(worldAccess.registryAccess()));
-+                access.setCraftBlock(position, (CraftBlockState) state, 3);
++                access.transformLootTable(position, (CraftBlockState) state, tileEntityLootable);
 +            }
 +        }
 +    }

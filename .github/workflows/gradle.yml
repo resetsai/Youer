@@ -165,28 +165,6 @@ jobs:
         mkdir -p "$RUNNER_TEMP/fixed"
         cp projects/youer/build/libs/*-server.jar "$RUNNER_TEMP/fixed/"
 
-    - name: Fetch the verified generation baseline
-      if: >-
-        github.event_name == 'push' && contains(github.event.head_commit.message, 'Generation-Pair: ephemeral')
-      uses: actions/download-artifact@v5
-      with:
-        name: Youer-1.21.1-server
-        github-token: ${{ github.token }}
-        run-id: 52219042805
-        path: ${{ runner.temp }}/control
-
-    - name: Measure terrain generation in alternating JVM order
-      if: >-
-        github.event_name == 'push' && contains(github.event.head_commit.message, 'Generation-Pair: ephemeral')
-      env:
-        CONTROL_SHA: 8eaa6d732d81046df80e4fcdcfeb98a8a2dd2fa3
-      timeout-minutes: 65
-      run: |
-        ./gradlew --no-configuration-cache -I .github/chunk-probe/probe.gradle :youer:chunkBenchmarkJar
-        python3 -u .github/scripts/benchmark_chunks.py --accept-eula \
-          --youer projects/youer/build/libs/*-server.jar --fixtures projects/youer/build/benchmark \
-          --control "$RUNNER_TEMP/control" --pairs 4 --drivers neo --servers youer --support --generation --side 10 --rounds 7
-
     - name: Compare sustained Bukkit reads on the same runner
       if: >-
         inputs.stream || (github.event_name == 'push' && contains(github.event.head_commit.message, 'Stream-Server: ephemeral'))

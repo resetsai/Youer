@@ -68,6 +68,22 @@ public class TransformerGeneratorAccess extends DelegatedGeneratorAccess {
         if (this.structureTransformer != null) {
             craftBlockState = this.structureTransformer.transformCraftState(craftBlockState);
         }
+        return this.setTransformedBlock(position, craftBlockState, i, j);
+    }
+
+    public void transformLootTable(BlockPos position, CraftBlockState proposed, BlockEntity owner) {
+        CraftBlockState result = this.structureTransformer.transformCraftState(proposed);
+        // A data marker normally changes only the block entity. Replacing the same waterlogged
+        // block here would enqueue its post-processing a second time.
+        if (result instanceof CraftBlockEntityState<?> entity && this.getBlockState(position) == result.getHandle()
+                && this.getBlockEntity(position) == owner) {
+            owner.loadWithComponents(entity.getSnapshotNBT(), this.registryAccess());
+        } else {
+            this.setTransformedBlock(position, result, 3, 512);
+        }
+    }
+
+    private boolean setTransformedBlock(BlockPos position, CraftBlockState craftBlockState, int i, int j) {
         // This code is based on the method 'net.minecraft.world.level.levelgen.structure.StructurePiece#placeBlock'
         // It ensures that any kind of block is updated correctly upon placing it
         BlockState iblockdata = craftBlockState.getHandle();
