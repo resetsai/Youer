@@ -158,7 +158,7 @@
 -        return palettedcontainerro$packeddata;
      }
  
-@@ -293,6 +_,31 @@
+@@ -293,6 +_,18 @@
      public void count(PalettedContainer.CountConsumer<T> p_63100_) {
          if (this.data.palette.getSize() == 1) {
              p_63100_.accept(this.data.palette.valueFor(0), this.data.storage.getSize());
@@ -168,20 +168,7 @@
 +            if (bits > 0 && bits <= 8 && current.storage instanceof SimpleBitStorage storage) {
 +                // A section uses at most 256 local ids. Count them directly, including
 +                // short final words. Keep the sparse map for the global registry.
-+                int[] counts = new int[1 << bits];
-+                int remaining = storage.getSize();
-+                int perWord = 64 / bits;
-+                int mask = counts.length - 1;
-+                for (long word : storage.getRaw()) {
-+                    int entries = Math.min(remaining, perWord);
-+                    remaining -= entries;
-+                    while (word != 0L && entries > 0) {
-+                        ++counts[(int)word & mask];
-+                        word >>>= bits;
-+                        --entries;
-+                    }
-+                    counts[0] += entries;
-+                }
++                int[] counts = com.mohistmc.youer.chunk.PaletteCounts.count(storage.getRaw(), bits, storage.getSize());
 +                for (int id = 0; id < counts.length; ++id) {
 +                    int count = counts[id];
 +                    if (count != 0) p_63100_.accept(current.palette.valueFor(id), count);
