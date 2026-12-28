@@ -820,8 +820,9 @@ public class EventHooks {
     }
 
     public static void fireChunkTicketLevelUpdated(ServerLevel level, long chunkPos, int oldTicketLevel, int newTicketLevel, @Nullable ChunkHolder chunkHolder) {
-        if (oldTicketLevel != newTicketLevel)
+        if (oldTicketLevel != newTicketLevel && NeoForge.youer$hasChunkTicketListeners()) {
             NeoForge.EVENT_BUS.post(new ChunkTicketLevelUpdatedEvent(level, chunkPos, oldTicketLevel, newTicketLevel, chunkHolder));
+        }
     }
 
     public static void fireChunkWatch(ServerPlayer entity, LevelChunk chunk, ServerLevel level) {

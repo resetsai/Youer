@@ -9,6 +9,7 @@ import net.neoforged.bus.api.BusBuilder;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.fml.event.IModBusEvent;
 import net.neoforged.neoforge.event.entity.living.LivingBreatheEvent;
+import net.neoforged.neoforge.event.level.ChunkTicketLevelUpdatedEvent;
 import net.neoforged.neoforge.event.level.block.CreateFluidSourceEvent;
 import net.neoforged.neoforge.event.tick.EntityTickEvent;
 
@@ -16,6 +17,11 @@ public class NeoForge {
     private static volatile boolean preTickObserved;
     private static volatile boolean postTickObserved;
     private static volatile boolean breatheObserved;
+    private static volatile boolean chunkTicketsObserved;
+
+    public static boolean youer$hasChunkTicketListeners() {
+        return chunkTicketsObserved;
+    }
 
     public static boolean youer$hasPreTickListeners() {
         return preTickObserved;
@@ -42,6 +48,7 @@ public class NeoForge {
         if (eventType.isAssignableFrom(EntityTickEvent.Pre.class)) preTickObserved = true;
         if (eventType.isAssignableFrom(EntityTickEvent.Post.class)) postTickObserved = true;
         if (eventType.isAssignableFrom(LivingBreatheEvent.class)) breatheObserved = true;
+        if (eventType.isAssignableFrom(ChunkTicketLevelUpdatedEvent.class)) chunkTicketsObserved = true;
         if (eventType.isAssignableFrom(CreateFluidSourceEvent.class)) {
             CreateFluidSourceEvent.youer$listenerRegistered();
         }
